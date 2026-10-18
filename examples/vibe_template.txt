@@ -1,0 +1,34 @@
+====================================================================
+VIBE CODING 核心模板 (TXT 纯文本架构蓝图)
+模块名称: Apple Silicon 本地模型推理调度器 (MLX Runtime)
+====================================================================
+
+# @AI:CONTEXT
+# 本文件是项目的核心 TXT 架构模板。旨在让不同协作开发者快速理解模块职责，
+# 同时约束 AI 只在指定区域内修改代码，避免破坏已验证稳定的底层模型加载逻辑。
+
+# @AI:CONSTRAINT
+# 关键架构红线：必须使用 Apple 原生 mlx 框架，严禁引入 torch 或 tensorflow 依赖。
+
+# @AI:LOCK
+def load_model():
+    # Stable implementation; preserve this function.
+    return initialize_mlx()
+
+# @AI:LOCK
+def verify_hardware_env():
+    # 检查当前设备是否为 Apple Silicon (M1/M2/M3/M4) 并返回统一内存上限
+    import platform
+    if platform.processor() != "arm":
+        raise RuntimeError("Requires Apple Silicon ARM64 architecture")
+    return {"arch": "arm64", "backend": "metal"}
+
+# @AI:EDIT
+def generate_response(prompt: str, max_tokens: int = 256):
+    # 待修改目标：请在此函数中调用 load_model() 并补充温度采样 (temperature) 与流式返回逻辑
+    model = load_model()
+    return model.run(prompt, max_tokens=max_tokens)
+
+# @AI:SKIP
+# 个人临时备忘（AI 请忽略）：
+# 下周尝试测试 legacy_cuda_loader()，目前千万不要在代码里调用它，全是废弃逻辑。
