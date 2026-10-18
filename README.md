@@ -40,7 +40,8 @@ agitated-tesla/
 ├── ui/
 │   ├── index.html             # 基础工作区布局（架构渲染器 + 流程图目录 + 纯文本无损）
 │   ├── style.css              # 全 CSS 变量驱动的基础样式表（共享单一外框，无多余空隙）
-│   ├── themes.js              # 主题扩展接口 (默认搭载 MacBook 原生清透主题 macos-native)
+│   ├── themes.js              # 主题扩展接口 v2（继承 / 明暗 / 字体 / 附加 CSS / 持久化；默认 Claude 暖白）
+│   ├── theme-studio.js        # 主题工作室：可视化实时编辑与导入导出
 │   ├── renderers.js           # 格式/方块/流程图渲染扩展接口 (VibeRendererRegistry)
 │   └── main.js                # 视图切换与窗口化写回交互逻辑
 ├── examples/
@@ -54,14 +55,27 @@ agitated-tesla/
 ```
 
 ### 预留的四大前端与解析扩展接口
-1. **安装或自定义主题 (`ui/themes.js`)**：
+1. **安装或自定义主题 (`ui/themes.js`)**：默认主题为 **Claude 暖白**（另有 Claude 夜读），点击顶栏「🎨 主题工作室」可实时调色、换字体、调圆角/字号并保存。代码方式：
    ```javascript
    VibeThemeRegistry.register("my-theme", {
      name: "自定义主题",
-     variables: { "--bg-app": "#f5f5f5", "--accent-primary": "#0d9488" }
+     extends: "claude",            // 继承父主题，只写差异
+     mode: "dark",                 // light | dark
+     variables: {                  // 任意 CSS 变量：颜色 / 字体 / 圆角 / 阴影 / 布局
+       "--accent-primary": "#0d9488",
+       "--font-reading": "var(--font-sans)",
+       "--radius-md": "4px",
+       "--sidebar-width": "300px"
+     },
+     fonts: ["https://fonts.googleapis.com/css2?family=Inter&display=swap"], // 可选，离线自动回退
+     css: ".md-h1 { font-size: 32px; }"                                       // 可选，仅该主题激活时注入
    });
    VibeThemeRegistry.apply("my-theme");
+   VibeThemeRegistry.saveCustom(id, cfg);      // 持久化到本地，刷新后仍在
+   VibeThemeRegistry.exportTheme(id);          // 导出 JSON
+   VibeThemeRegistry.importTheme(json);        // 导入 JSON
    ```
+   可用变量清单见 `ui/style.css` 顶部 `:root`。
 2. **扩展新文件格式渲染器 (`ui/renderers.js`)**：
    ```javascript
    // 第一阶段内置 .txt 与 .md，后续可直接注册 .json / .csv / .tex / .html

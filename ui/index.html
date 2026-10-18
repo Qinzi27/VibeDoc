@@ -3,30 +3,38 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VibeDoc · 极简 TXT/MD 架构渲染编辑器</title>
+  <title>VibeDoc · 极简 TXT/MD/PY 架构渲染编辑器</title>
+  <link rel="icon" type="image/png" href="/ui/icon.png" />
   <link rel="stylesheet" href="/ui/style.css" />
 </head>
 <body>
   <!-- 顶部极简导航栏 -->
   <header class="topbar">
     <div class="topbar-left">
+      <img src="/ui/icon.png" alt="VibeDoc" style="width:22px;height:22px;border-radius:5px;box-shadow:0 1px 2px rgba(0,0,0,0.1);" />
       <span class="brand-title">VibeDoc</span>
-      <span id="current-file-pill" class="file-pill">examples/vibe_template.txt</span>
+      <span id="current-file-pill" class="file-pill">examples/mlx_inference.py</span>
       <span id="current-stats-pill" class="file-pill">0 行</span>
     </div>
 
     <div class="topbar-center">
       <div class="mode-tabs" role="tablist">
-        <button class="mode-tab active" data-mode="blocks">📦 架构渲染器</button>
-        <button class="mode-tab" data-mode="flowchart">🗺️ 流程图目录</button>
-        <button class="mode-tab" data-mode="raw">📝 纯文本无损</button>
+        <button class="mode-tab active" data-mode="blocks" data-i18n="tab_blocks">📦 架构渲染器</button>
+        <button class="mode-tab" data-mode="flowchart" data-i18n="tab_flowchart">🗺️ 流程图目录</button>
+        <button class="mode-tab" data-mode="raw" data-i18n="tab_raw">📝 纯文本无损</button>
       </div>
     </div>
 
     <div class="topbar-right">
-      <label for="theme-select" style="font-size:12px;color:var(--text-secondary);">主题:</label>
+      <label for="lang-select" style="font-size:12px;color:var(--text-secondary);" data-i18n="label_lang">语言:</label>
+      <select id="lang-select" class="select-control" title="Switch Language / 切换中英文">
+        <option value="zh">中文</option>
+        <option value="en">EN</option>
+      </select>
+
+      <label for="theme-select" style="font-size:12px;color:var(--text-secondary);" data-i18n="label_theme">主题:</label>
       <select id="theme-select" class="select-control" title="切换或扩展主题"></select>
-      <button id="btn-custom-theme" class="btn" title="通过 JSON 接口注入自定义主题">🎨 主题接口</button>
+      <button id="btn-custom-theme" class="btn" data-i18n="btn_theme_api" title="主题工作室：自定义颜色、字体、圆角并保存">🎨 主题工作室</button>
     </div>
   </header>
 
@@ -34,22 +42,48 @@
   <div class="workspace">
     <!-- 左侧文件列表与流程图目录 -->
     <aside class="sidebar">
-      <div>
-        <div class="sidebar-section-title">TXT / MD 核心文档</div>
-        <ul id="file-list" class="file-list"></ul>
-        <div style="margin-top: 8px; display: flex; gap: 6px;">
-          <button id="btn-new-file" class="btn" style="flex:1;">+ 新建 TXT/MD</button>
+      <!-- 项目读取与类型识别面板 -->
+      <div class="sidebar-project-box">
+        <div class="sidebar-header-row">
+          <div class="sidebar-section-title" style="margin-bottom:0;" data-i18n="sidebar_project_title">当前项目</div>
+          <div class="sidebar-btn-group">
+            <button id="btn-pick-folder" class="btn btn-xs" data-i18n="btn_open_folder" title="Select Folder via Finder / 打开本地文件夹">📂 选择目录</button>
+            <button id="btn-reset-workspace" class="btn btn-xs" data-i18n="btn_reset_workspace" title="Reset to default examples / 恢复默认示例项目">↺ 默认</button>
+          </div>
+        </div>
+        <div class="path-input-row">
+          <input id="project-path-input" type="text" class="path-input-control" placeholder="输入或粘贴项目路径..." spellcheck="false" autocomplete="off" />
+          <button id="btn-load-path" class="btn btn-primary btn-xs" data-i18n="btn_load_path">读取</button>
+        </div>
+        <div id="project-profile-card" class="project-profile-card"></div>
+      </div>
+
+      <div class="sidebar-tree-section">
+        <div class="sidebar-header-row">
+          <div class="sidebar-section-title" style="margin-bottom:0;" data-i18n="sidebar_docs">项目目录树</div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span id="sidebar-file-count" class="sidebar-count-pill"></span>
+            <button id="btn-toggle-tree-all" class="btn-link-xs" data-i18n="btn_collapse_all">收起目录</button>
+          </div>
+        </div>
+        <div class="tree-search-row">
+          <input id="file-search-input" type="text" class="tree-search-input" placeholder="🔍 过滤文件名或目录..." spellcheck="false" autocomplete="off" />
+        </div>
+        <div id="file-list" class="file-tree-container"></div>
+        <div style="margin-top: 6px; display: flex; gap: 6px;">
+          <button id="btn-new-file" class="btn btn-xs" style="flex:1;" data-i18n="btn_new_file">+ 新建文档</button>
         </div>
       </div>
 
       <div>
-        <div class="sidebar-section-title">🗺️ 流程图目录 (点击定位/弹窗)</div>
+        <div class="sidebar-section-title" data-i18n="sidebar_flowchart">🗺️ 流程图目录 (点击定位/弹窗)</div>
         <div id="outline-list"></div>
       </div>
 
       <div style="margin-top:auto; font-size:11.5px; color:var(--text-muted); border-top:1px solid var(--border-color); padding-top:10px;">
-        <div><strong>开放扩展接口：</strong></div>
+        <div><strong data-i18n="sidebar_ext_title">开放扩展接口：</strong></div>
         <div>• <code>VibeThemeRegistry.register()</code></div>
+        <div>• <code>VibeI18n.extend()</code></div>
         <div>• <code>VibeRendererRegistry.registerFormat()</code></div>
         <div>• <code>VibeRendererRegistry.registerTagCard()</code></div>
         <div>• <code>VibeRendererRegistry.registerFlowchart()</code></div>
@@ -66,8 +100,8 @@
         <div class="panel-box">
           <div class="panel-header">
             <div>
-              <strong>🗺️ 文档架构流程图目录 (Architecture Flowchart Directory)</strong>
-              <div style="font-size:12px;color:var(--text-secondary);">自动提取章节与 @AI:* 语义块，识别函数调用关系（如 @AI:EDIT 调用 @AI:LOCK 的 <code>load_model()</code>），点击任意节点可直接窗口化查看或修改</div>
+              <strong data-i18n="flowchart_stage_title">🗺️ 文档架构流程图目录</strong>
+              <div style="font-size:12px;color:var(--text-secondary);" data-i18n="flowchart_stage_desc">自动提取章节与 @AI:* 语义块，识别函数调用关系，点击任意节点可直接窗口化查看或修改</div>
             </div>
           </div>
           <div id="flowchart-stage-container"></div>
@@ -78,8 +112,8 @@
       <div id="view-raw" class="canvas-container" style="display:none;">
         <div class="panel-box">
           <div class="panel-header">
-            <strong>纯文本无损源码 (.txt / .md 打开即文字，不丢信息)</strong>
-            <button id="btn-save-raw" class="btn btn-primary">💾 保存纯文本修改</button>
+            <strong data-i18n="raw_stage_title">纯文本无损源码 (打开即文字，不丢信息)</strong>
+            <button id="btn-save-raw" class="btn btn-primary" data-i18n="btn_save_raw">💾 保存纯文本修改</button>
           </div>
           <textarea id="raw-textarea" class="raw-editor-textarea" spellcheck="false"></textarea>
         </div>
@@ -95,37 +129,37 @@
           <strong id="modal-title">窗口化方块检查与编辑器</strong>
           <span id="modal-line-range" class="file-pill">L1-L5</span>
         </div>
-        <button id="btn-close-modal" class="btn">✕ 关闭</button>
+        <button id="btn-close-modal" class="btn" data-i18n="btn_close">✕ 关闭</button>
       </div>
 
       <div class="modal-body">
         <div class="modal-summary-grid">
           <div>
-            <div style="color:var(--text-muted);margin-bottom:2px;">标签类型 (@AI:* 协议切换):</div>
+            <div style="color:var(--text-muted);margin-bottom:2px;" data-i18n="modal_tag_label">标签类型 (@AI:* 协议切换):</div>
             <select id="modal-tag-select" class="select-control" style="width:100%;">
-              <option value="LOCK">@AI:LOCK — 保护区域 (不允许修改)</option>
-              <option value="EDIT">@AI:EDIT — 修改目标 (优先检查并修改)</option>
-              <option value="SKIP">@AI:SKIP — 无关注释 (可以忽略其内容)</option>
-              <option value="CONSTRAINT">@AI:CONSTRAINT — 关键约束 (必须阅读并遵守)</option>
-              <option value="CONTEXT">@AI:CONTEXT — 背景说明 (需要时阅读)</option>
+              <option value="LOCK" data-i18n="tag_opt_LOCK">@AI:LOCK — 保护区域 (不允许修改)</option>
+              <option value="EDIT" data-i18n="tag_opt_EDIT">@AI:EDIT — 修改目标 (优先检查并修改)</option>
+              <option value="SKIP" data-i18n="tag_opt_SKIP">@AI:SKIP — 无关注释 (可以忽略其内容)</option>
+              <option value="CONSTRAINT" data-i18n="tag_opt_CONSTRAINT">@AI:CONSTRAINT — 关键约束 (必须阅读并遵守)</option>
+              <option value="CONTEXT" data-i18n="tag_opt_CONTEXT">@AI:CONTEXT — 背景说明 (需要时阅读)</option>
             </select>
           </div>
           <div>
-            <div style="color:var(--text-muted);margin-bottom:2px;">识别出的函数签名 / 核心标识:</div>
+            <div style="color:var(--text-muted);margin-bottom:2px;" data-i18n="modal_sig_label">识别出的函数签名 / 核心标识:</div>
             <code id="modal-sig-preview" style="font-family:var(--font-mono);font-weight:600;">-</code>
             <div id="modal-purpose-preview" style="color:var(--text-secondary);font-size:11.5px;margin-top:2px;"></div>
           </div>
         </div>
 
         <div id="modal-lock-guard-bar" style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--lock-bg);border:1px solid var(--lock-border);border-radius:var(--radius-sm);font-size:12px;">
-          <span>🔒 当前方块处于 <strong>@AI:LOCK 保护状态</strong>（默认只读，防止误改）</span>
+          <span id="modal-lock-notice-text">🔒 当前方块处于 <strong>@AI:LOCK 保护状态</strong>（默认只读，防止误改）</span>
           <label style="cursor:pointer;display:flex;align-items:center;gap:5px;font-weight:600;">
-            <input type="checkbox" id="modal-unlock-checkbox" /> 人工临时解锁修改
+            <input type="checkbox" id="modal-unlock-checkbox" /> <span data-i18n="modal_unlock_label">人工临时解锁修改</span>
           </label>
         </div>
 
         <div>
-          <div style="font-size:12px;color:var(--text-secondary);margin-bottom:4px;">
+          <div style="font-size:12px;color:var(--text-secondary);margin-bottom:4px;" data-i18n="modal_editor_label">
             完整代码块内容（包含折叠隐藏的实现细节，修改后将精准写回原文件对应行）：
           </div>
           <textarea id="modal-raw-editor" class="modal-code-editor" spellcheck="false"></textarea>
@@ -135,14 +169,15 @@
       <div class="modal-footer">
         <span id="modal-hash-info" style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);"></span>
         <div style="display:flex;gap:8px;">
-          <button id="btn-cancel-modal" class="btn">取消</button>
-          <button id="btn-save-modal" class="btn btn-primary">💾 保存写回原文档</button>
+          <button id="btn-cancel-modal" class="btn" data-i18n="btn_cancel">取消</button>
+          <button id="btn-save-modal" class="btn btn-primary" data-i18n="btn_save_modal">💾 保存写回原文档</button>
         </div>
       </div>
     </div>
   </div>
 
   <script src="/ui/themes.js"></script>
+  <script src="/ui/theme-studio.js"></script>
   <script src="/ui/renderers.js"></script>
   <script src="/ui/main.js"></script>
 </body>

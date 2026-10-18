@@ -70,13 +70,14 @@ END_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 
-# 匹配函数/类/结构签名行 (Python, JS/TS, Go, Rust, C/C++, 或 Markdown 小标题)
+# 匹配函数/类/结构签名行 (Python, JS/TS/ESM, Go, Rust, C/C++)
 SIGNATURE_RE = re.compile(
     r"^\s*(?:"
     r"(?:async\s+)?def\s+[a-zA-Z_]\w*\s*\(.*?\)\s*(?:->\s*[^:]+)?\s*:|"
     r"class\s+[a-zA-Z_]\w*(?:\s*\(.*?\))?\s*:|"
-    r"(?:export\s+)?(?:async\s+)?function\s+[a-zA-Z_$]\w*\s*\(.*?\)|"
-    r"(?:export\s+)?(?:const|let|var)\s+[a-zA-Z_$]\w*\s*=\s*(?:async\s*)?\(.*?\)\s*=>|"
+    r"(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*[a-zA-Z_$]\w*\s*\(.*?\)\s*\{?|"
+    r"(?:export\s+(?:default\s+)?)?class\s+[a-zA-Z_$]\w*(?:\s+extends\s+[a-zA-Z0-9_$.]+)?\s*\{?|"
+    r"(?:export\s+)?(?:const|let|var)\s+[a-zA-Z_$]\w*\s*=\s*(?:async\s*)?(?:\(.*?\)|[a-zA-Z_$]\w*)\s*=>\s*\{?|"
     r"func\s+[a-zA-Z_]\w*\s*\(.*?\)|"
     r"(?:pub\s+)?fn\s+[a-zA-Z_]\w*\s*\(.*?\)"
     r")"
@@ -114,10 +115,16 @@ class ParsedSegment:
 
 
 def _clean_comment_prefix(line: str) -> str:
-    """去除注释前缀符号 (#, //, <!-- -->, 等)，提取纯文字说明"""
+    """去除注释前缀符号 (#, //, /* */, *, <!-- -->, 等)，提取纯文字说明"""
     s = line.strip()
     if s.startswith("<!--") and s.endswith("-->"):
         s = s[4:-3].strip()
+    elif s.startswith("/**") or s.startswith("/*"):
+        s = re.sub(r"^/\*+\s*|\s*\*+/$", "", s).strip()
+    elif s.startswith("*/"):
+        s = ""
+    elif s.startswith("*"):
+        s = s.lstrip("*").strip()
     elif s.startswith("#"):
         s = s.lstrip("#").strip()
     elif s.startswith("//"):
@@ -131,7 +138,7 @@ def extract_signature_and_purpose(body_lines: List[str], inline_note: str = "") 
     """
     从 @AI:* 块内容中提取：
     1. signature (函数名/类声明或首行核心标识)
-    2. purpose_comment (作用注释，支持在函数上方或函数体第一行)
+    2. purpose_comment (作用注释，支持在函数上方或函数体第一行，兼容 # / // / JSDoc /** */ / Python docstring)
     3. hidden_body (被折叠的具体实现代码)
     """
     non_empty = [(idx, l) for idx, l in enumerate(body_lines) if l.strip()]
@@ -146,7 +153,7 @@ def extract_signature_and_purpose(body_lines: List[str], inline_note: str = "") 
     sig_line_idx: Optional[int] = None
     signature_str: str = ""
 
-    # 1. 查找是否存在函数/类声明签名行 (如 def load_model():)
+    # 1. 查找是否存在函数/类声明签名行 (如 def load_model(): 或 export function routeAgent() {)
     for idx, line in non_empty:
         if SIGNATURE_RE.match(line):
             sig_line_idx = idx
@@ -161,10 +168,10 @@ def extract_signature_and_purpose(body_lines: List[str], inline_note: str = "") 
 
     if sig_line_idx is not None:
         decorators: List[str] = []
-        # 收集签名之前的注释作为作用注释，以及 @decorator 装饰器
+        # 收集签名之前的注释 (支持 #, //, /* ... */, * ) 作为作用注释，以及 @decorator 装饰器
         for idx in range(0, sig_line_idx):
             raw_l = body_lines[idx].strip()
-            if raw_l.startswith(("#", "//", "<!--")):
+            if raw_l.startswith(("#", "//", "<!--", "/*", "*", "*/")):
                 cleaned = _clean_comment_prefix(raw_l)
                 if cleaned:
                     purpose_parts.append(cleaned)
@@ -173,7 +180,7 @@ def extract_signature_and_purpose(body_lines: List[str], inline_note: str = "") 
         if decorators:
             signature_str = " ".join(decorators) + " " + signature_str
 
-        # 检查签名之后紧跟的注释或 docstring 作为作用注释
+        # 检查签名之后紧跟的注释或 docstring / JSDoc 作为作用注释
         idx = sig_line_idx + 1
         in_docstring = False
         doc_delim = ""
@@ -187,6 +194,19 @@ def extract_signature_and_purpose(body_lines: List[str], inline_note: str = "") 
                 if cleaned:
                     purpose_parts.append(cleaned)
                 idx += 1
+            elif not in_docstring and stripped.startswith("/*"):
+                if "*/" in stripped:
+                    cleaned = _clean_comment_prefix(stripped)
+                    if cleaned:
+                        purpose_parts.append(cleaned)
+                    idx += 1
+                else:
+                    in_docstring = True
+                    doc_delim = "*/"
+                    cleaned = _clean_comment_prefix(stripped)
+                    if cleaned:
+                        purpose_parts.append(cleaned)
+                    idx += 1
             elif not in_docstring and (stripped.startswith('"""') or stripped.startswith("'''")):
                 doc_delim = stripped[:3]
                 if stripped.count(doc_delim) >= 2 and len(stripped) > 3:
@@ -202,14 +222,16 @@ def extract_signature_and_purpose(body_lines: List[str], inline_note: str = "") 
             elif in_docstring:
                 if doc_delim in stripped:
                     before_end = stripped.split(doc_delim)[0].strip()
-                    if before_end:
-                        purpose_parts.append(before_end)
+                    cleaned = _clean_comment_prefix(before_end) if doc_delim == "*/" else before_end
+                    if cleaned:
+                        purpose_parts.append(cleaned)
                     idx += 1
                     in_docstring = False
                     break
                 else:
-                    if stripped:
-                        purpose_parts.append(stripped)
+                    cleaned = _clean_comment_prefix(stripped) if doc_delim == "*/" else stripped
+                    if cleaned:
+                        purpose_parts.append(cleaned)
                     idx += 1
             else:
                 break
@@ -358,6 +380,8 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
 
     text_buf: List[str] = []
     text_start_line = 1
+    text_start_in_fence = False
+    text_start_lang = ""
     seg_counter = 1
 
     in_code_fence = False
@@ -374,6 +398,8 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
                     start_line=text_start_line,
                     end_line=end_line_num,
                     raw_text=raw,
+                    in_code_fence=text_start_in_fence,
+                    code_lang=text_start_lang,
                 )
             )
             seg_counter += 1
@@ -386,14 +412,16 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
 
         # 追踪 Markdown 代码围栏状态
         if stripped.startswith("```"):
+            if not text_buf:
+                text_start_line = i + 1
+                text_start_in_fence = in_code_fence
+                text_start_lang = code_lang
             if not in_code_fence:
                 in_code_fence = True
                 code_lang = stripped[3:].strip() or "text"
             else:
                 in_code_fence = False
                 code_lang = ""
-            if not text_buf:
-                text_start_line = i + 1
             text_buf.append(line)
             i += 1
             continue
@@ -439,9 +467,13 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
             seg_counter += 1
             i = end_idx + 1
             text_start_line = i + 1
+            text_start_in_fence = in_code_fence
+            text_start_lang = code_lang
         else:
             if not text_buf:
                 text_start_line = i + 1
+                text_start_in_fence = in_code_fence
+                text_start_lang = code_lang
             text_buf.append(line)
             i += 1
 
@@ -467,23 +499,30 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
 
 
 def _extract_func_name(signature: str) -> Optional[str]:
-    """从函数签名如 'def load_model():' 中提取函数标识符 'load_model'"""
+    """从函数签名如 'def load_model():' 或 'export const routeTask = () =>' 中提取函数标识符"""
     if not signature:
         return None
     m = re.search(
-        r"(?:async\s+)?(?:def|function|func|fn|class)\s+([a-zA-Z_]\w*)",
+        r"(?:async\s+)?(?:def|function\s*\*?|func|fn|class)\s+([a-zA-Z_$]\w*)",
         signature,
     )
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    m_arrow = re.search(
+        r"(?:const|let|var)\s+([a-zA-Z_$]\w*)\s*=\s*(?:async\s*)?(?:\(.*?\)|[a-zA-Z_$]\w*)\s*=>",
+        signature,
+    )
+    return m_arrow.group(1) if m_arrow else None
 
 
 def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "document.txt") -> Dict[str, Any]:
     """
     构建文档的“流程图目录”数据结构 (Nodes + Edges)：
     - 节点 (Nodes):
-      1. .md 文档提取 Markdown 章节标题 (# / ## / ###)
-      2. .py 代码文件提取未加标签的顶层 def / class 符号节点
-      3. 所有文件中的 @AI:* 语义块
+      1. .md / .mdx / .mdc 文档提取 YAML Frontmatter 抬头与 Markdown 章节标题 (# / ## / ###，跳过代码围栏内部注释)
+      2. .txt 文档提取顶部 ==== / ---- 抬头横幅标题或章节标题
+      3. .py / .js 代码文件提取未加标签的顶层函数与类符号节点
+      4. 所有文件中的 @AI:* 语义块
     - 连线 (Edges):
       1. 顺序架构流 (flow): 按文档自上而下的逻辑串联
       2. 函数调用依赖 (call): 自动检测如 @AI:EDIT 块内调用了 @AI:LOCK 块定义的函数 (例如 load_model())
@@ -491,32 +530,125 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
     nodes: List[Dict[str, Any]] = []
     edges: List[Dict[str, str]] = []
     func_map: Dict[str, str] = {}  # func_name -> node_id
-    is_md = filename.lower().endswith((".md", ".markdown"))
-    is_py = filename.lower().endswith(".py")
+    lower_fn = filename.lower()
+    is_md = lower_fn.endswith((".md", ".markdown", ".mdx", ".mdc"))
+    is_py = lower_fn.endswith(".py")
+    is_js = lower_fn.endswith((".js", ".mjs", ".cjs"))
+    is_txt = lower_fn.endswith(".txt")
 
     for seg in segments:
         if seg.kind == "text":
-            for offset, line in enumerate(seg.raw_text.splitlines()):
+            seg_lines = seg.raw_text.splitlines()
+            # 0. TXT 文件识别 ==== 或 ---- 包裹的文档抬头横幅
+            if is_txt and seg_lines:
+                idx_l = 0
+                while idx_l < len(seg_lines):
+                    s_line = seg_lines[idx_l].strip()
+                    if re.match(r"^[=-]{4,}$", s_line):
+                        banner_start = idx_l
+                        idx_l += 1
+                        banner_content = []
+                        while idx_l < len(seg_lines) and not re.match(r"^[=-]{4,}$", seg_lines[idx_l].strip()):
+                            if seg_lines[idx_l].strip():
+                                banner_content.append(seg_lines[idx_l].strip())
+                            idx_l += 1
+                        if idx_l < len(seg_lines) and re.match(r"^[=-]{4,}$", seg_lines[idx_l].strip()) and banner_content:
+                            node_id = f"txt_banner_{seg.id}_{banner_start}"
+                            nodes.append({
+                                "id": node_id,
+                                "seg_id": seg.id,
+                                "node_type": "heading",
+                                "level": 1,
+                                "tag": "SECTION",
+                                "title": banner_content[0],
+                                "subtitle": " · ".join(banner_content[1:]) if len(banner_content) > 1 else f"L{seg.start_line + banner_start}",
+                                "start_line": seg.start_line + banner_start,
+                                "end_line": seg.start_line + idx_l,
+                            })
+                            idx_l += 1
+                            continue
+                    idx_l += 1
+
+            in_fence_local = bool(seg.in_code_fence)
+            in_frontmatter = False
+            fm_name = ""
+            fm_desc = ""
+            last_md_node_id: Optional[str] = None
+            seen_ref_paths: set = set()
+
+            for offset, line in enumerate(seg_lines):
                 stripped = line.strip()
-                # 1. Markdown 文件提取 # 标题作为章节目录节点
                 if is_md:
-                    hm = re.match(r"^(#{1,3})\s+(.+)$", stripped)
-                    if hm:
-                        node_id = f"heading_{seg.id}_{offset}"
-                        nodes.append({
-                            "id": node_id,
-                            "seg_id": seg.id,
-                            "node_type": "heading",
-                            "level": len(hm.group(1)),
-                            "tag": "SECTION",
-                            "title": hm.group(2).strip(),
-                            "subtitle": f"章节 · L{seg.start_line + offset}",
-                            "start_line": seg.start_line + offset,
-                            "end_line": seg.end_line,
-                        })
-                # 2. Python 文件提取未标注 @AI:* 的顶层 def / class 作为普通代码节点
-                elif is_py and (len(line) - len(line.lstrip()) == 0) and SIGNATURE_RE.match(line):
-                    node_id = f"py_{seg.id}_{offset}"
+                    # 识别顶部 YAML Frontmatter (--- ... ---) 并提取 Skill/文档元数据节点
+                    if seg.start_line == 1 and offset == 0 and stripped == "---":
+                        in_frontmatter = True
+                        continue
+                    if in_frontmatter:
+                        if stripped in ("---", "..."):
+                            in_frontmatter = False
+                            if fm_name:
+                                fm_node_id = f"fm_{seg.id}"
+                                nodes.append({
+                                    "id": fm_node_id,
+                                    "seg_id": seg.id,
+                                    "node_type": "heading",
+                                    "level": 1,
+                                    "tag": "CONTEXT",
+                                    "title": fm_name,
+                                    "subtitle": (fm_desc[:72] + "...") if len(fm_desc) > 72 else (fm_desc or f"Frontmatter · L1-{offset + 1}"),
+                                    "start_line": 1,
+                                    "end_line": offset + 1,
+                                })
+                                last_md_node_id = fm_node_id
+                        else:
+                            kv_m = re.match(r"^(name|title|description)\s*:\s*(.+)$", stripped, re.IGNORECASE)
+                            if kv_m:
+                                k_low = kv_m.group(1).lower()
+                                v_clean = kv_m.group(2).strip().strip("'\"")
+                                if k_low in ("name", "title") and not fm_name and v_clean not in ("|", ">"):
+                                    fm_name = v_clean
+                                elif k_low == "description" and v_clean not in ("|", ">", "|-", ">-"):
+                                    fm_desc = v_clean
+                        continue
+                    # 追踪代码围栏，防止将 ```bash 内部的 # 注释误判为 Markdown 标题
+                    if stripped.startswith("```"):
+                        in_fence_local = not in_fence_local
+                        continue
+
+                    if not in_fence_local:
+                        hm = re.match(r"^(#{1,3})\s+(.+)$", stripped)
+                        if hm:
+                            node_id = f"heading_{seg.id}_{offset}"
+                            nodes.append({
+                                "id": node_id,
+                                "seg_id": seg.id,
+                                "node_type": "heading",
+                                "level": len(hm.group(1)),
+                                "tag": "SECTION",
+                                "title": hm.group(2).strip(),
+                                "subtitle": f"章节 · L{seg.start_line + offset}",
+                                "start_line": seg.start_line + offset,
+                                "end_line": seg.end_line,
+                            })
+                            last_md_node_id = node_id
+                            seen_ref_paths = set()
+
+                    # 自动探测 Markdown (尤其是 SKILL.md) 中引用的 scripts/、references/、resources/、examples/ 子文件
+                    if last_md_node_id:
+                        for ref_m in re.finditer(r"(?:scripts|references|resources|examples)/[a-zA-Z0-9_./-]+\.[a-zA-Z0-9]+", line):
+                            ref_p = ref_m.group(0)
+                            if ref_p not in seen_ref_paths:
+                                seen_ref_paths.add(ref_p)
+                                edges.append({
+                                    "from": last_md_node_id,
+                                    "to": ref_p,
+                                    "kind": "call",
+                                    "label": ref_p,
+                                })
+                # 2. Python / JS 文件提取未标注 @AI:* 的顶层函数或类作为代码符号节点
+                elif (is_py or is_js) and (len(line) - len(line.lstrip()) == 0) and SIGNATURE_RE.match(line):
+                    lang_tag = "PY" if is_py else "JS"
+                    node_id = f"{lang_tag.lower()}_{seg.id}_{offset}"
                     fname = _extract_func_name(stripped)
                     if fname:
                         func_map[fname] = node_id
@@ -524,9 +656,9 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
                         "id": node_id,
                         "seg_id": seg.id,
                         "node_type": "code_symbol",
-                        "tag": "PY",
+                        "tag": lang_tag,
                         "title": stripped,
-                        "subtitle": f"Python 顶层定义 · L{seg.start_line + offset}",
+                        "subtitle": f"{lang_tag} Top-level · L{seg.start_line + offset}",
                         "start_line": seg.start_line + offset,
                         "end_line": seg.end_line,
                     })

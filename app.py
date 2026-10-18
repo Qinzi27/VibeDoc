@@ -17,39 +17,119 @@ import threading
 import webbrowser
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
+import importlib
 from urllib.parse import urlparse, parse_qs
 
+import core.parser
+import core.project
 from core.parser import parse_document, update_segment_in_document
 
 ROOT_DIR = Path(__file__).resolve().parent
-SUPPORTED_EXTS = {".txt", ".md", ".markdown", ".py"}
+STATE_FILE = Path("/tmp/vibedoc_active_workspace.txt")
 
 
-def list_workspace_files() -> list:
-    """扫描 examples/ 与工作区根目录下的文档（排除主程序 app.py）"""
-    results = []
-    for folder in [ROOT_DIR / "examples", ROOT_DIR]:
-        if not folder.exists():
-            continue
-        for p in sorted(folder.iterdir()):
-            if (
-                p.is_file()
-                and p.suffix.lower() in SUPPORTED_EXTS
-                and not p.name.startswith(".")
-                and p.name != "app.py"
-            ):
-                rel = str(p.relative_to(ROOT_DIR)).replace("\\", "/")
-                if rel not in results:
-                    results.append(rel)
-    return results
+def _load_saved_workspace() -> Path:
+    try:
+        if STATE_FILE.exists():
+            saved = Path(STATE_FILE.read_text(encoding="utf-8").strip()).expanduser().resolve()
+            if saved.exists() and saved.is_dir():
+                return saved
+    except Exception:
+        pass
+    return ROOT_DIR
 
 
-def safe_resolve_path(rel_path: str) -> Path:
-    """安全解析工作区内的文件相对路径"""
+def _save_active_workspace(p: Path):
+    WORKSPACE_STATE["dir"] = p.resolve()
+    try:
+        STATE_FILE.write_text(str(p.resolve()), encoding="utf-8")
+    except Exception:
+        pass
+
+
+WORKSPACE_STATE = {
+    "dir": _load_saved_workspace(),
+}
+
+
+def get_active_workspace() -> Path:
+    return WORKSPACE_STATE["dir"].resolve()
+
+
+def safe_resolve_workspace_path(rel_path: str) -> Path:
+    """安全解析当前激活项目文件夹内的文件相对路径"""
+    ws_dir = get_active_workspace()
+    target = (ws_dir / rel_path).resolve()
+    if not str(target).startswith(str(ws_dir)):
+        raise ValueError("Access outside active workspace is forbidden")
+    return target
+
+
+def safe_resolve_ui_path(rel_path: str) -> Path:
+    """安全解析 VibeDoc 自身 ui/ 静态资源路径"""
     target = (ROOT_DIR / rel_path).resolve()
     if not str(target).startswith(str(ROOT_DIR)):
-        raise ValueError("Access outside workspace is forbidden")
+        raise ValueError("Access outside app root is forbidden")
     return target
+
+
+def get_workspace_payload(preferred_file: str = "") -> dict:
+    importlib.reload(core.project)
+    ws_dir = get_active_workspace()
+    files = core.project.scan_workspace_files(ws_dir, ROOT_DIR)
+    profile = core.project.detect_project_profile(ws_dir, files, ROOT_DIR)
+
+    # 推荐初始打开的文件（优先 preferred_file -> 根目录 SKILL.md/README.md -> 子目录 SKILL.md -> README.md -> 首个 Markdown）
+    initial_file = preferred_file if preferred_file in files else ""
+    if not initial_file and files:
+        for candidate in ("SKILL.md", "README.md", "examples/agent_workflow.md"):
+            if candidate in files:
+                initial_file = candidate
+                break
+        if not initial_file:
+            skill_mds = [f for f in files if f.upper().endswith("/SKILL.MD") or f.upper() == "SKILL.MD"]
+            if skill_mds:
+                initial_file = skill_mds[0]
+        if not initial_file:
+            readmes = [f for f in files if f.upper().endswith("/README.MD") or f.startswith("docs/")]
+            if readmes:
+                initial_file = readmes[0]
+        if not initial_file:
+            initial_file = files[0]
+
+    # 自动探测本机常用的项目/Skills 目录作为快捷入口
+    presets = [
+        {
+            "label": "✨ VibeDoc 示例项目 (Default)",
+            "label_zh": "✨ VibeDoc 示例项目 (默认)",
+            "label_en": "✨ VibeDoc Workspace (Default)",
+            "path": str(ROOT_DIR),
+        },
+    ]
+    builtin_skills = Path.home() / ".gemini" / "antigravity" / "builtin" / "skills"
+    if builtin_skills.exists():
+        presets.append({
+            "label": "🧩 Antigravity 内置 Skills 仓库",
+            "label_zh": "🧩 Antigravity 内置 Skills 仓库 (~/.gemini/.../builtin/skills)",
+            "label_en": "🧩 Antigravity Builtin Skills (~/.gemini/.../builtin/skills)",
+            "path": str(builtin_skills),
+        })
+    user_skills = Path.home() / ".gemini" / "antigravity" / "skills"
+    if user_skills.exists():
+        presets.append({
+            "label": "🧩 用户自定义 Skills 目录",
+            "label_zh": "🧩 用户自定义 Skills 目录 (~/.gemini/antigravity/skills)",
+            "label_en": "🧩 User Custom Skills (~/.gemini/antigravity/skills)",
+            "path": str(user_skills),
+        })
+
+    return {
+        "ok": True,
+        "files": files,
+        "workspace": profile,
+        "initial_file": initial_file,
+        "presets": presets,
+    }
 
 
 class VibeDocRequestHandler(BaseHTTPRequestHandler):
@@ -80,22 +160,27 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             return
 
         if route.startswith("/ui/"):
-            target = safe_resolve_path(route.lstrip("/"))
+            target = safe_resolve_ui_path(route.lstrip("/"))
             self._serve_static(target)
             return
 
-        if route == "/api/files":
-            self._send_json({"files": list_workspace_files()})
+        if route in ("/api/files", "/api/workspace"):
+            self._send_json(get_workspace_payload())
             return
 
         if route == "/api/document":
-            rel_path = qs.get("path", ["examples/vibe_template.txt"])[0]
-            target = safe_resolve_path(rel_path)
-            if not target.exists():
+            rel_path = qs.get("path", ["README.md"])[0]
+            try:
+                target = safe_resolve_workspace_path(rel_path)
+            except ValueError as e:
+                self._send_json({"error": str(e)}, 403)
+                return
+            if not target.exists() or not target.is_file():
                 self._send_json({"error": f"File not found: {rel_path}"}, 404)
                 return
-            raw_text = target.read_text(encoding="utf-8")
-            parsed = parse_document(raw_text, filename=target.name)
+            importlib.reload(core.parser)
+            raw_text = target.read_text(encoding="utf-8", errors="replace")
+            parsed = core.parser.parse_document(raw_text, filename=rel_path)
             self._send_json({
                 "path": rel_path,
                 "raw_text": raw_text,
@@ -110,14 +195,79 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         route = parsed_url.path
         data = self._read_json_body()
 
+        if route == "/api/workspace/open":
+            raw_path = str(data.get("path", "")).strip()
+            if not raw_path:
+                self._send_json({"ok": False, "error": "请输入有效的文件夹路径 / Empty folder path"}, 400)
+                return
+            if raw_path.lower() in ("default", "@default"):
+                _save_active_workspace(ROOT_DIR)
+                self._send_json(get_workspace_payload())
+                return
+            expanded = Path(os.path.expanduser(raw_path)).resolve()
+            preferred_file = ""
+            if expanded.is_file():
+                preferred_file = expanded.name
+                expanded = expanded.parent
+            if not expanded.exists() or not expanded.is_dir():
+                self._send_json({"ok": False, "error": f"目录不存在: {raw_path}"}, 404)
+                return
+            _save_active_workspace(expanded)
+            self._send_json(get_workspace_payload(preferred_file=preferred_file))
+            return
+
+        if route == "/api/workspace/pick":
+            try:
+                script = (
+                    'tell application "System Events"\n'
+                    '  activate\n'
+                    '  set theFolder to choose folder with prompt "选择要使用 VibeDoc 阅读的项目或 Skills 文件夹:"\n'
+                    '  return POSIX path of theFolder\n'
+                    'end tell'
+                )
+                proc = subprocess.run(
+                    ["/usr/bin/osascript", "-e", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                if proc.returncode != 0 or not proc.stdout.strip():
+                    self._send_json({"ok": False, "cancelled": True})
+                    return
+                picked_dir = Path(proc.stdout.strip()).resolve()
+                if picked_dir.exists() and picked_dir.is_dir():
+                    _save_active_workspace(picked_dir)
+                    self._send_json(get_workspace_payload())
+                    return
+                self._send_json({"ok": False, "error": "Invalid folder selected"}, 400)
+                return
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 500)
+                return
+
+        if route == "/api/open_external":
+            url = str(data.get("url", "")).strip()
+            if not url:
+                self._send_json({"ok": False, "error": "Empty URL"}, 400)
+                return
+            try:
+                if sys.platform == "darwin":
+                    subprocess.Popen(["/usr/bin/open", url])
+                else:
+                    webbrowser.open(url)
+                self._send_json({"ok": True, "url": url})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 500)
+            return
+
         if route == "/api/segment/update":
             rel_path = data["path"]
             start_line = int(data["start_line"])
             end_line = int(data["end_line"])
             new_raw_text = data["new_raw_text"]
 
-            target = safe_resolve_path(rel_path)
-            orig_text = target.read_text(encoding="utf-8")
+            target = safe_resolve_workspace_path(rel_path)
+            orig_text = target.read_text(encoding="utf-8", errors="replace")
             updated_text = update_segment_in_document(orig_text, start_line, end_line, new_raw_text)
             target.write_text(updated_text, encoding="utf-8")
             self._send_json({"ok": True, "path": rel_path})
@@ -126,7 +276,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         if route == "/api/document/save":
             rel_path = data["path"]
             content = data["content"]
-            target = safe_resolve_path(rel_path)
+            target = safe_resolve_workspace_path(rel_path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             self._send_json({"ok": True, "path": rel_path})
@@ -154,10 +304,17 @@ class ReusableHTTPServer(HTTPServer):
 
 
 def launch_desktop_window(url: str):
-    """优先使用 PyWebView 或 macOS 独立无边框感窗口启动"""
+    """优先启动带原生图标与热重载的 macOS VibeDoc.app，其次使用 PyWebView 或 Chrome 独立窗口"""
+    mac_app = ROOT_DIR / "VibeDoc.app"
+    if sys.platform == "darwin" and mac_app.exists():
+        subprocess.run(["/usr/bin/killall", "VibeDoc"], stderr=subprocess.DEVNULL)
+        subprocess.run(["/usr/bin/pkill", "-f", "app.py --no-window"], stderr=subprocess.DEVNULL)
+        subprocess.run(["/usr/bin/open", "-a", str(mac_app)], check=True)
+        return
+
     try:
         import webview  # type: ignore
-        webview.create_window("VibeDoc · TXT/MD 架构渲染编辑器", url, width=1160, height=760)
+        webview.create_window("VibeDoc · TXT/MD/PY 架构渲染编辑器", url, width=1160, height=760)
         webview.start()
         return
     except ImportError:
@@ -178,10 +335,17 @@ def main():
     args = parser.parse_args()
 
     url = f"http://127.0.0.1:{args.port}"
+    mac_app = ROOT_DIR / "VibeDoc.app"
+
+    # 在 macOS 桌面模式下，直接交由原生 VibeDoc.app 托管后端子进程与窗口生命周期
+    if not args.no_window and sys.platform == "darwin" and mac_app.exists():
+        launch_desktop_window(url)
+        print(f"VibeDoc.app 已启动并刷新: {url}")
+        return
+
     try:
         server = ReusableHTTPServer(("127.0.0.1", args.port), VibeDocRequestHandler)
     except OSError:
-        # 若端口已由之前的实例监听，直接拉起最新桌面窗口预览
         print(f"VibeDoc 服务已在 {url} 运行，正在打开窗口...")
         if not args.no_window:
             launch_desktop_window(url)
