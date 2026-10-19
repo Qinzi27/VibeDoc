@@ -1,13 +1,22 @@
 /**
  * VibeDoc 主控交互脚本
- * 连接后端解析/校验 API 与前端可插拔主题 (VibeThemeRegistry) 和渲染器 (VibeRendererRegistry)
+ * VibeDoc main interaction controller.
+ * 连接文档读写 API、主题与渲染器，支持行内和弹窗编辑。
+ * Connects document APIs, themes, and renderers with inline and popup editing.
  */
 
 (function () {
   let currentFile = localStorage.getItem("vibedoc_current_file") || "README.md";
   let currentDocData = null;
   let currentRawText = "";
-  let activeModalSegment = null;
+  // 两种编辑方式共用草稿；模式切换不重置用户输入。
+  // Both editing modes share a draft; switching modes preserves user input.
+  let activeBlockDraft = null;
+  let blockEditMode = localStorage.getItem("vibedoc_block_edit_mode") === "modal" ? "modal" : "inline";
+  let documentRequestId = 0;
+  let documentLoading = false;
+  let rawSaving = false;
+  let workspaceLoading = false;
   let workspaceFiles = [];
   let workspaceProfile = null;
   let workspacePresets = [];
@@ -30,6 +39,11 @@
   const sidebarFileCount = document.getElementById("sidebar-file-count");
   const fileSearchInput = document.getElementById("file-search-input");
   const btnToggleTreeAll = document.getElementById("btn-toggle-tree-all");
+  const btnToggleTooltip = document.getElementById("btn-toggle-tooltip");
+  const blockEditModeSelect = document.getElementById("block-edit-mode");
+
+  // 选择性开启的函数/命令释义悬浮窗状态（默认关闭，用户可一键开启或按住 Option/Alt 临时查看）
+  let shTooltipEnabled = localStorage.getItem("vibedoc_sh_tooltip") === "1";
 
   // Modal 引用
   const blockModal = document.getElementById("block-modal");
@@ -43,22 +57,89 @@
   const modalUnlockCheckbox = document.getElementById("modal-unlock-checkbox");
   const modalRawEditor = document.getElementById("modal-raw-editor");
   const modalHashInfo = document.getElementById("modal-hash-info");
+  const modalSaveError = document.getElementById("modal-save-error");
+
+  function editText(key) {
+    return window.VibeI18n.t(key);
+  }
+
+  // 在重绘或切换模式前采集弹窗输入，行内输入由 input 事件同步。
+  // Capture popup input before rendering or switching; inline input syncs on input events.
+  function captureBlockDraft() {
+    if (!activeBlockDraft || activeBlockDraft.mode !== "modal") return;
+    activeBlockDraft.value = modalRawEditor.value;
+    activeBlockDraft.tag = modalTagSelect.value;
+    activeBlockDraft.unlocked = modalUnlockCheckbox.checked;
+  }
+
+  function closeBlockEditor() {
+    if (activeBlockDraft && activeBlockDraft.saving) return;
+    const segmentId = activeBlockDraft && activeBlockDraft.segment.id;
+    activeBlockDraft = null;
+    blockModal.classList.add("hidden");
+    renderBlockCanvas();
+    const host = segmentId && viewBlocksEl.querySelector(`.block-segment[data-seg-id="${segmentId}"]`);
+    if (host) host.focus({ preventScroll: true });
+  }
+
+  // 离开草稿前处理未保存内容；保存期间禁止导航，避免写回目标错位。
+  // Handle unsaved drafts before leaving; block navigation during saves to keep the target fixed.
+  function finishBlockEdit() {
+    captureBlockDraft();
+    if (!activeBlockDraft) return true;
+    if (activeBlockDraft.saving) return false;
+    if (activeBlockDraft.value !== activeBlockDraft.segment.raw_text && !window.confirm(editText("inline_discard"))) return false;
+    closeBlockEditor();
+    return true;
+  }
+
+  function discardRawDraft() {
+    if (rawTextarea.value === currentRawText) return true;
+    if (!window.confirm(editText("raw_discard"))) return false;
+    rawTextarea.value = currentRawText;
+    return true;
+  }
+
+  function canLeaveDocument() {
+    if (rawSaving || workspaceLoading) return false;
+    return finishBlockEdit() && discardRawDraft();
+  }
+
+  function syncTooltipToggleButton() {
+    document.body.classList.toggle("sh-tips-enabled", shTooltipEnabled);
+    if (!btnToggleTooltip) return;
+    btnToggleTooltip.classList.toggle("active", shTooltipEnabled);
+    const key = shTooltipEnabled ? "btn_tooltip_on" : "btn_tooltip_off";
+    btnToggleTooltip.setAttribute("data-i18n", key);
+    if (window.VibeI18n) {
+      btnToggleTooltip.textContent = window.VibeI18n.t(key);
+    }
+  }
 
   function updateStatsPill() {
     if (!currentDocData) return;
+    const totalMods = currentDocData.segments.length;
     const aiCount = currentDocData.segments.filter((s) => s.kind === "ai_block").length;
     const isEn = window.VibeI18n && window.VibeI18n.getLang() === "en";
-    currentStatsPill.textContent = isEn
-      ? `${currentDocData.total_lines} lines · ${aiCount} @AI blocks`
-      : `${currentDocData.total_lines} 行 · ${aiCount} 个 @AI 方块`;
+    if (aiCount > 0) {
+      currentStatsPill.textContent = isEn
+        ? `${currentDocData.total_lines} lines · ${totalMods} modules (${aiCount} @AI)`
+        : `${currentDocData.total_lines} 行 · ${totalMods} 个模块 (${aiCount} @AI)`;
+    } else {
+      currentStatsPill.textContent = isEn
+        ? `${currentDocData.total_lines} lines · ${totalMods} modules`
+        : `${currentDocData.total_lines} 行 · ${totalMods} 个模块`;
+    }
   }
 
   function applyI18n() {
     if (!window.VibeI18n) return;
+    captureBlockDraft();
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const key = el.getAttribute("data-i18n");
       el.textContent = window.VibeI18n.t(key);
     });
+    syncTooltipToggleButton();
     if (projectPathInput) {
       projectPathInput.placeholder = window.VibeI18n.t("path_input_placeholder");
     }
@@ -74,12 +155,39 @@
     renderFileList();
     renderBlockCanvas();
     renderOutline();
+    if (activeBlockDraft && activeBlockDraft.mode === "modal") renderBlockModal();
   }
 
   // ---------------------------------------------------------------------------
   // 1. 初始化语言与主题选择器及自定义主题扩展接口
   // ---------------------------------------------------------------------------
   function initThemesAndLang() {
+    // 记住编辑偏好，并把已有草稿迁移到新选中的编辑方式。
+    // Remember the editing preference and move any existing draft to the selected mode.
+    blockEditModeSelect.value = blockEditMode;
+    blockEditModeSelect.addEventListener("change", () => {
+      if (activeBlockDraft && activeBlockDraft.saving) {
+        blockEditModeSelect.value = blockEditMode;
+        return;
+      }
+      captureBlockDraft();
+      blockEditMode = blockEditModeSelect.value === "modal" ? "modal" : "inline";
+      localStorage.setItem("vibedoc_block_edit_mode", blockEditMode);
+      if (activeBlockDraft) {
+        activeBlockDraft.mode = blockEditMode;
+        showBlockEditor();
+      }
+    });
+    syncTooltipToggleButton();
+    if (btnToggleTooltip) {
+      btnToggleTooltip.addEventListener("click", () => {
+        shTooltipEnabled = !shTooltipEnabled;
+        localStorage.setItem("vibedoc_sh_tooltip", shTooltipEnabled ? "1" : "0");
+        if (!shTooltipEnabled) hideShTooltip();
+        syncTooltipToggleButton();
+      });
+    }
+
     if (langSelect && window.VibeI18n) {
       langSelect.value = window.VibeI18n.getLang();
       langSelect.addEventListener("change", (e) => {
@@ -400,32 +508,63 @@
   }
 
   async function switchWorkspace(targetPath) {
-    const res = await fetch("/api/workspace/open", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: targetPath }),
-    });
-    const data = await res.json();
-    if (!data.ok) {
-      alert(data.error || "Failed to open folder");
-      return;
+    if (!canLeaveDocument()) return;
+    // 工作区切换时冻结旧文档，防止异步响应把草稿和路径错配。
+    // Freeze the old document during workspace changes to prevent drafts from being paired with a new path.
+    workspaceLoading = true;
+    ++documentRequestId;
+    documentLoading = false;
+    rawTextarea.readOnly = true;
+    document.getElementById("btn-save-raw").disabled = true;
+    try {
+      const res = await fetch("/api/workspace/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: targetPath }),
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        alert(data.error || "Failed to open folder");
+        return;
+      }
+      treeSearchQuery = "";
+      if (fileSearchInput) fileSearchInput.value = "";
+      workspaceFiles = data.files || [];
+      workspaceProfile = data.workspace || null;
+      workspacePresets = data.presets || [];
+      const nextFile = data.initial_file || workspaceFiles[0] || "";
+      if (nextFile) currentFile = nextFile;
+      initDefaultTreeExpansion();
+      if (projectPathInput && workspaceProfile) {
+        projectPathInput.value = workspaceProfile.display_path || workspaceProfile.path || "";
+      }
+      renderWorkspaceHeader();
+      renderFileList();
+      workspaceLoading = false;
+      if (nextFile) {
+        await openDocument(nextFile);
+      } else {
+        clearDocumentView();
+      }
+    } finally {
+      workspaceLoading = false;
+      rawTextarea.readOnly = documentLoading || rawSaving;
+      document.getElementById("btn-save-raw").disabled = documentLoading || rawSaving;
     }
-    treeSearchQuery = "";
-    if (fileSearchInput) fileSearchInput.value = "";
-    workspaceFiles = data.files || [];
-    workspaceProfile = data.workspace || null;
-    workspacePresets = data.presets || [];
-    const nextFile = data.initial_file || workspaceFiles[0] || "";
-    if (nextFile) currentFile = nextFile;
-    initDefaultTreeExpansion();
-    if (projectPathInput && workspaceProfile) {
-      projectPathInput.value = workspaceProfile.display_path || workspaceProfile.path || "";
-    }
-    renderWorkspaceHeader();
-    renderFileList();
-    if (nextFile) {
-      await openDocument(nextFile);
-    }
+  }
+
+  // 空项目不继续显示上一个项目的文档，避免错误的保存目标。
+  // Empty workspaces must not retain the previous document or its save target.
+  function clearDocumentView() {
+    currentFile = "";
+    currentDocData = null;
+    currentRawText = "";
+    rawTextarea.value = "";
+    viewBlocksEl.replaceChildren();
+    outlineListEl.replaceChildren();
+    document.getElementById("flowchart-stage-container").replaceChildren();
+    currentFilePill.textContent = "—";
+    currentStatsPill.textContent = "";
   }
 
   function initProjectReaderControls() {
@@ -435,6 +574,7 @@
 
     if (btnPick) {
       btnPick.addEventListener("click", async () => {
+        if (!canLeaveDocument()) return;
         if (window.__VIBEDOC_NATIVE_APP__) {
           const curDir = (workspaceProfile && workspaceProfile.path) || "";
           const pickedPath = window.prompt("__VIBEDOC_PICK_FOLDER__", curDir);
@@ -444,28 +584,41 @@
           return;
         }
 
-        const res = await fetch("/api/workspace/pick", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({}),
-        });
-        const data = await res.json();
-        if (data.cancelled) return;
-        if (!data.ok) {
-          alert(data.error || "Folder picker failed");
-          return;
+        workspaceLoading = true;
+        ++documentRequestId;
+        documentLoading = false;
+        rawTextarea.readOnly = true;
+        document.getElementById("btn-save-raw").disabled = true;
+        try {
+          const res = await fetch("/api/workspace/pick", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+          const data = await res.json();
+          if (data.cancelled) return;
+          if (!data.ok) {
+            alert(data.error || "Folder picker failed");
+            return;
+          }
+          treeSearchQuery = "";
+          if (fileSearchInput) fileSearchInput.value = "";
+          workspaceFiles = data.files || [];
+          workspaceProfile = data.workspace || null;
+          workspacePresets = data.presets || [];
+          const nextFile = data.initial_file || workspaceFiles[0] || "";
+          if (nextFile) currentFile = nextFile;
+          initDefaultTreeExpansion();
+          renderWorkspaceHeader();
+          renderFileList();
+          workspaceLoading = false;
+          if (nextFile) await openDocument(nextFile);
+          else clearDocumentView();
+        } finally {
+          workspaceLoading = false;
+          rawTextarea.readOnly = documentLoading || rawSaving;
+          document.getElementById("btn-save-raw").disabled = documentLoading || rawSaving;
         }
-        treeSearchQuery = "";
-        if (fileSearchInput) fileSearchInput.value = "";
-        workspaceFiles = data.files || [];
-        workspaceProfile = data.workspace || null;
-        workspacePresets = data.presets || [];
-        const nextFile = data.initial_file || workspaceFiles[0] || "";
-        if (nextFile) currentFile = nextFile;
-        initDefaultTreeExpansion();
-        renderWorkspaceHeader();
-        renderFileList();
-        if (nextFile) await openDocument(nextFile);
       });
     }
 
@@ -513,74 +666,91 @@
   }
 
   async function openDocument(filepath, targetAnchorOrLine) {
-    currentFile = filepath;
-    localStorage.setItem("vibedoc_current_file", filepath);
-    ensureFileAncestorsExpanded(filepath);
-
-    const res = await fetch(`/api/document?path=${encodeURIComponent(filepath)}`);
-    if (!res.ok) {
-      const fallback =
-        (workspaceProfile && workspaceProfile.skills && workspaceProfile.skills[0] && workspaceProfile.skills[0].path) ||
-        workspaceFiles[0];
-      if (fallback && filepath !== fallback) {
-        return openDocument(fallback);
+    if (!canLeaveDocument()) return false;
+    // 只应用最后一次读取响应；等待期间不允许基于旧文档新建草稿。
+    // Apply only the latest read response; do not start drafts against the old document while loading.
+    const requestId = ++documentRequestId;
+    documentLoading = true;
+    rawTextarea.readOnly = true;
+    document.getElementById("btn-save-raw").disabled = true;
+    try {
+      const res = await fetch(`/api/document?path=${encodeURIComponent(filepath)}`);
+      if (requestId !== documentRequestId) return false;
+      if (!res.ok) {
+        const fallback =
+          (workspaceProfile && workspaceProfile.skills && workspaceProfile.skills[0] && workspaceProfile.skills[0].path) ||
+          workspaceFiles[0];
+        if (fallback && filepath !== fallback) {
+          return openDocument(fallback);
+        }
+        return;
       }
-      return;
-    }
-    const data = await res.json();
-    currentDocData = data.parsed;
-    currentRawText = data.raw_text;
+      const data = await res.json();
+      if (requestId !== documentRequestId) return false;
+      currentFile = filepath;
+      localStorage.setItem("vibedoc_current_file", filepath);
+      ensureFileAncestorsExpanded(filepath);
+      currentDocData = data.parsed;
+      currentRawText = data.raw_text;
 
-    // 确保 .txt 文档的 ==== / ---- 抬头横幅始终注入流程图目录节点
-    if (
-      filepath.toLowerCase().endsWith(".txt") &&
-      currentDocData &&
-      currentDocData.flowchart &&
-      Array.isArray(currentDocData.flowchart.nodes) &&
-      !currentDocData.flowchart.nodes.some((n) => n.node_type === "heading")
-    ) {
-      const firstSeg = (currentDocData.segments || [])[0];
-      if (firstSeg && firstSeg.kind === "text") {
-        const sLines = firstSeg.raw_text.split("\n");
-        let idx = 0;
-        while (idx < sLines.length && !/^[=-]{4,}$/.test(sLines[idx].trim())) idx++;
-        if (idx < sLines.length) {
-          const bStart = idx;
-          idx++;
-          const bContent = [];
-          while (idx < sLines.length && !/^[=-]{4,}$/.test(sLines[idx].trim())) {
-            if (sLines[idx].trim()) bContent.push(sLines[idx].trim());
+      // 确保 .txt 文档的 ==== / ---- 抬头横幅始终注入流程图目录节点
+      if (
+        filepath.toLowerCase().endsWith(".txt") &&
+        currentDocData &&
+        currentDocData.flowchart &&
+        Array.isArray(currentDocData.flowchart.nodes) &&
+        !currentDocData.flowchart.nodes.some((n) => n.node_type === "heading")
+      ) {
+        const firstSeg = (currentDocData.segments || [])[0];
+        if (firstSeg && firstSeg.kind === "text") {
+          const sLines = firstSeg.raw_text.split("\n");
+          let idx = 0;
+          while (idx < sLines.length && !/^[=-]{4,}$/.test(sLines[idx].trim())) idx++;
+          if (idx < sLines.length) {
+            const bStart = idx;
             idx++;
-          }
-          if (idx < sLines.length && bContent.length > 0) {
-            currentDocData.flowchart.nodes.unshift({
-              id: `txt_banner_${firstSeg.id}_${bStart}`,
-              seg_id: firstSeg.id,
-              node_type: "heading",
-              level: 1,
-              tag: "SECTION",
-              title: bContent[0],
-              subtitle: bContent.slice(1).join(" · ") || `L${firstSeg.start_line + bStart}`,
-              start_line: firstSeg.start_line + bStart,
-              end_line: firstSeg.start_line + idx,
-            });
+            const bContent = [];
+            while (idx < sLines.length && !/^[=-]{4,}$/.test(sLines[idx].trim())) {
+              if (sLines[idx].trim()) bContent.push(sLines[idx].trim());
+              idx++;
+            }
+            if (idx < sLines.length && bContent.length > 0) {
+              currentDocData.flowchart.nodes.unshift({
+                id: `txt_banner_${firstSeg.id}_${bStart}`,
+                seg_id: firstSeg.id,
+                node_type: "heading",
+                level: 1,
+                tag: "SECTION",
+                title: bContent[0],
+                subtitle: bContent.slice(1).join(" · ") || `L${firstSeg.start_line + bStart}`,
+                start_line: firstSeg.start_line + bStart,
+                end_line: firstSeg.start_line + idx,
+              });
+            }
           }
         }
       }
-    }
 
-    currentFilePill.textContent = filepath;
-    updateStatsPill();
-    rawTextarea.value = currentRawText;
+      currentFilePill.textContent = filepath;
+      updateStatsPill();
+      rawTextarea.value = currentRawText;
 
-    renderBlockCanvas();
-    renderOutline();
-    renderFileList();
+      renderBlockCanvas();
+      renderOutline();
+      renderFileList();
 
-    if (targetAnchorOrLine) {
-      scrollToAnchorOrLine(targetAnchorOrLine);
-    } else {
-      viewBlocksEl.scrollTop = 0;
+      if (targetAnchorOrLine) {
+        scrollToAnchorOrLine(targetAnchorOrLine);
+      } else {
+        viewBlocksEl.scrollTop = 0;
+      }
+      return true;
+    } finally {
+      if (requestId === documentRequestId) {
+        documentLoading = false;
+        rawTextarea.readOnly = rawSaving;
+        document.getElementById("btn-save-raw").disabled = rawSaving;
+      }
     }
   }
 
@@ -705,12 +875,112 @@
     }
   }
 
+  // 悬浮窗单例：用于即时展示 Shell 常见函数 / 内置命令 / 脚本内自定义函数的意义说明
+  let shTooltipEl = null;
+  function ensureShTooltip() {
+    if (!shTooltipEl) {
+      shTooltipEl = document.createElement("div");
+      shTooltipEl.id = "sh-hover-tooltip";
+      shTooltipEl.className = "sh-hover-tooltip hidden";
+      document.body.appendChild(shTooltipEl);
+    }
+    return shTooltipEl;
+  }
+
+  function showShTooltip(targetEl, evt) {
+    // 仅在顶栏开启了「💡 函数释义: 开」或用户按住 Option/Alt 键悬停时才弹出释义悬浮窗
+    if (!shTooltipEnabled && !(evt && evt.altKey)) return;
+
+    const token = targetEl.getAttribute("data-sh-token");
+    if (!token || !window.VibeRendererRegistry.getShellTokenDoc) return;
+    const doc = window.VibeRendererRegistry.getShellTokenDoc(token);
+    if (!doc) return;
+
+    const tip = ensureShTooltip();
+    const esc = window.VibeRendererRegistry.escapeHtml;
+    const formattedDesc = esc(doc.desc)
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, '<code class="sh-tip-inline-code">$1</code>');
+
+    tip.innerHTML = `
+      <div class="sh-tip-head">
+        <span class="sh-tip-cat">${esc(doc.category)}</span>
+        <code class="sh-tip-token">${esc(doc.token)}</code>
+      </div>
+      <div class="sh-tip-body">${formattedDesc}</div>
+    `;
+    tip.classList.remove("hidden");
+
+    const rect = targetEl.getBoundingClientRect();
+    const tipRect = tip.getBoundingClientRect();
+    let top = rect.top - tipRect.height - 8;
+    if (top < 12) {
+      top = rect.bottom + 8;
+    }
+    let left = rect.left + rect.width / 2 - tipRect.width / 2;
+    left = Math.max(12, Math.min(left, window.innerWidth - tipRect.width - 12));
+
+    tip.style.top = `${Math.round(top)}px`;
+    tip.style.left = `${Math.round(left)}px`;
+  }
+
+  function hideShTooltip() {
+    if (shTooltipEl) {
+      shTooltipEl.classList.add("hidden");
+    }
+  }
+
   function renderBlockCanvas() {
     if (!currentDocData) return;
+    hideShTooltip();
+
+    // 预扫描当前 Shell 脚本内的所有自定义函数，确保跨段调用也能高亮并悬浮显示函数释义
+    if (window.VibeRendererRegistry.clearLocalShellFuncs) {
+      window.VibeRendererRegistry.clearLocalShellFuncs();
+      if (/\.(sh|bash|zsh)$/i.test(currentFile || "")) {
+        currentDocData.segments.forEach((seg) => {
+          const lines = (seg.raw_text || "").split("\n");
+          const comments = [];
+          lines.forEach((l) => {
+            const t = l.trim();
+            if (t.startsWith("#") && !t.startsWith("#!")) {
+              const c = t.replace(/^#+\s*[=-]*\s*|\s*[=-]*$/g, "").trim();
+              if (c && !/^[-=*_~]{3,}$/.test(c) && !c.startsWith("@AI:")) {
+                comments.push(c);
+              }
+            } else if (t) {
+              const fnM =
+                t.match(/^function\s+([a-zA-Z_][a-zA-Z0-9_-]*)\s*(?:\(\s*\))?\s*\{?/) ||
+                t.match(/^([a-zA-Z_][a-zA-Z0-9_-]*)\s*\(\s*\)\s*\{?/);
+              if (fnM) {
+                window.VibeRendererRegistry.registerLocalShellFunc(fnM[1], {
+                  line: seg.start_line,
+                  desc: seg.purpose_comment || comments.join(" · ") || `定义于 L${seg.start_line}-${seg.end_line} 的脚本函数`,
+                });
+              }
+            }
+          });
+        });
+      }
+    }
+
+    // 每个解析块只使用一个容器，避免嵌套卡片重复打开同一份原文。
+    // Use one host per parsed block so nested cards cannot open duplicate copies of its source.
     const html = currentDocData.segments
-      .map((seg) => window.VibeRendererRegistry.renderSegment(seg, currentFile))
+      .map((seg) => {
+        const editing = activeBlockDraft && activeBlockDraft.mode === "inline" && activeBlockDraft.segment.id === seg.id;
+        const body = editing ? renderInlineEditorMarkup(seg) : window.VibeRendererRegistry.renderSegment(seg, currentFile);
+        const esc = window.VibeRendererRegistry.escapeHtml;
+        return `<div class="block-segment" data-seg-id="${esc(seg.id)}" tabindex="-1">${body}</div>`;
+      })
       .join("");
     viewBlocksEl.innerHTML = html;
+
+    // 0. 绑定所有 Shell 常见函数/命令/内置变量的悬浮窗释义 (.sh-has-tip)
+    viewBlocksEl.querySelectorAll(".sh-has-tip[data-sh-token]").forEach((tokEl) => {
+      tokEl.addEventListener("mouseenter", (e) => showShTooltip(tokEl, e));
+      tokEl.addEventListener("mouseleave", hideShTooltip);
+    });
 
     // 1. 优先绑定画布内所有超链接 (.md-link) 与行内文件引用 (.md-file-ref) 点击事件
     viewBlocksEl.querySelectorAll("[data-vibe-href], a.md-link").forEach((linkEl) => {
@@ -722,14 +992,29 @@
       });
     });
 
-    // 2. 绑定所有 @AI:* 方块及 Python/JS 头文件/代码块的点击事件 -> 打开窗口化修改器
-    viewBlocksEl.querySelectorAll(".ai-card, .py-interactive-block").forEach((card) => {
-      card.addEventListener("click", () => {
-        const segId = card.dataset.segId;
+    // 统一块级点击入口，保留链接与选词行为，编辑器内部点击不重新打开。
+    // Route clicks once per block, preserving links and selection without reopening editor controls.
+    viewBlocksEl.querySelectorAll(".block-segment").forEach((host) => {
+      host.addEventListener("click", (e) => {
+        if (e.target.closest(".inline-block-editor, a, button, input, select, textarea, [data-vibe-href]")) return;
+        const sel = window.getSelection ? window.getSelection().toString().trim() : "";
+        if (sel.length > 0 && !(e.target && e.target.closest && e.target.closest(".module-edit-pill"))) {
+          return;
+        }
+        const segId = host.dataset.segId;
         const seg = currentDocData.segments.find((s) => s.id === segId);
-        if (seg) openBlockModal(seg);
+        if (seg) openBlockEditor(seg);
+      });
+      host.addEventListener("keydown", (e) => {
+        if (!e.target.matches(".ai-card, .py-interactive-block, .block-segment")) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          const seg = currentDocData.segments.find((s) => s.id === host.dataset.segId);
+          if (seg) openBlockEditor(seg);
+        }
       });
     });
+    bindInlineEditor();
   }
 
   function bindFlowchartClicks(rootEl) {
@@ -753,15 +1038,20 @@
         const nodeType = nodeEl.dataset.nodeType;
         const seg = currentDocData.segments.find((s) => s.id === segId);
         if (!seg) return;
-        if (nodeType === "ai_block") {
-          openBlockModal(seg);
+        if (nodeType === "ai_block" || nodeType === "code_symbol" || rootEl.id === "flowchart-stage-container") {
+          openBlockEditor(seg);
         } else {
-          // 若点击的是章节标题节点，切换到渲染视图并平滑滚动定位到该段落
+          // 侧边栏点击章节/阶段节点时，切换到渲染视图并平滑滚动定位到对应模块
           const blocksTab = document.querySelector('.mode-tab[data-mode="blocks"]');
           if (blocksTab) blocksTab.click();
           const targetDom = viewBlocksEl.querySelector(`[data-seg-id="${segId}"]`);
           if (targetDom) targetDom.scrollIntoView({ behavior: "smooth", block: "center" });
         }
+      });
+      nodeEl.addEventListener("dblclick", () => {
+        const segId = nodeEl.dataset.segId;
+        const seg = currentDocData.segments.find((s) => s.id === segId);
+        if (seg) openBlockEditor(seg);
       });
     });
   }
@@ -780,50 +1070,286 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 4. 窗口化方块查看与修改器 (Modal Inspector & Editor)
+  // 4. 行内与弹窗编辑共享草稿和保存流程。
+  // 4. Inline and popup editors share their draft and save flow.
   // ---------------------------------------------------------------------------
-  function openBlockModal(seg) {
-    activeModalSegment = seg;
-    const i18n = window.VibeI18n;
-    const tag = seg.tag || "CONTEXT";
-    const meaning = i18n ? i18n.t(`tag_meaning_${tag}`) : seg.meaning || "";
-    const behavior = i18n ? i18n.t(`tag_behavior_${tag}`) : seg.behavior || "";
-    modalTitle.textContent = seg.tag
-      ? `@AI:${tag} · ${meaning} (${behavior})`
-      : `L${seg.start_line}-${seg.end_line}`;
-    modalLineRange.textContent = `L${seg.start_line}-${seg.end_line}`;
-    modalTagSelect.value = seg.tag || "CONTEXT";
-    modalSigPreview.textContent = seg.signature || "-";
-    modalPurposePreview.textContent = seg.purpose_comment ? `# ${seg.purpose_comment}` : "";
-    modalRawEditor.value = seg.raw_text;
-    const hashLabel = i18n ? i18n.t("hash_prefix") : "区块完整性指纹 SHA-256:";
-    modalHashInfo.textContent = `${hashLabel} #${seg.block_hash}`;
+  function openBlockEditor(seg) {
+    if (documentLoading || rawSaving || workspaceLoading) return;
+    captureBlockDraft();
+    if (activeBlockDraft && activeBlockDraft.segment.id === seg.id) {
+      showBlockEditor();
+      return;
+    }
+    if (!canLeaveDocument()) return;
+    activeBlockDraft = {
+      segment: seg,
+      path: currentFile,
+      workspace: workspaceProfile && workspaceProfile.path,
+      baseText: currentRawText,
+      value: seg.raw_text,
+      tag: seg.kind === "ai_block" ? seg.tag : "NONE",
+      unlocked: false,
+      mode: blockEditMode,
+      saving: false,
+      errorKey: "",
+    };
+    showBlockEditor();
+  }
 
-    const isLock = seg.tag === "LOCK";
+  function showBlockEditor() {
+    if (!activeBlockDraft) return;
+    blockModal.classList.toggle("hidden", activeBlockDraft.mode !== "modal");
+    renderBlockCanvas();
+    if (activeBlockDraft.mode === "modal") {
+      renderBlockModal();
+      modalRawEditor.focus();
+    } else {
+      const blocksTab = document.querySelector('.mode-tab[data-mode="blocks"]');
+      blocksTab.click();
+      const editor = viewBlocksEl.querySelector(".inline-editor-textarea");
+      if (editor) {
+        editor.focus({ preventScroll: true });
+        editor.closest(".inline-block-editor").scrollIntoView({ block: "nearest" });
+      }
+    }
+  }
+
+  function renderInlineEditorMarkup(seg) {
+    const esc = window.VibeRendererRegistry.escapeHtml;
+    // 原文通过 textarea.value 注入，避免文档内容被当作编辑器 HTML。
+    // Assign source through textarea.value so document text cannot become editor HTML.
+    return `<section class="inline-block-editor" aria-label="${esc(editText("inline_editor_title"))}">
+      <div class="inline-editor-header">
+        <div class="inline-editor-heading">
+          <label class="inline-editor-title" for="inline-source-editor">${esc(editText("inline_editor_title"))}</label>
+          <span class="inline-editor-range">L${seg.start_line}–${seg.end_line}</span>
+          <span class="inline-editor-status" aria-live="polite"></span>
+        </div>
+        <div class="inline-editor-actions">
+          <button class="btn inline-popup" type="button">${esc(editText("edit_mode_modal"))}</button>
+          <button class="btn inline-cancel" type="button">${esc(editText("inline_cancel"))}</button>
+          <button class="btn btn-primary inline-save" type="button">${esc(editText("inline_save"))}</button>
+        </div>
+      </div>
+      <div class="inline-editor-lock" ${activeBlockDraft.tag === "LOCK" ? "" : "hidden"}>
+        <span>${esc(editText("inline_locked"))}</span>
+        <label class="inline-editor-unlock"><input type="checkbox" /> ${esc(editText("inline_unlock"))}</label>
+      </div>
+      <textarea id="inline-source-editor" class="inline-editor-textarea" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="inline-editor-hint"></textarea>
+      <div class="inline-editor-footer" id="inline-editor-hint">${esc(editText("inline_hint"))}</div>
+      <div class="inline-editor-error" role="alert" hidden></div>
+    </section>`;
+  }
+
+  function bindInlineEditor() {
+    const editor = viewBlocksEl.querySelector(".inline-editor-textarea");
+    const draft = activeBlockDraft;
+    if (!editor || !draft || draft.mode !== "inline") return;
+    editor.value = draft.value;
+    const unlock = viewBlocksEl.querySelector(".inline-editor-unlock input");
+    unlock.checked = draft.unlocked;
+    unlock.addEventListener("change", () => {
+      draft.unlocked = unlock.checked;
+      syncBlockEditorControls();
+      if (draft.unlocked) editor.focus();
+    });
+    const resizeEditor = () => {
+      editor.style.height = "auto";
+      editor.style.height = `${Math.min(Math.max(editor.scrollHeight + 2, 160), window.innerHeight * 0.65)}px`;
+    };
+    editor.addEventListener("input", () => {
+      draft.value = editor.value;
+      resizeEditor();
+      syncBlockEditorControls();
+    });
+    editor.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        saveBlockDraft();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        finishBlockEdit();
+      } else if (e.key === "Tab" && !e.shiftKey && !editor.readOnly) {
+        // 在源码中插入四个空格；Shift+Tab 保留原生反向焦点导航。
+        // Insert four spaces in source; Shift+Tab retains native backward focus navigation.
+        e.preventDefault();
+        editor.setRangeText("    ", editor.selectionStart, editor.selectionEnd, "end");
+        editor.dispatchEvent(new Event("input"));
+      }
+    });
+    viewBlocksEl.querySelector(".inline-save").addEventListener("click", saveBlockDraft);
+    viewBlocksEl.querySelector(".inline-cancel").addEventListener("click", closeBlockEditor);
+    viewBlocksEl.querySelector(".inline-popup").addEventListener("click", () => {
+      blockEditModeSelect.value = "modal";
+      blockEditModeSelect.dispatchEvent(new Event("change"));
+    });
+    resizeEditor();
+    syncBlockEditorControls();
+  }
+
+  function syncBlockEditorControls() {
+    const draft = activeBlockDraft;
+    if (!draft) return;
+    const locked = draft.tag === "LOCK" && !draft.unlocked;
+    blockEditModeSelect.disabled = draft.saving;
+    if (draft.mode === "inline") {
+      const root = viewBlocksEl.querySelector(".inline-block-editor");
+      if (!root) return;
+      root.querySelector("textarea").readOnly = locked || draft.saving;
+      root.querySelector(".inline-save").disabled = locked || draft.saving;
+      root.querySelector(".inline-save").textContent = editText(draft.saving ? "inline_saving" : "inline_save");
+      root.querySelector(".inline-cancel").disabled = draft.saving;
+      root.querySelector(".inline-popup").disabled = draft.saving;
+      root.querySelector("input").disabled = draft.saving;
+      root.querySelector(".inline-editor-status").textContent = draft.value !== draft.segment.raw_text ? editText("inline_unsaved") : "";
+      const error = root.querySelector(".inline-editor-error");
+      error.hidden = !draft.errorKey;
+      error.textContent = draft.errorKey ? editText(draft.errorKey) : "";
+    } else {
+      modalRawEditor.disabled = locked || draft.saving;
+      modalTagSelect.disabled = draft.saving;
+      modalUnlockCheckbox.disabled = draft.saving;
+      document.getElementById("btn-save-modal").disabled = locked || draft.saving;
+      document.getElementById("btn-save-modal").textContent = editText(draft.saving ? "inline_saving" : "btn_save_modal");
+      document.getElementById("btn-cancel-modal").disabled = draft.saving;
+      document.getElementById("btn-close-modal").disabled = draft.saving;
+      document.getElementById("btn-edit-inline").disabled = draft.saving;
+      modalSaveError.hidden = !draft.errorKey;
+      modalSaveError.textContent = draft.errorKey ? editText(draft.errorKey) : "";
+    }
+  }
+
+  async function saveBlockDraft() {
+    captureBlockDraft();
+    const draft = activeBlockDraft;
+    if (!draft || draft.saving || (draft.tag === "LOCK" && !draft.unlocked)) return;
+    if (draft.value === draft.segment.raw_text) {
+      closeBlockEditor();
+      return;
+    }
+    draft.saving = true;
+    draft.errorKey = "";
+    syncBlockEditorControls();
+    const stage = viewBlocksEl.closest(".main-stage");
+    const scrollTop = stage.scrollTop;
+    try {
+      // 写回固定的文档快照；服务端拒绝已变化的内容或工作区。
+      // Save against the captured document snapshot; the server rejects changed content or workspaces.
+      const res = await fetch("/api/segment/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path: draft.path,
+          start_line: draft.segment.start_line,
+          end_line: draft.segment.end_line,
+          new_raw_text: draft.value,
+          expected_content: draft.baseText,
+          expected_workspace: draft.workspace,
+        }),
+      });
+      if (res.status === 409) {
+        draft.errorKey = "inline_conflict";
+        return;
+      }
+      let out = await res.json();
+      if (!res.ok || !out.ok) throw new Error("Block save failed");
+      // 兼容尚未重启的旧服务：成功写入后补读文档，不重复提交修改。
+      // Support older running servers by fetching the saved document without resubmitting the edit.
+      if (!out.parsed || typeof out.raw_text !== "string") {
+        const refresh = await fetch(`/api/document?path=${encodeURIComponent(draft.path)}`);
+        if (!refresh.ok) throw new Error("Document refresh failed");
+        out = await refresh.json();
+        if (!out.parsed || typeof out.raw_text !== "string") throw new Error("Document refresh failed");
+      }
+      currentDocData = out.parsed;
+      currentRawText = out.raw_text;
+      rawTextarea.value = currentRawText;
+      activeBlockDraft = null;
+      blockModal.classList.add("hidden");
+      updateStatsPill();
+      renderBlockCanvas();
+      renderOutline();
+      stage.scrollTop = scrollTop;
+    } catch (error) {
+      draft.errorKey = "inline_save_error";
+    } finally {
+      draft.saving = false;
+      blockEditModeSelect.disabled = false;
+      syncBlockEditorControls();
+    }
+  }
+
+  function renderBlockModal() {
+    const draft = activeBlockDraft;
+    const seg = draft.segment;
+    const i18n = window.VibeI18n;
+    const tag = draft.tag;
+    const hasAiTag = tag !== "NONE";
+
+    if (hasAiTag) {
+      const meaning = i18n ? i18n.t(`tag_meaning_${tag}`) : seg.meaning || "";
+      const behavior = i18n ? i18n.t(`tag_behavior_${tag}`) : seg.behavior || "";
+      modalTitle.textContent = `@AI:${tag} · ${meaning} (${behavior})`;
+    } else {
+      const quickTitle = i18n ? i18n.t("modal_quick_edit_title") : "✏️ 模块快速编辑";
+      modalTitle.textContent = seg.signature
+        ? `${quickTitle} · ${seg.signature}`
+        : `${quickTitle} (L${seg.start_line}-${seg.end_line})`;
+    }
+
+    modalLineRange.textContent = `L${seg.start_line}-${seg.end_line}`;
+    modalTagSelect.value = tag;
+    modalSigPreview.textContent = seg.signature || `Module L${seg.start_line}-${seg.end_line}`;
+    modalPurposePreview.textContent = seg.purpose_comment ? `# ${seg.purpose_comment}` : "";
+    modalRawEditor.value = draft.value;
+    const hashLabel = i18n ? i18n.t("hash_prefix") : "区块完整性指纹 SHA-256:";
+    modalHashInfo.textContent = `${hashLabel} #${seg.block_hash || "-"}`;
+
+    const isLock = tag === "LOCK";
     modalLockGuardBar.style.display = isLock ? "flex" : "none";
-    modalUnlockCheckbox.checked = false;
-    modalRawEditor.disabled = isLock;
+    modalUnlockCheckbox.checked = draft.unlocked;
 
     blockModal.classList.remove("hidden");
+    syncBlockEditorControls();
   }
 
-  function closeBlockModal() {
-    blockModal.classList.add("hidden");
-    activeModalSegment = null;
-  }
-
-  modalUnlockCheckbox.addEventListener("change", (e) => {
-    modalRawEditor.disabled = !e.target.checked;
+  modalUnlockCheckbox.addEventListener("change", () => {
+    captureBlockDraft();
+    syncBlockEditorControls();
   });
 
-  // 当切换标签下拉框时，同步更新首行 # @AI:TAG
+  modalRawEditor.addEventListener("input", captureBlockDraft);
+
+  // 切换标签时沿用原有标记转换，并同步共享草稿。
+  // Retain the existing tag conversion and synchronize the shared draft when tags change.
   modalTagSelect.addEventListener("change", (e) => {
     const newTag = e.target.value;
     const lines = modalRawEditor.value.split("\n");
-    if (lines.length > 0 && /@AI:(LOCK|EDIT|SKIP|CONSTRAINT|CONTEXT)/i.test(lines[0])) {
+    const firstLineHasAi = lines.length > 0 && /@AI:(LOCK|EDIT|SKIP|CONSTRAINT|CONTEXT)/i.test(lines[0]);
+
+    if (newTag === "NONE") {
+      if (firstLineHasAi) {
+        lines.shift();
+        if (lines.length > 0 && /@AI:END/i.test(lines[lines.length - 1])) {
+          lines.pop();
+        }
+        modalRawEditor.value = lines.join("\n");
+      }
+    } else if (firstLineHasAi) {
       lines[0] = lines[0].replace(/@AI:(LOCK|EDIT|SKIP|CONSTRAINT|CONTEXT)/i, `@AI:${newTag}`);
       modalRawEditor.value = lines.join("\n");
+    } else {
+      const fn = (currentFile || "").toLowerCase();
+      if (/\.(md|markdown|mdx|mdc)$/.test(fn)) {
+        modalRawEditor.value = [`<!-- @AI:${newTag} -->`, ...lines, "<!-- @AI:END -->"].join("\n");
+      } else if (/\.(js|mjs|cjs|ts)$/.test(fn)) {
+        modalRawEditor.value = [`// @AI:${newTag}`, ...lines].join("\n");
+      } else {
+        modalRawEditor.value = [`# @AI:${newTag}`, ...lines].join("\n");
+      }
     }
+
     const isLock = newTag === "LOCK";
     modalLockGuardBar.style.display = isLock ? "flex" : "none";
     if (!isLock) {
@@ -831,50 +1357,53 @@
     } else {
       modalRawEditor.disabled = !modalUnlockCheckbox.checked;
     }
+    captureBlockDraft();
+    syncBlockEditorControls();
   });
 
-  document.getElementById("btn-close-modal").addEventListener("click", closeBlockModal);
-  document.getElementById("btn-cancel-modal").addEventListener("click", closeBlockModal);
-
-  document.getElementById("btn-save-modal").addEventListener("click", async () => {
-    if (!activeModalSegment) return;
-    const res = await fetch("/api/segment/update", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        path: currentFile,
-        start_line: activeModalSegment.start_line,
-        end_line: activeModalSegment.end_line,
-        new_raw_text: modalRawEditor.value,
-      }),
-    });
-    const out = await res.json();
-    if (out.ok) {
-      closeBlockModal();
-      await openDocument(currentFile);
-    }
+  document.getElementById("btn-close-modal").addEventListener("click", finishBlockEdit);
+  document.getElementById("btn-cancel-modal").addEventListener("click", closeBlockEditor);
+  document.getElementById("btn-save-modal").addEventListener("click", saveBlockDraft);
+  document.getElementById("btn-edit-inline").addEventListener("click", () => {
+    blockEditModeSelect.value = "inline";
+    blockEditModeSelect.dispatchEvent(new Event("change"));
   });
 
   // ---------------------------------------------------------------------------
   // 5. 纯文本无损保存与新建文件
   // ---------------------------------------------------------------------------
   document.getElementById("btn-save-raw").addEventListener("click", async () => {
-    const res = await fetch("/api/document/save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        path: currentFile,
-        content: rawTextarea.value,
-      }),
-    });
-    const out = await res.json();
-    if (out.ok) {
-      await openDocument(currentFile);
-      alert("已无损保存至 " + currentFile);
+    if (!currentFile || rawSaving || documentLoading || workspaceLoading || !finishBlockEdit()) return;
+    // 固定全文保存目标，并在刷新前更新基线，避免把已保存内容误判为草稿。
+    // Pin the full-document save target and update its baseline before reloading to avoid false draft warnings.
+    const path = currentFile;
+    const content = rawTextarea.value;
+    const button = document.getElementById("btn-save-raw");
+    rawSaving = true;
+    rawTextarea.readOnly = true;
+    button.disabled = true;
+    try {
+      const res = await fetch("/api/document/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path, content }),
+      });
+      const out = await res.json();
+      if (!res.ok || !out.ok) throw new Error("Document save failed");
+      currentRawText = content;
+      rawSaving = false;
+      await openDocument(path);
+    } catch (error) {
+      alert(editText("inline_save_error"));
+    } finally {
+      rawSaving = false;
+      rawTextarea.readOnly = false;
+      button.disabled = false;
     }
   });
 
   document.getElementById("btn-new-file").addEventListener("click", async () => {
+    if (!canLeaveDocument()) return;
     const name = prompt("输入新建文件名（建议 .txt 或 .md）：", "examples/new_module.txt");
     if (!name) return;
     const template = [
@@ -907,13 +1436,27 @@
   const viewFlowchartEl = document.getElementById("view-flowchart");
   document.querySelectorAll(".mode-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (rawSaving || workspaceLoading) return;
+      const mode = btn.dataset.mode;
+      if (mode === "raw" && !finishBlockEdit()) return;
+      if (mode !== "raw" && !discardRawDraft()) return;
       document.querySelectorAll(".mode-tab").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      const mode = btn.dataset.mode;
       viewBlocksEl.style.display = mode === "blocks" ? "flex" : "none";
       if (viewFlowchartEl) viewFlowchartEl.style.display = mode === "flowchart" ? "flex" : "none";
       viewRawEl.style.display = mode === "raw" ? "flex" : "none";
     });
+  });
+
+  // 浏览器刷新或关闭时提醒尚未保存的块/全文草稿。
+  // Warn before browser reload or close when a block or full-document draft remains unsaved.
+  window.addEventListener("beforeunload", (event) => {
+    captureBlockDraft();
+    const dirtyBlock = activeBlockDraft && activeBlockDraft.value !== activeBlockDraft.segment.raw_text;
+    if (dirtyBlock || rawTextarea.value !== currentRawText) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
   });
 
   // 启动初始化

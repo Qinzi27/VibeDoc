@@ -261,16 +261,74 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/segment/update":
-            rel_path = data["path"]
-            start_line = int(data["start_line"])
-            end_line = int(data["end_line"])
-            new_raw_text = data["new_raw_text"]
+            try:
+                rel_path = data["path"]
+                if any(isinstance(data[key], bool) or not isinstance(data[key], (int, str))
+                       for key in ("start_line", "end_line")):
+                    raise ValueError("Line numbers must be integers")
+                start_line = int(data["start_line"])
+                end_line = int(data["end_line"])
+                new_raw_text = data["new_raw_text"]
+                if not isinstance(rel_path, str) or not isinstance(new_raw_text, str):
+                    raise ValueError("Path and replacement must be strings")
+            except (KeyError, TypeError, ValueError, OverflowError):
+                self._send_json({
+                    "ok": False,
+                    "error": "区块更新参数无效 / Invalid block update parameters",
+                }, 400)
+                return
 
-            target = safe_resolve_workspace_path(rel_path)
-            orig_text = target.read_text(encoding="utf-8", errors="replace")
+            # 可选快照检查兼容旧弹窗，并阻止行内草稿覆盖已变化的文档或工作区。
+            # Optional snapshot checks preserve legacy dialogs and prevent stale inline drafts from overwriting changed documents or workspaces.
+            if ("expected_workspace" in data
+                    and data["expected_workspace"] != str(get_active_workspace())):
+                self._send_json({"ok": False, "error": "document_conflict"}, 409)
+                return
+            try:
+                target = safe_resolve_workspace_path(rel_path)
+            except ValueError:
+                self._send_json({
+                    "ok": False,
+                    "error": "文件路径超出当前工作区 / File path is outside the active workspace",
+                }, 403)
+                return
+            try:
+                orig_text = target.read_text(encoding="utf-8", errors="replace")
+            except OSError as error:
+                self._send_json({
+                    "ok": False,
+                    "error": f"无法读取文件 / Cannot read file: {error}",
+                }, 404 if isinstance(error, FileNotFoundError) else 500)
+                return
+            if "expected_content" in data and data["expected_content"] != orig_text:
+                self._send_json({"ok": False, "error": "document_conflict"}, 409)
+                return
+            if not 1 <= start_line <= end_line <= len(orig_text.splitlines()):
+                self._send_json({
+                    "ok": False,
+                    "error": "区块行范围无效 / Invalid block line range",
+                }, 400)
+                return
+
+            # 保存前解析候选全文，使响应能直接恢复区块渲染。
+            # Parse the candidate document before saving so the response can restore block rendering directly.
             updated_text = update_segment_in_document(orig_text, start_line, end_line, new_raw_text)
-            target.write_text(updated_text, encoding="utf-8")
-            self._send_json({"ok": True, "path": rel_path})
+            importlib.reload(core.parser)
+            parsed = core.parser.parse_document(updated_text, filename=rel_path)
+            try:
+                target.write_text(updated_text, encoding="utf-8")
+            except OSError as error:
+                self._send_json({
+                    "ok": False,
+                    "error": f"无法保存文件 / Cannot save file: {error}",
+                }, 500)
+                return
+            self._send_json({
+                "ok": True,
+                "path": rel_path,
+                "raw_text": updated_text,
+                "parsed": parsed,
+            })
             return
 
         if route == "/api/document/save":
