@@ -363,6 +363,7 @@ body.is-resizing-panel .right-inspector-inner {
   position: relative;
   order: 1;
   width: var(--sidebar-width);
+  min-height: 0;
   padding: 0;
   gap: 0;
   overflow: hidden;
@@ -381,6 +382,7 @@ body.is-resizing-panel .right-inspector-inner {
   width: var(--sidebar-width);
   min-width: var(--sidebar-width);
   height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 10px 10px 8px 10px;
@@ -633,12 +635,20 @@ body.is-resizing-panel .right-inspector-inner {
 /* ---- Main Center Column (Open File Tabs + Scrollable Stage) ---- */
 .main-column {
   order: 2;
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: var(--bg-app);
+}
+
+.main-column > .main-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .workspace-tabs-bar {
@@ -778,6 +788,7 @@ body.is-resizing-panel .right-inspector-inner {
   position: relative;
   order: 3;
   width: var(--right-panel-width);
+  min-height: 0;
   flex-shrink: 0;
   background: var(--sidebar-bg);
   border-left: 1px solid var(--border-color);
@@ -809,8 +820,10 @@ body.is-resizing-panel .right-inspector-inner {
 }
 
 .workspace {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
   overflow: hidden;
-  overflow: clip;
 }
 
 .right-inspector.is-floating.is-collapsed {
