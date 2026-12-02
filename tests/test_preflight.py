@@ -321,11 +321,11 @@ class PreflightGateTests(unittest.TestCase):
         """Relative parent traversal cannot read a file outside the workspace.
         相对父目录跳转不能读取工作区之外的文件。
         """
-        with tempfile.NamedTemporaryFile(dir=str(self.workspace.parent), suffix='.py') as outside:
-            outside.write(SOURCE.encode('utf-8'))
-            outside.flush()
-            self.assertPrepareRejected(path='../' + Path(outside.name).name)
-            self.assertEqual(Path(outside.name).read_bytes(), SOURCE.encode('utf-8'))
+        with tempfile.TemporaryDirectory(dir=str(self.workspace.parent)) as outside_dir:
+            outside = Path(outside_dir) / 'outside.py'
+            outside.write_bytes(SOURCE.encode('utf-8'))
+            self.assertPrepareRejected(path='../' + Path(outside_dir).name + '/outside.py')
+            self.assertEqual(outside.read_bytes(), SOURCE.encode('utf-8'))
 
     def test_symlink_escape_is_rejected(self):
         """A workspace symlink cannot authorize editing an external file.

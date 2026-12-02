@@ -96,6 +96,8 @@ class CrossPlatformRuntimeTests(unittest.TestCase):
 
             fake_env = {
                 "PATH": str(root),
+                "HOME": str(root),
+                "USERPROFILE": str(root),
                 "APPDATA": str(root / "Roaming"),
                 "LOCALAPPDATA": str(root / "Local"),
                 "PROGRAMFILES": str(root / "ProgFiles"),
