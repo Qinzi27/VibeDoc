@@ -22,7 +22,7 @@ window.VibeReview = (function () {
     detail: null,
     historyData: null,
     historyFilter: "all", // "all" | "preview" | "decision" | "apply" | "human" | "external"
-    qcFilterTransition: "all", // "all" | "always_retained" | "newly_excluded" | "newly_retained" | "always_excluded"
+    qcFilterTransition: "all",
     qcFilterSample: "all",
     banner: null, // { kind: "ok"|"warn"|"err"|"info", text: string }
     // 面板抽屉
@@ -1353,8 +1353,8 @@ window.VibeReview = (function () {
       if (latestQc && pv && pv.ok) {
         const tot = pv.totals || {};
         const setCards = [
-          ["all", tot.baseline_retained_count, txt("基线保留 A", "Baseline A")],
-          ["all_b", tot.candidate_retained_count, txt("候选保留 B", "Candidate B")],
+          ["baseline_retained", tot.baseline_retained_count, txt("基线保留 A", "Baseline A")],
+          ["candidate_retained", tot.candidate_retained_count, txt("候选保留 B", "Candidate B")],
           ["always_retained", tot.always_retained_count, txt("一直保留 A∩B", "Always Kept A∩B")],
           ["newly_excluded", tot.newly_excluded_count, txt("新增排除 A\\B", "Newly Excluded A\\B")],
           ["newly_retained", tot.newly_retained_count, txt("新增保留 B\\A", "Newly Kept B\\A")],
@@ -1363,9 +1363,9 @@ window.VibeReview = (function () {
 
         const filteredRecords = (pv.records || []).filter((r) => {
           if (state.qcFilterSample !== "all" && r.identity.sample_id !== state.qcFilterSample) return false;
-          if (state.qcFilterTransition !== "all" && state.qcFilterTransition !== "all_b" && r.transition !== state.qcFilterTransition) return false;
-          if (state.qcFilterTransition === "all_b" && !r.candidate_passed) return false;
-          return true;
+          if (state.qcFilterTransition === "baseline_retained") return r.baseline_passed;
+          if (state.qcFilterTransition === "candidate_retained") return r.candidate_passed;
+          return state.qcFilterTransition === "all" || r.transition === state.qcFilterTransition;
         });
 
         const transZh = {

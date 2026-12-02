@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 
-DEFAULT_VERSION = "0.6.0"
+DEFAULT_VERSION = "0.7.0"
 
 
 def get_app_version(app_root: Path) -> str:
@@ -111,6 +111,20 @@ def ensure_default_workspace(app_root: Path) -> Path:
         dst_examples = ws_dir / "examples"
         if src_examples.is_dir() and not dst_examples.exists():
             shutil.copytree(src_examples, dst_examples, dirs_exist_ok=True)
+        elif src_examples.is_dir() and dst_examples.is_dir() and not dst_examples.is_symlink():
+            # An upgrade can add a whole example project to the existing starter workspace.
+            for project in src_examples.iterdir():
+                destination = dst_examples / project.name
+                if not project.is_dir() or os.path.lexists(destination):
+                    continue
+                with tempfile.TemporaryDirectory(dir=dst_examples) as staging:
+                    staged_project = Path(staging) / project.name
+                    shutil.copytree(project, staged_project)
+                    try:
+                        staged_project.rename(destination)
+                    except OSError:
+                        if not os.path.lexists(destination):
+                            raise
 
         src_readme = resolved_root / "README.md"
         dst_readme = ws_dir / "README.md"

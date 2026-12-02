@@ -849,7 +849,7 @@
       const s = upd.settings || {};
       const d = upd.download || {};
       const st = upd.status || "idle";
-      const curVer = upd.current_version || "0.6.0";
+      const curVer = upd.current_version || "0.7.0";
       const lv = upd.latest_version || curVer;
       const plat = (upd.platform && upd.platform.label) || "Desktop";
       const pct = Math.max(0, Math.min(100, Number(d.progress_pct) || 0));
@@ -990,7 +990,7 @@
     function renderShortcutsPane() {
       const m = modKey();
       const upd = window.VibeUpdater && window.VibeUpdater.getState ? window.VibeUpdater.getState() : null;
-      const ver = (upd && upd.current_version) || "0.6.0";
+      const ver = (upd && upd.current_version) || "0.7.0";
       const plat = (upd && upd.platform && upd.platform.label) || (isMac() ? "macOS" : "Desktop");
 
       const shortcuts = [

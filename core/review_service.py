@@ -1060,6 +1060,8 @@ class ReviewService:
             "approvable": preview.get("approvable", False),
             "error_code": preview.get("error_code", ""),
             "error": preview.get("error", ""),
+            "baseline_input_path": preview.get("baseline_input_path", ""),
+            "baseline_input_digest": preview.get("baseline_input_digest", ""),
             "totals": preview.get("totals", {}),
             "universe": preview.get("universe", {}),
             "rules_spec": preview.get("rules_spec", {}),
@@ -1202,16 +1204,23 @@ class ReviewService:
             reasons.append(f"证据产物文件不可用 ({ev.get('artifact_error') or 'missing'})")
         else:
             # 1. 校验关联的输入文件是否仍在磁盘且摘要匹配
-            if ev.get("input_path"):
+            summary = ev.get("summary") or {}
+            inputs = {ev.get("input_path"): ev.get("input_digest")}
+            if summary.get("baseline_input_path"):
+                inputs[summary["baseline_input_path"]] = summary["baseline_input_digest"]
+            for input_path, expected_digest in inputs.items():
+                if not input_path:
+                    continue
                 try:
-                    _, inp_full = self._resolve_workspace_file(ev["input_path"], must_exist=True)
+                    _, inp_full = self._resolve_workspace_file(input_path, must_exist=True)
                     actual_inp_digest = sha256_bytes(inp_full.read_bytes())
-                    if ev.get("input_digest") and actual_inp_digest != ev["input_digest"]:
-                        status = "STALE"
-                        reasons.append("输入指标文件已变化，此预览对应旧输入快照")
-                except ReviewError:
+                    if expected_digest and actual_inp_digest != expected_digest:
+                        if status != "MISSING":
+                            status = "STALE"
+                        reasons.append(f"输入指标文件 `{input_path}` 已变化，此预览对应旧输入快照")
+                except (ReviewError, OSError):
                     status = "MISSING"
-                    reasons.append(f"输入文件 `{ev['input_path']}` 已移动或删除")
+                    reasons.append(f"无法读取输入文件 `{input_path}`")
 
             # 2. 校验基线与候选配置摘要是否匹配当前修订
             cur_base_cmp = rev["base_canonical_digest"] or rev["base_digest"]
@@ -1225,10 +1234,12 @@ class ReviewService:
 
             # 3. 校验预览本身是否可批准（例如 missing_policy=error 遇到缺失值）
             if status == "VALID" and ev.get("evidence_type") == "qc_preview":
-                summ = ev.get("summary") or {}
-                if not summ.get("ok") or not summ.get("approvable"):
+                if not summary.get("ok") or not summary.get("approvable"):
                     status = "INVALID"
-                    reasons.append(summ.get("error") or "预览未通过校验，不可用于批准")
+                    reasons.append(summary.get("error") or "预览未通过校验，不可用于批准")
+                elif ev.get("calculator_version") != CALCULATOR_VERSION:
+                    status = "STALE"
+                    reasons.append("QC 计算规则已更新，请重新计算预览")
 
             # 4. 如果策略指定了不同的 qc_metrics_path
             pol_csv = (policy_data.get("qc_metrics_path") or "").strip()

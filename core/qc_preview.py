@@ -25,7 +25,7 @@ from core.content_adapters import BUILTIN_JSON_SCHEMAS, inspect_raw_bytes, valid
 from core.review_store import canonical_digest, sha256_bytes
 
 CALCULATOR_NAME = "vibedoc_qc_filter"
-CALCULATOR_VERSION = "1.0.0"
+CALCULATOR_VERSION = "1.0.1"
 
 REQUIRED_COLUMNS = ("dataset_id", "sample_id", "cell_id", "n_features", "mito_pct")
 DECLARED_MISSING_TOKENS = ("", "NA", "NaN", "N/A", "NULL", "None")
@@ -312,6 +312,17 @@ def evaluate_single_config(records: List[Dict[str, Any]], config: Dict[str, Any]
     missing_policy = str(config["missing_policy"])
 
     scoped_records = [r for r in records if r["dataset_id"] == target_ds]
+    if not scoped_records:
+        dataset_ids = sorted({r["dataset_id"] for r in records})
+        return {
+            "ok": False,
+            "approvable": False,
+            "status": "dataset_not_found",
+            "error_code": "dataset_not_found",
+            "error": f"指标表中找不到数据集 {target_ds!r}。可选数据集：{', '.join(dataset_ids) or '无'}",
+            "available_dataset_ids": dataset_ids,
+            "scoped_count": 0,
+        }
     missing_affected: List[Dict[str, Any]] = []
     for r in scoped_records:
         if r["n_features_missing"] or r["mito_pct_missing"]:
@@ -583,6 +594,7 @@ def compute_qc_preview(
         },
         "input_path": cand_load["input_path"],
         "input_digest": cand_load["input_digest"],
+        "baseline_input_path": base_load["input_path"],
         "baseline_input_digest": base_load["input_digest"],
         "baseline_config": baseline_config,
         "candidate_config": candidate_config,

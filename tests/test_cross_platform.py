@@ -27,7 +27,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 class CrossPlatformRuntimeTests(unittest.TestCase):
     def test_version_consistency_across_manifests(self):
         version = (ROOT_DIR / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "0.6.0")
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(platform_utils.DEFAULT_VERSION, version)
         self.assertEqual(vibedoc_app.APP_VERSION, version)
 
         plist_path = ROOT_DIR / "VibeDoc.app" / "Contents" / "Info.plist"
@@ -84,6 +85,30 @@ class CrossPlatformRuntimeTests(unittest.TestCase):
                 ws_dir_second = platform_utils.ensure_default_workspace(ROOT_DIR)
                 self.assertEqual(ws_dir_second, ws_dir)
                 self.assertEqual(marker.read_text(encoding="utf-8"), "kept across restart")
+
+    def test_upgrade_seeds_new_example_projects_without_overwriting_user_projects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = root / "app"
+            workspace = root / "workspace"
+            for location, contents in ((bundle, "bundled"), (workspace, "edited locally")):
+                example = location / "examples" / "collab_showcase" / "inference_gateway.py"
+                example.parent.mkdir(parents=True)
+                example.write_text(contents, encoding="utf-8")
+            review = bundle / "examples" / "review_showcase" / "qc_config.json"
+            review.parent.mkdir()
+            review.write_text("{}", encoding="utf-8")
+            installed = workspace / "examples" / "review_showcase" / "qc_config.json"
+
+            env = {"VIBEDOC_PACKAGED": "1", "VIBEDOC_WORKSPACE_DIR": str(workspace)}
+            with mock.patch.dict(os.environ, env):
+                platform_utils.ensure_default_workspace(bundle)
+                self.assertEqual(installed.read_text(encoding="utf-8"), "{}")
+                installed.write_text('{"custom": true}', encoding="utf-8")
+                platform_utils.ensure_default_workspace(bundle)
+            self.assertEqual(installed.read_text(encoding="utf-8"), '{"custom": true}')
+            old_example = workspace / "examples" / "collab_showcase" / "inference_gateway.py"
+            self.assertEqual(old_example.read_text(encoding="utf-8"), "edited locally")
 
     def test_windows_env_enrichment_and_browser_detection(self):
         with tempfile.TemporaryDirectory(prefix="vibedoc-win-env-") as tmp:
@@ -173,7 +198,7 @@ class CrossPlatformHttpApiTests(unittest.TestCase):
         self.assertEqual(code, 200)
         payload = json.loads(body.decode("utf-8"))
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["version"], "0.6.0")
+        self.assertEqual(payload["version"], (ROOT_DIR / "VERSION").read_text(encoding="utf-8").strip())
         self.assertEqual(payload["platform"], sys.platform)
 
         js_code, js_headers, _ = self._invoke_get("/ui/main.js")

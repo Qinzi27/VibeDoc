@@ -891,6 +891,41 @@ class StageCJsonAndQcPreviewTests(_IsolatedWorkspaceTestCase):
             self.assertFalse(p_inv["ok"], f"Expected invalid rejection for row: {bad_row}")
             self.assertEqual(p_inv["error_code"], "invalid_input_values")
 
+    def test_dataset_must_exist_even_if_filters_retain_zero_cells(self):
+        csv_path = self.ws / "review_showcase" / "qc_metrics_synthetic.csv"
+        config = json.loads(SYNTHETIC_QC_BASE_JSON)
+        typo = dict(config, dataset_id="DEOM")
+        for base, candidate in ((typo, config), (config, typo)):
+            with self.subTest(base=base["dataset_id"], candidate=candidate["dataset_id"]):
+                preview = compute_qc_preview(csv_path=csv_path, baseline_config=base, candidate_config=candidate)
+                self.assertFalse(preview["approvable"])
+                self.assertEqual(preview["error_code"], "dataset_not_found")
+                self.assertEqual(preview["details"]["available_dataset_ids"], ["DEMO"])
+
+        exclude_all = dict(config, max_mito_pct=0)
+        preview = compute_qc_preview(csv_path=csv_path, baseline_config=config, candidate_config=exclude_all)
+        self.assertTrue(preview["approvable"])
+        self.assertEqual(preview["totals"]["total_evaluated"], 6)
+        self.assertEqual(preview["totals"]["candidate_retained_count"], 0)
+
+    def test_independent_baseline_csv_change_invalidates_approval(self):
+        cfg_rel = "review_showcase/qc_config.json"
+        baseline_csv = self.ws / "baseline.csv"
+        baseline_csv.write_text(SYNTHETIC_QC_CSV, encoding="utf-8")
+        prop = self.svc.create_proposal(target_path=cfg_rel, field_updates={"max_mito_pct": 10})
+        pid = prop["proposal"]["proposal_id"]
+        result = self.svc.compute_proposal_qc_preview(pid, baseline_csv_path=baseline_csv.name)
+        self.assertEqual(result["preview"]["baseline_input_path"], baseline_csv.name)
+        self.svc.record_decision(pid, decision="approved", reason="Reviewed both CSV inputs")
+        self.assertTrue(self.svc.get_proposal_detail(pid)["gate"]["can_apply"])
+
+        baseline_csv.write_text(SYNTHETIC_QC_CSV.replace("199,5", "200,5"), encoding="utf-8")
+        with self.assertRaises(ReviewError) as ctx:
+            self.svc.apply_proposal(pid)
+        self.assertEqual(ctx.exception.code, "evidence_stale")
+        baseline_csv.unlink()
+        self.assertEqual(self.svc.get_proposal_detail(pid)["gate"]["evidence_status"], "MISSING")
+
     def test_a08_a22_a23_evidence_staleness_immutability_and_honest_facts(self):
         cfg_rel = "review_showcase/qc_config.json"
         csv_path = self.ws / "review_showcase" / "qc_metrics_synthetic.csv"
@@ -1100,7 +1135,8 @@ class TestReviewHttpEndpoints(unittest.TestCase):
         self.assertEqual(st, 200)
         st, rev_applied = self._call("POST", "/api/review/proposals/apply", {"proposal_id": rev_pid})
         self.assertEqual(st, 200)
-        self.assertEqual((self.ws / "review_showcase" / "qc_config.json").read_text(encoding="utf-8"), orig_text)
+        reverted_bytes = (self.ws / "review_showcase" / "qc_config.json").read_bytes()
+        self.assertEqual(sha256_bytes(reverted_bytes), orig_digest)
 
         # 7. 历史记录完整保留预览、应用与回退事件
         st, hist = self._call("GET", "/api/review/history")
@@ -1128,7 +1164,9 @@ class TestReviewHttpEndpoints(unittest.TestCase):
         self.assertEqual(body_block["error_code"], "observation_only_unauthorized")
 
         # 3. /api/lab/apply 缺少基线版本必须返回 409 (A11)
-        orig = (self.ws / "review_showcase" / "billing_service.py").read_text(encoding="utf-8")
+        st, source_doc = self._call("GET", "/api/document?path=review_showcase/billing_service.py")
+        self.assertEqual(st, 200)
+        orig = source_doc["raw_text"]
         drifted = orig.replace(
             'return f"[INVOICE] id={order_id} amount={amount:.2f}"',
             'return f"[INVOICE] id={order_id} total={amount:.2f}"',
@@ -1146,7 +1184,7 @@ class TestReviewHttpEndpoints(unittest.TestCase):
         st_drift, body_drift = self._call("POST", "/api/lab/apply", {
             "path": "review_showcase/billing_service.py",
             "candidate_text": drifted,
-            "expected_base_digest": sha256_bytes(orig.encode("utf-8")),
+            "expected_base_digest": source_doc["base_digest"],
             "passed": True,
             "can_apply": True,
             "confirmed": True,
@@ -1154,7 +1192,8 @@ class TestReviewHttpEndpoints(unittest.TestCase):
         self.assertEqual(st_drift, 422)
         self.assertEqual(body_drift["error_code"], "guardrail_blocked")
         self.assertFalse(body_drift.get("ok", True))
-        self.assertEqual((self.ws / "review_showcase" / "billing_service.py").read_text(encoding="utf-8"), orig)
+        unchanged_bytes = (self.ws / "review_showcase" / "billing_service.py").read_bytes()
+        self.assertEqual(sha256_bytes(unchanged_bytes), source_doc["base_digest"])
 
         # 5. /api/review/proposals/import 必须剥离外部伪造的 approved / passed / can_apply
         compliant = orig.replace("return round(subtotal * 0.15, 2)", "return round(subtotal * 0.18, 2)")

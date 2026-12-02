@@ -241,6 +241,16 @@ jobs:
           见附件 \`SHA256SUMS.txt\`。许可协议：\`GPL-3.0-only\`。
           EOF
 
+      - name: Include notes for this version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.rel.outputs.version }}
+        run: |
+          if [[ -f "docs/releases/${RELEASE_VERSION}.md" ]]; then
+            echo >> release-notes.md
+            cat "docs/releases/${RELEASE_VERSION}.md" >> release-notes.md
+          fi
+
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
