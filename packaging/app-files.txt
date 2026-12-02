@@ -43,6 +43,7 @@ ui/main.js
 ui/renderers.js
 ui/review.css
 ui/review.js
+ui/settings-menu.js
 ui/style.css
 ui/theme-studio.js
 ui/themes.js

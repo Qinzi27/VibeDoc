@@ -129,6 +129,19 @@ window.VibeCommandPalette = (function () {
 
     const actions = [
       {
+        id: "act:open-settings",
+        icon: "settings",
+        title: txt("打开设置中心…", "Open Settings…"),
+        subtitle: txt("通用、外观与主题、编辑布局、软件更新与快捷键", "General, Appearance, Editor, Updates & Shortcuts"),
+        kbd: `${m},`,
+        searchText: "settings preferences config 设置 偏好 配置 选项",
+        run() {
+          if (window.VibeSettings && window.VibeSettings.open) {
+            window.VibeSettings.open("general");
+          }
+        },
+      },
+      {
         id: "act:color-mode",
         icon: isDark ? "sun" : "moon",
         title: isDark ? txt("切换为浅色主题", "Switch to Light Appearance") : txt("切换为深色主题", "Switch to Dark Appearance"),

@@ -391,7 +391,7 @@ class TestUpdaterCore(unittest.TestCase):
     def test_packaging_manifest_contains_updater_and_command_palette(self):
         manifest = (ROOT_DIR / "packaging" / "app-files.txt").read_text(encoding="utf-8").splitlines()
         manifest_set = {line.strip() for line in manifest if line.strip() and not line.strip().startswith("#")}
-        for required in ("core/updater.py", "ui/updater.js", "ui/command-palette.js"):
+        for required in ("core/updater.py", "ui/updater.js", "ui/command-palette.js", "ui/settings-menu.js"):
             self.assertIn(required, manifest_set)
             self.assertTrue((ROOT_DIR / required).is_file(), f"Missing file: {required}")
 

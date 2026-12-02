@@ -11,6 +11,54 @@
   <link rel="stylesheet" href="/ui/review.css" />
 </head>
 <body>
+  <!-- 顶部桌面应用菜单栏 (File / Edit / View / Window / Help + Settings) -->
+  <nav id="app-menubar" class="app-menubar" role="menubar" aria-label="Application Menu">
+    <div class="menubar-left">
+      <div class="menubar-item-wrap" data-menu-wrap="file">
+        <button type="button" class="menubar-trigger" data-menu-trigger="file" role="menuitem" aria-haspopup="true" aria-expanded="false">
+          <span data-i18n="menu_file">文件</span>
+        </button>
+        <div class="menubar-dropdown" data-menu-panel="file" role="menu" aria-hidden="true"></div>
+      </div>
+
+      <div class="menubar-item-wrap" data-menu-wrap="edit">
+        <button type="button" class="menubar-trigger" data-menu-trigger="edit" role="menuitem" aria-haspopup="true" aria-expanded="false">
+          <span data-i18n="menu_edit">编辑</span>
+        </button>
+        <div class="menubar-dropdown" data-menu-panel="edit" role="menu" aria-hidden="true"></div>
+      </div>
+
+      <div class="menubar-item-wrap" data-menu-wrap="view">
+        <button type="button" class="menubar-trigger" data-menu-trigger="view" role="menuitem" aria-haspopup="true" aria-expanded="false">
+          <span data-i18n="menu_view">视图</span>
+        </button>
+        <div class="menubar-dropdown" data-menu-panel="view" role="menu" aria-hidden="true"></div>
+      </div>
+
+      <div class="menubar-item-wrap" data-menu-wrap="window">
+        <button type="button" class="menubar-trigger" data-menu-trigger="window" role="menuitem" aria-haspopup="true" aria-expanded="false">
+          <span data-i18n="menu_window">窗口</span>
+        </button>
+        <div class="menubar-dropdown" data-menu-panel="window" role="menu" aria-hidden="true"></div>
+      </div>
+
+      <div class="menubar-item-wrap" data-menu-wrap="help">
+        <button type="button" class="menubar-trigger" data-menu-trigger="help" role="menuitem" aria-haspopup="true" aria-expanded="false">
+          <span data-i18n="menu_help">帮助</span>
+        </button>
+        <div class="menubar-dropdown" data-menu-panel="help" role="menu" aria-hidden="true"></div>
+      </div>
+    </div>
+
+    <div class="menubar-right">
+      <button type="button" id="btn-menubar-settings" class="menubar-settings-btn" title="打开设置 (⌘, / Ctrl+,)">
+        <span data-icon="settings" data-icon-size="12"></span>
+        <span data-i18n="menu_settings">设置</span>
+        <kbd id="menubar-settings-kbd" class="menubar-kbd">⌘,</kbd>
+      </button>
+    </div>
+  </nav>
+
   <!-- 顶部极简单行导航栏 (Unified Desktop Toolbar) -->
   <header class="topbar" role="banner">
     <div class="topbar-left">
@@ -132,6 +180,9 @@
         <div id="prefs-popover" class="prefs-popover" role="dialog" aria-label="Workspace Preferences" aria-hidden="true">
           <div class="prefs-head">
             <span class="prefs-title" data-i18n="prefs_title">偏好与工作区</span>
+            <button type="button" id="btn-prefs-open-settings" class="btn-link-xs">
+              <span data-i18n="settings_open_full">打开完整设置…</span>
+            </button>
           </div>
 
           <div class="prefs-row">
@@ -699,6 +750,59 @@
     </div>
   </div>
 
+  <!-- 独立双栏设置中心 Modal (⌘, / Ctrl+,) -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-window settings-modal-window" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="settings-shell">
+        <aside class="settings-sidebar" aria-label="Settings Categories">
+          <div class="settings-sidebar-head">
+            <span data-icon="settings" data-icon-size="15"></span>
+            <strong id="settings-modal-title" data-i18n="settings_title">设置</strong>
+          </div>
+          <nav class="settings-nav" role="tablist" aria-orientation="vertical">
+            <button type="button" class="settings-nav-item active" data-settings-tab="general" role="tab" aria-selected="true">
+              <span data-icon="sliders" data-icon-size="14"></span>
+              <span data-i18n="settings_nav_general">通用</span>
+            </button>
+            <button type="button" class="settings-nav-item" data-settings-tab="appearance" role="tab" aria-selected="false">
+              <span data-icon="palette" data-icon-size="14"></span>
+              <span data-i18n="settings_nav_appearance">外观与主题</span>
+            </button>
+            <button type="button" class="settings-nav-item" data-settings-tab="editor" role="tab" aria-selected="false">
+              <span data-icon="columns" data-icon-size="14"></span>
+              <span data-i18n="settings_nav_editor">编辑与工作区</span>
+            </button>
+            <button type="button" class="settings-nav-item" data-settings-tab="updates" role="tab" aria-selected="false">
+              <span data-icon="arrow-down-circle" data-icon-size="14"></span>
+              <span data-i18n="settings_nav_updates">软件更新</span>
+              <span id="settings-updates-dot" class="settings-nav-dot hidden" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="settings-nav-item" data-settings-tab="shortcuts" role="tab" aria-selected="false">
+              <span data-icon="keyboard" data-icon-size="14"></span>
+              <span data-i18n="settings_nav_shortcuts">快捷键与关于</span>
+            </button>
+          </nav>
+          <div class="settings-sidebar-foot">
+            <span id="settings-sidebar-version" class="settings-ver-foot">VibeDoc v0.6.0</span>
+          </div>
+        </aside>
+
+        <section class="settings-main">
+          <header class="settings-main-head">
+            <div class="settings-main-heading">
+              <h2 id="settings-pane-title" class="settings-pane-title">通用</h2>
+              <p id="settings-pane-desc" class="settings-pane-desc"></p>
+            </div>
+            <button type="button" id="btn-close-settings-modal" class="icon-btn icon-btn-xs" title="关闭 (Esc)" aria-label="Close Settings">
+              <span data-icon="x" data-icon-size="15"></span>
+            </button>
+          </header>
+          <div id="settings-pane-body" class="settings-pane-body"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <!-- 快速跳转与命令面板 Modal (⌘K / Ctrl+K) -->
   <div id="command-palette-modal" class="cmd-palette-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
     <div class="cmd-palette-window">
@@ -733,6 +837,7 @@
   <script src="/ui/guide.js"></script>
   <script src="/ui/updater.js"></script>
   <script src="/ui/command-palette.js"></script>
+  <script src="/ui/settings-menu.js"></script>
   <script src="/ui/main.js"></script>
 </body>
 </html>

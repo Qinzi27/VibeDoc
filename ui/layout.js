@@ -437,7 +437,10 @@ window.VibeLayout = (function () {
       const isEditingText = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
       if (e.key === "Escape") {
-        const topModalIds = ["command-palette-modal", "update-modal", "block-modal"];
+        if (window.VibeMenuBar && window.VibeMenuBar.isOpen && window.VibeMenuBar.isOpen()) {
+          return;
+        }
+        const topModalIds = ["command-palette-modal", "settings-modal", "update-modal", "block-modal"];
         for (const mid of topModalIds) {
           const m = document.getElementById(mid);
           if (m && !m.classList.contains("hidden")) {
@@ -710,6 +713,21 @@ window.VibeLayout = (function () {
     };
   }
 
+  function resetLayout() {
+    const prevOpen = state.rightOpen;
+    const prevTab = state.rightTab;
+    state.leftOpen = true;
+    state.leftWidth = LEFT_DEFAULT;
+    state.leftView = "files";
+    state.rightOpen = false;
+    state.rightWidth = RIGHT_DEFAULT;
+    state.rightFloating = false;
+    state.focusSnapshot = null;
+    persist();
+    applyDom();
+    syncRightPanelModules(prevOpen, prevTab);
+  }
+
   return {
     init,
     getState,
@@ -722,6 +740,7 @@ window.VibeLayout = (function () {
     setRightFloating,
     toggleRightFloating,
     toggleFocusMode,
+    resetLayout,
     setPrefsOpen,
     setPathEditorOpen,
     syncPrefsSegmentedControls,

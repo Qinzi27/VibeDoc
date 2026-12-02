@@ -2468,6 +2468,8 @@
   if (window.VibeGuide) window.VibeGuide.init();
   if (window.VibeUpdater) window.VibeUpdater.init();
   if (window.VibeCommandPalette) window.VibeCommandPalette.init();
+  if (window.VibeMenuBar) window.VibeMenuBar.init();
+  if (window.VibeSettings) window.VibeSettings.init();
   initFlowchartControls();
 
   // 浏览器刷新或关闭时提醒尚未保存的块/全文草稿。

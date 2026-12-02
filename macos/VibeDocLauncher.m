@@ -99,6 +99,7 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
         @"ui/layout.js",
         @"ui/updater.js",
         @"ui/command-palette.js",
+        @"ui/settings-menu.js",
         @"ui/main.js",
         @"ui/icon.png",
     ];
@@ -353,30 +354,68 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
     [probe resume];
 }
 
-- (void)openCheckForUpdates {
+- (void)dispatchMenuAction:(NSMenuItem *)sender {
+    NSString *actionId = [sender.representedObject isKindOfClass:[NSString class]] ? sender.representedObject : nil;
+    if (!actionId.length) return;
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     if (self.webView) {
-        [self.webView evaluateJavaScript:@"window.VibeUpdater && window.VibeUpdater.openModal({ check: true });"
-                       completionHandler:nil];
+        NSString *escaped = [actionId stringByReplacingOccurrencesOfString:@"'" withString:@"\\'"];
+        NSString *js = [NSString stringWithFormat:@"window.VibeMenuBar && window.VibeMenuBar.execAction('%@');", escaped];
+        [self.webView evaluateJavaScript:js completionHandler:nil];
     }
+}
+
+- (NSMenuItem *)addActionItemToMenu:(NSMenu *)menu
+                              title:(NSString *)title
+                           actionId:(NSString *)actionId
+                                key:(NSString *)key
+                               mask:(NSEventModifierFlags)mask {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
+                                                  action:@selector(dispatchMenuAction:)
+                                           keyEquivalent:(key ?: @"")];
+    item.target = self;
+    item.representedObject = actionId;
+    if (key.length > 0 && mask != 0) {
+        item.keyEquivalentModifierMask = mask;
+    }
+    [menu addItem:item];
+    return item;
 }
 
 - (void)setupMainMenu {
     NSMenu *mainMenu = [[NSMenu alloc] init];
 
-    // App Menu
+    // 1. App Menu (VibeDoc)
     NSMenuItem *appMenuItem = [[NSMenuItem alloc] init];
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"VibeDoc"];
-    [appMenu addItemWithTitle:@"检查更新…" action:@selector(openCheckForUpdates) keyEquivalent:@""];
+    [self addActionItemToMenu:appMenu title:@"关于 VibeDoc" actionId:@"help:about" key:@"" mask:0];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:appMenu title:@"设置…" actionId:@"file:settings" key:@"," mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:appMenu title:@"检查更新…" actionId:@"file:check-updates" key:@"" mask:0];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"重新加载 VibeDoc" action:@selector(reloadWebViewAndFocus) keyEquivalent:@"r"];
     [appMenu addItem:[NSMenuItem separatorItem]];
+    [appMenu addItemWithTitle:@"隐藏 VibeDoc" action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItemWithTitle:@"退出 VibeDoc" action:@selector(terminate:) keyEquivalent:@"q"];
     [appMenuItem setSubmenu:appMenu];
     [mainMenu addItem:appMenuItem];
 
-    // Edit Menu (enables Cmd+C/V/X/A/Z inside WKWebView)
+    // 2. File Menu (文件)
+    NSMenuItem *fileMenuItem = [[NSMenuItem alloc] init];
+    NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"文件"];
+    [self addActionItemToMenu:fileMenu title:@"新建文档" actionId:@"file:new" key:@"n" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:fileMenu title:@"打开项目文件夹…" actionId:@"file:open-folder" key:@"o" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:fileMenu title:@"输入 / 粘贴项目路径" actionId:@"file:paste-path" key:@"" mask:0];
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:fileMenu title:@"保存当前修改" actionId:@"file:save" key:@"s" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:fileMenu title:@"重新加载当前文档" actionId:@"file:reload-doc" key:@"" mask:0];
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:fileMenu title:@"恢复默认示例项目" actionId:@"file:reset-workspace" key:@"" mask:0];
+    [fileMenuItem setSubmenu:fileMenu];
+    [mainMenu addItem:fileMenuItem];
+
+    // 3. Edit Menu (编辑 — enables native Cmd+C/V/X/A/Z inside WKWebView)
     NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"编辑"];
     [editMenu addItemWithTitle:@"撤销" action:@selector(undo:) keyEquivalent:@"z"];
@@ -388,18 +427,63 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
     [editMenu addItemWithTitle:@"拷贝" action:@selector(copy:) keyEquivalent:@"c"];
     [editMenu addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
     [editMenu addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [editMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:editMenu title:@"搜索项目文件" actionId:@"edit:find-files" key:@"f" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:editMenu title:@"命令面板…" actionId:@"edit:command-palette" key:@"k" mask:NSEventModifierFlagCommand];
     [editMenuItem setSubmenu:editMenu];
     [mainMenu addItem:editMenuItem];
 
-    // Window Menu
+    // 4. View Menu (视图)
+    NSMenuItem *viewMenuItem = [[NSMenuItem alloc] init];
+    NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"视图"];
+    [self addActionItemToMenu:viewMenu title:@"架构渲染" actionId:@"view:blocks" key:@"1" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:viewMenu title:@"流程图" actionId:@"view:flowchart" key:@"2" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:viewMenu title:@"纯文本源码" actionId:@"view:raw" key:@"3" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:viewMenu title:@"变更审查" actionId:@"view:review" key:@"4" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:viewMenu title:@"协作 Lab" actionId:@"view:lab" key:@"5" mask:NSEventModifierFlagCommand];
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:viewMenu title:@"显示 / 隐藏左侧目录栏" actionId:@"view:toggle-left" key:@"b" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:viewMenu title:@"显示 / 隐藏右侧检查器" actionId:@"view:toggle-right" key:@"\\" mask:NSEventModifierFlagCommand];
+    [self addActionItemToMenu:viewMenu title:@"专注阅读模式" actionId:@"view:toggle-focus" key:@"F" mask:(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:viewMenu title:@"切换浅色 / 深色外观" actionId:@"view:toggle-color-mode" key:@"" mask:0];
+    [self addActionItemToMenu:viewMenu title:@"外观与主题设置…" actionId:@"view:appearance-settings" key:@"" mask:0];
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *fsItem = [[NSMenuItem alloc] initWithTitle:@"进入全屏" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
+    fsItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagControl;
+    [viewMenu addItem:fsItem];
+    [viewMenuItem setSubmenu:viewMenu];
+    [mainMenu addItem:viewMenuItem];
+
+    // 5. Window Menu (窗口)
     NSMenuItem *winMenuItem = [[NSMenuItem alloc] init];
     NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"窗口"];
     [winMenu addItemWithTitle:@"最小化" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [winMenu addItemWithTitle:@"缩放" action:@selector(performZoom:) keyEquivalent:@""];
+    [winMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:winMenu title:@"待定事项" actionId:@"window:panel-backlog" key:@"" mask:0];
+    [self addActionItemToMenu:winMenu title:@"使用指南与协议速查" actionId:@"window:panel-guide" key:@"" mask:0];
+    [self addActionItemToMenu:winMenu title:@"主题工作室" actionId:@"window:panel-theme" key:@"" mask:0];
+    [winMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:winMenu title:@"重置默认分栏布局" actionId:@"window:reset-layout" key:@"" mask:0];
+    [winMenu addItem:[NSMenuItem separatorItem]];
     [winMenu addItemWithTitle:@"关闭窗口" action:@selector(performClose:) keyEquivalent:@"w"];
     [winMenuItem setSubmenu:winMenu];
     [mainMenu addItem:winMenuItem];
 
+    // 6. Help Menu (帮助)
+    NSMenuItem *helpMenuItem = [[NSMenuItem alloc] init];
+    NSMenu *helpMenu = [[NSMenu alloc] initWithTitle:@"帮助"];
+    [self addActionItemToMenu:helpMenu title:@"VibeDoc 使用指南" actionId:@"help:guide" key:@"" mask:0];
+    [self addActionItemToMenu:helpMenu title:@"键盘快捷键速查" actionId:@"help:shortcuts" key:@"" mask:0];
+    [helpMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:helpMenu title:@"检查软件更新…" actionId:@"help:updates" key:@"" mask:0];
+    [helpMenuItem setSubmenu:helpMenu];
+    [mainMenu addItem:helpMenuItem];
+
     [NSApp setMainMenu:mainMenu];
+    [NSApp setWindowsMenu:winMenu];
+    [NSApp setHelpMenu:helpMenu];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
