@@ -9,6 +9,7 @@
 window.VibeRendererRegistry = (function () {
   const formatRenderers = new Map();
   const tagCardRenderers = new Map();
+  let activeRenderDocPath = "";
 
   function escapeHtml(str) {
     return String(str || "")
@@ -18,37 +19,143 @@ window.VibeRendererRegistry = (function () {
       .replace(/"/g, "&quot;");
   }
 
+  function extractHtmlAttr(attrStr, attrName) {
+    if (!attrStr) return "";
+    const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i");
+    const m = String(attrStr).match(re);
+    return m ? (m[1] ?? m[2] ?? m[3] ?? "").trim() : "";
+  }
+
+  function resolveAssetUrl(rawSrc) {
+    const src = String(rawSrc || "").trim();
+    if (!src) return "";
+    if (/^(https?:\/\/|data:|blob:|\/api\/asset|\/ui\/)/i.test(src)) {
+      return src;
+    }
+    const cleanRel = src.replace(/^\.\//, "");
+    return `/api/asset?path=${encodeURIComponent(cleanRel)}&doc=${encodeURIComponent(activeRenderDocPath || "")}`;
+  }
+
+  function renderInlineCodeBadge(rawCodeText) {
+    const codeText = escapeHtml(rawCodeText);
+    const trimmedCode = String(rawCodeText || "").trim();
+    if (
+      /^(?:\.{0,2}\/)?[a-zA-Z0-9_.\-\/\u4e00-\u9fa5]+\.(?:md|markdown|mdx|mdc|txt|py|js|mjs|cjs|ts|mts|cts|tsx|jsx|json|yaml|yml|toml|sh|bash|zsh|html|htm|css|scss|less|go|rs|c|h|cpp|cc|cxx|hpp|hh|hxx|java|cs|swift|kt|kts|r|sql|jl|lua|rb)(?:#L?\d+(?:-L?\d+)?)?$/i.test(
+        trimmedCode
+      )
+    ) {
+      return `<code class="inline-code md-file-ref" data-vibe-href="${escapeHtml(trimmedCode)}" title="点击跳转打开: ${escapeHtml(trimmedCode)}">📄 ${codeText}</code>`;
+    }
+    return `<code class="inline-code">${codeText}</code>`;
+  }
+
+  function renderHtmlImgTag(attrStr) {
+    const rawSrc = extractHtmlAttr(attrStr, "src");
+    if (!rawSrc) return "";
+    const resolvedSrc = resolveAssetUrl(rawSrc);
+    const alt = extractHtmlAttr(attrStr, "alt");
+    const title = extractHtmlAttr(attrStr, "title") || alt;
+    const width = extractHtmlAttr(attrStr, "width");
+    const height = extractHtmlAttr(attrStr, "height");
+    const styleParts = ["max-width:100%", "height:auto"];
+    if (width) {
+      styleParts.push(`width:${/^\d+$/.test(width) ? width + "px" : width}`);
+    }
+    if (height && !width) {
+      styleParts.push(`max-height:${/^\d+$/.test(height) ? height + "px" : height}`);
+    }
+    return `<img class="md-inline-img" src="${escapeHtml(resolvedSrc)}" alt="${escapeHtml(alt)}" title="${escapeHtml(title)}" style="${escapeHtml(styleParts.join(";"))}" loading="lazy" />`;
+  }
+
   function formatInlineMarkdown(line) {
-    let s = escapeHtml(line);
-    // 1. 先提取 Markdown 链接 [text](url) 为占位令牌，避免内部 URL 或反引号被二次替换
-    const linkTokens = [];
-    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, rawLabel, rawUrl) => {
-      const cleanLabel = rawLabel.replace(/^`(.+)`$/, '<code class="inline-code">$1</code>');
+    const inlineTokens = [];
+    const stash = (html) => {
+      const idx = inlineTokens.length;
+      inlineTokens.push(html);
+      return `@@VIBE_INL_${idx}@@`;
+    };
+
+    let s = String(line || "");
+
+    // 0a. 先提取行内代码 `code` 与 HTML <code>...</code>，防止代码内的符号被当成标签或 Markdown
+    s = s.replace(/`([^`]+)`/g, (_, codeText) => stash(renderInlineCodeBadge(codeText)));
+    s = s.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, codeText) => stash(renderInlineCodeBadge(codeText)));
+
+    // 0b. 提取 HTML <img ...> 标签（支持跨行属性拼接后的 <img src="..." width="100%">）
+    s = s.replace(/<img\b([\s\S]*?)\/?>/gi, (full, attrStr) => {
+      const imgHtml = renderHtmlImgTag(attrStr);
+      return imgHtml ? stash(imgHtml) : full;
+    });
+
+    // 0c. 提取 Markdown 图片语法 ![alt](src "title")（必须在 [text](url) 链接之前提取，兼容 [![badge](img)](url)）
+    s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, rawAlt, rawTarget) => {
+      const targetParts = rawTarget.trim().match(/^(\S+)(?:\s+["']([^"']*)["'])?$/);
+      const rawSrc = targetParts ? targetParts[1] : rawTarget.trim();
+      const resolvedSrc = resolveAssetUrl(rawSrc);
+      const title = (targetParts && targetParts[2]) || rawAlt || rawSrc;
+      return stash(
+        `<img class="md-inline-img" src="${escapeHtml(resolvedSrc)}" alt="${escapeHtml(rawAlt)}" title="${escapeHtml(title)}" style="max-width:100%;height:auto;" loading="lazy" />`
+      );
+    });
+
+    // 1a. 提取 HTML <a href="...">...</a> 链接（兼容语言切换栏 <a href="README.md">English</a> 等）
+    s = s.replace(/<a\b([^>]*?)>([\s\S]*?)<\/a>/gi, (full, attrStr, innerRaw) => {
+      const rawUrl = extractHtmlAttr(attrStr, "href");
+      if (!rawUrl) return full;
       const isExt = /^(https?:\/\/|mailto:)/i.test(rawUrl.trim());
       const badge = isExt ? " ↗" : "";
       const cls = isExt ? "md-link md-link-ext" : "md-link md-link-int";
-      const idx = linkTokens.length;
-      linkTokens.push(
-        `<a class="${cls}" href="${rawUrl}" data-vibe-href="${rawUrl}" title="${rawUrl}">${cleanLabel}${badge}</a>`
-      );
-      return `@@VIBE_LINK_${idx}@@`;
+      const innerHtml = formatInlineMarkdown(innerRaw);
+      const safeUrl = escapeHtml(rawUrl.trim());
+      return stash(`<a class="${cls}" href="${safeUrl}" data-vibe-href="${safeUrl}" title="${safeUrl}">${innerHtml}${badge}</a>`);
     });
 
-    // 2. 行内代码 `code`（若内容是项目内文件相对路径如 `references/xxx.md` 或 `scripts/xxx.py` 则附加可点击标记）
-    s = s.replace(/`([^`]+)`/g, (_, codeText) => {
-      const trimmedCode = codeText.trim();
-      if (
-        /^(?:\.{0,2}\/)?[a-zA-Z0-9_.\-\/\u4e00-\u9fa5]+\.(?:md|markdown|mdx|mdc|txt|py|js|mjs|cjs|ts|json|yaml|yml|toml|sh|bash|zsh|html|css)(?:#L?\d+(?:-L?\d+)?)?$/i.test(
-          trimmedCode
-        )
-      ) {
-        return `<code class="inline-code md-file-ref" data-vibe-href="${trimmedCode}" title="点击跳转打开: ${trimmedCode}">📄 ${codeText}</code>`;
-      }
-      return `<code class="inline-code">${codeText}</code>`;
+    // 1b. 提取 Markdown 链接 [text](url) 为占位令牌
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, rawLabel, rawUrl) => {
+      const cleanUrl = rawUrl.trim();
+      const isExt = /^(https?:\/\/|mailto:)/i.test(cleanUrl);
+      const badge = isExt && !rawLabel.includes("@@VIBE_INL_") ? " ↗" : "";
+      const cls = isExt ? "md-link md-link-ext" : "md-link md-link-int";
+      const safeUrl = escapeHtml(cleanUrl);
+      const formattedLabel = formatInlineMarkdown(rawLabel);
+      return stash(`<a class="${cls}" href="${safeUrl}" data-vibe-href="${safeUrl}" title="${safeUrl}">${formattedLabel}${badge}</a>`);
     });
+
+    // 1c. 提取安全的行内 HTML 排版标签 (<br>, <b>, <strong>, <i>, <em>, <kbd>, <mark>, <sub>, <sup>, <del>, <u>, <small>)
+    s = s.replace(/<br\s*\/?>/gi, () => stash("<br />"));
+    s = s.replace(/<hr\s*\/?>/gi, () => stash('<hr class="md-divider" />'));
+    s = s.replace(/<(\/?)(b|strong|i|em|u|s|del|ins|mark|kbd|sub|sup|small)\b[^>]*>/gi, (_, slash, tagRaw) => {
+      const t = tagRaw.toLowerCase();
+      const isClose = slash === "/";
+      const tagMap = {
+        b: "strong",
+        strong: "strong",
+        i: "em",
+        em: "em",
+        u: "u",
+        s: "del",
+        del: "del",
+        ins: "ins",
+        mark: "mark",
+        kbd: "kbd",
+        sub: "sub",
+        sup: "sup",
+        small: "small",
+      };
+      const mapped = tagMap[t] || "span";
+      if (isClose) return stash(`</${mapped}>`);
+      if (mapped === "mark") return stash('<mark class="md-mark">');
+      if (mapped === "del") return stash('<del class="md-del">');
+      if (mapped === "kbd") return stash('<kbd class="md-kbd">');
+      return stash(`<${mapped}>`);
+    });
+
+    // 对剩余普通文本执行 HTML 转义
+    s = escapeHtml(s);
 
     // 3. 裸 URL 自动转可点击链接 (http:// 或 https://)
     s = s.replace(/(^|[\s(：:])((?:https?:\/\/)[^\s<)"'`]+)/g, (_, prefix, url) => {
+      if (url.includes("@@VIBE_INL_")) return `${prefix}${url}`;
       return `${prefix}<a class="md-link md-link-ext" href="${url}" data-vibe-href="${url}" title="${url}">${url} ↗</a>`;
     });
 
@@ -61,8 +168,10 @@ window.VibeRendererRegistry = (function () {
     // 7. 斜体 *italic*（避免误伤行内乘号或单独星号）
     s = s.replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
 
-    // 8. 还原 Markdown 链接令牌
-    s = s.replace(/@@VIBE_LINK_(\d+)@@/g, (_, idx) => linkTokens[Number(idx)] || "");
+    // 8. 还原所有行内 HTML / 链接 / 图片 / 代码占位令牌（多轮展开以支持嵌套如 <a><img></a>）
+    for (let pass = 0; pass < 4 && s.includes("@@VIBE_INL_"); pass++) {
+      s = s.replace(/@@VIBE_INL_(\d+)@@/g, (_, idx) => inlineTokens[Number(idx)] || "");
+    }
     return s;
   }
 
@@ -106,24 +215,255 @@ window.VibeRendererRegistry = (function () {
   }
 
   function highlightJsCode(code) {
-    return code
+    return highlightGenericCode(code, {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      kwClass: "js-kw",
+      keywords:
+        "import|export|default|from|as|function|async|await|const|let|var|return|class|extends|new|if|else|for|of|in|while|do|switch|case|break|continue|try|catch|finally|throw|typeof|instanceof|void|delete|yield|static|get|set|super|this|true|false|null|undefined",
+      types: "Promise|Array|Map|Set|Record|Date|RegExp|Error|Object|Number|String|Boolean|Symbol|BigInt|Uint8Array",
+    });
+  }
+
+  function highlightTsCode(code, isJsx = false) {
+    return highlightGenericCode(code, {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      kwClass: "ts-kw",
+      decoratorPrefix: "@",
+      jsxTags: isJsx,
+      keywords:
+        "import|export|default|from|as|type|interface|enum|namespace|declare|abstract|implements|readonly|keyof|infer|is|satisfies|override|public|private|protected|function|async|await|const|let|var|return|class|extends|new|if|else|for|of|in|while|do|switch|case|break|continue|try|catch|finally|throw|typeof|instanceof|void|delete|yield|static|get|set|super|this|true|false|null|undefined",
+      types:
+        "string|number|boolean|unknown|never|any|void|object|symbol|bigint|Promise|Array|Map|Set|Record|Partial|Required|Readonly|Pick|Omit|ReturnType|React|FC|ReactNode|JSX",
+    });
+  }
+
+  function highlightGenericCode(code, cfg) {
+    const {
+      commentLine = "//",
+      blockStart = "/*",
+      blockEnd = "*/",
+      kwClass = "code-kw",
+      keywords = "",
+      types = "",
+      decoratorPrefix = "",
+      preprocessor = false,
+      caseInsensitive = false,
+      jsxTags = false,
+    } = cfg || {};
+
+    const kwRe = keywords
+      ? new RegExp(`\\b(${keywords})\\b`, caseInsensitive ? "gi" : "g")
+      : null;
+    const typeRe = types
+      ? new RegExp(`\\b(${types})\\b`, caseInsensitive ? "gi" : "g")
+      : null;
+
+    let inBlock = false;
+    return String(code || "")
       .split("\n")
       .map((line) => {
         const trimmed = line.trim();
-        if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*") || trimmed.startsWith("*/")) {
+        if (inBlock) {
+          if (blockEnd && line.includes(blockEnd)) {
+            const endPos = line.indexOf(blockEnd) + blockEnd.length;
+            inBlock = false;
+            const cPart = line.slice(0, endPos);
+            const rest = line.slice(endPos);
+            return `<span class="py-comment">${escapeHtml(cPart)}</span>${rest ? highlightGenericCode(rest, cfg) : ""}`;
+          }
           return `<span class="py-comment">${escapeHtml(line)}</span>`;
         }
-        let s = escapeHtml(line);
-        // 高亮行尾 // 注释（避开 http:// 或 https://）
-        s = s.replace(/(\s+\/\/.*)$/, '<span class="py-comment">$1</span>');
-        // 高亮 JS/ESM 核心关键字
-        s = s.replace(
-          /\b(import|export|default|from|as|function|async|await|const|let|var|return|class|extends|new|if|else|for|of|in|while|switch|case|break|continue|try|catch|finally|throw|typeof|instanceof|true|false|null|undefined|this|Promise)\b/g,
-          '<span class="js-kw">$1</span>'
-        );
-        return s;
+        if (commentLine && trimmed.startsWith(commentLine)) {
+          return `<span class="py-comment">${escapeHtml(line)}</span>`;
+        }
+        if (blockStart && trimmed.startsWith(blockStart)) {
+          if (!blockEnd || !trimmed.includes(blockEnd) || trimmed.indexOf(blockEnd) < blockStart.length) {
+            inBlock = true;
+          }
+          return `<span class="py-comment">${escapeHtml(line)}</span>`;
+        }
+        if (preprocessor && trimmed.startsWith("#")) {
+          return `<span class="py-decorator">${escapeHtml(line)}</span>`;
+        }
+        if (decoratorPrefix && trimmed.startsWith(decoratorPrefix)) {
+          return `<span class="py-decorator">${escapeHtml(line)}</span>`;
+        }
+
+        // 逐字符分离注释与字符串，避免注释/字符串内部被错误高亮
+        const tokens = [];
+        const stash = (html) => {
+          const idx = tokens.length;
+          tokens.push(html);
+          return `\x00CG${idx}\x00`;
+        };
+
+        let out = "";
+        let i = 0;
+        const n = line.length;
+        const clLen = commentLine ? commentLine.length : 0;
+        const bsLen = blockStart ? blockStart.length : 0;
+        const beLen = blockEnd ? blockEnd.length : 0;
+
+        while (i < n) {
+          if (blockStart && line.slice(i, i + bsLen) === blockStart) {
+            const closeIdx = blockEnd ? line.indexOf(blockEnd, i + bsLen) : -1;
+            if (closeIdx !== -1) {
+              const segTxt = line.slice(i, closeIdx + beLen);
+              out += stash(`<span class="py-comment">${escapeHtml(segTxt)}</span>`);
+              i = closeIdx + beLen;
+              continue;
+            }
+            inBlock = true;
+            out += stash(`<span class="py-comment">${escapeHtml(line.slice(i))}</span>`);
+            break;
+          }
+          if (commentLine && line.slice(i, i + clLen) === commentLine) {
+            // 避免把 http:// 或 https:// 误判为 // 注释
+            if (commentLine === "//" && i > 0 && line[i - 1] === ":") {
+              out += escapeHtml(line[i]);
+              i++;
+              continue;
+            }
+            out += stash(`<span class="py-comment">${escapeHtml(line.slice(i))}</span>`);
+            break;
+          }
+          const ch = line[i];
+          if (ch === '"' || ch === "'" || ch === "`") {
+            let j = i + 1;
+            while (j < n) {
+              if (line[j] === "\\" && j + 1 < n) {
+                j += 2;
+                continue;
+              }
+              if (line[j] === ch) {
+                j++;
+                break;
+              }
+              j++;
+            }
+            out += stash(`<span class="code-str">${escapeHtml(line.slice(i, j))}</span>`);
+            i = j;
+            continue;
+          }
+          out += escapeHtml(ch);
+          i++;
+        }
+
+        if (jsxTags) {
+          out = out.replace(/(&lt;\/?)([A-Z][a-zA-Z0-9_.]*|[a-z][a-z0-9-]*)(?=[\s&gt;\/])/g, (_m, lt, tag) => {
+            return `${lt}${stash(`<span class="code-tag">${tag}</span>`)}`;
+          });
+        }
+        if (kwRe) {
+          out = out.replace(kwRe, (m) => stash(`<span class="${kwClass}">${m}</span>`));
+        }
+        if (typeRe) {
+          out = out.replace(typeRe, (m) => stash(`<span class="code-type">${m}</span>`));
+        }
+        out = out.replace(/\b(\d+(?:\.\d+)?)\b/g, (m) => stash(`<span class="code-num">${m}</span>`));
+        return out.replace(/\x00CG(\d+)\x00/g, (_m, idx) => tokens[Number(idx)]);
       })
       .join("\n");
+  }
+
+  function highlightCssCode(code) {
+    let inBlock = false;
+    return String(code || "")
+      .split("\n")
+      .map((line) => {
+        const trimmed = line.trim();
+        if (inBlock) {
+          if (line.includes("*/")) {
+            inBlock = false;
+          }
+          return `<span class="py-comment">${escapeHtml(line)}</span>`;
+        }
+        if (trimmed.startsWith("/*")) {
+          if (!trimmed.includes("*/")) inBlock = true;
+          return `<span class="py-comment">${escapeHtml(line)}</span>`;
+        }
+        if (trimmed.startsWith("//")) {
+          return `<span class="py-comment">${escapeHtml(line)}</span>`;
+        }
+        const tokens = [];
+        const stash = (html) => {
+          const idx = tokens.length;
+          tokens.push(html);
+          return `\x00CS${idx}\x00`;
+        };
+        let s = escapeHtml(line);
+        s = s.replace(/(\/\*[\s\S]*?\*\/)/g, (m) => stash(`<span class="py-comment">${m}</span>`));
+        s = s.replace(/(&quot;[^&]*?&quot;|'[^']*?')/g, (m) => stash(`<span class="code-str">${m}</span>`));
+        s = s.replace(/(@[a-zA-Z-]+)/g, (m) => stash(`<span class="css-kw">${m}</span>`));
+        s = s.replace(/(--[a-zA-Z0-9_-]+)/g, (m) => stash(`<span class="code-type">${m}</span>`));
+        s = s.replace(/^(\s*)([a-zA-Z-]+)(\s*:)/, (_m, sp, prop, col) => `${sp}${stash(`<span class="code-prop">${prop}</span>`)}${col}`);
+        s = s.replace(/(#[0-9a-fA-F]{3,8}\b|\b\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|s|ms|deg|fr)?\b)/g, '<span class="code-num">$1</span>');
+        return s.replace(/\x00CS(\d+)\x00/g, (_m, idx) => tokens[Number(idx)]);
+      })
+      .join("\n");
+  }
+
+  function highlightHtmlCode(code) {
+    const lines = String(code || "").split("\n");
+    let mode = "html"; // "html" | "style" | "script" | "comment"
+    return lines
+      .map((line) => {
+        const low = line.trim().toLowerCase();
+        if (mode === "comment") {
+          if (low.includes("-->")) mode = "html";
+          return `<span class="py-comment">${escapeHtml(line)}</span>`;
+        }
+        if (mode === "style") {
+          if (low.includes("</style>")) {
+            mode = "html";
+            return highlightHtmlLine(line);
+          }
+          return highlightCssCode(line);
+        }
+        if (mode === "script") {
+          if (low.includes("</script>")) {
+            mode = "html";
+            return highlightHtmlLine(line);
+          }
+          return highlightJsCode(line);
+        }
+        if (low.startsWith("<!--")) {
+          if (!low.includes("-->")) mode = "comment";
+          return `<span class="py-comment">${escapeHtml(line)}</span>`;
+        }
+        const rendered = highlightHtmlLine(line);
+        if (/^<style\b/.test(low) && !low.includes("</style>")) {
+          mode = "style";
+        } else if (/^<script\b/.test(low) && !/\bsrc\s*=/.test(low) && !low.includes("</script>")) {
+          mode = "script";
+        }
+        return rendered;
+      })
+      .join("\n");
+  }
+
+  function highlightHtmlLine(line) {
+    const tokens = [];
+    const stash = (html) => {
+      const idx = tokens.length;
+      tokens.push(html);
+      return `\x00HT${idx}\x00`;
+    };
+    let s = escapeHtml(line);
+    s = s.replace(/(&lt;!--[\s\S]*?--&gt;)/g, (m) => stash(`<span class="py-comment">${m}</span>`));
+    s = s.replace(/(&lt;!DOCTYPE[^&]*?&gt;)/gi, (m) => stash(`<span class="py-decorator">${m}</span>`));
+    s = s.replace(/(&lt;\/?)([a-zA-Z][a-zA-Z0-9-]*)([\s\S]*?)(\/?&gt;)/g, (_m, open, tag, attrs, close) => {
+      const attrHl = attrs.replace(
+        /(\s+)([a-zA-Z:@_-]+)(\s*=\s*)(&quot;[^&]*?&quot;|'[^']*?')/g,
+        '$1<span class="code-attr">$2</span>$3<span class="code-str">$4</span>'
+      );
+      return stash(`${open}<span class="code-tag">${tag}</span>${attrHl}${close}`);
+    });
+    return s.replace(/\x00HT(\d+)\x00/g, (_m, idx) => tokens[Number(idx)]);
   }
 
   // ---------------------------------------------------------------------------
@@ -870,18 +1210,27 @@ window.VibeRendererRegistry = (function () {
       .join("\n");
   }
 
+  const FENCED_HIGHLIGHTERS = new Map();
+
+  function registerFencedHighlighter(aliases, fn) {
+    (Array.isArray(aliases) ? aliases : [aliases]).forEach((a) => {
+      FENCED_HIGHLIGHTERS.set(String(a).toLowerCase(), fn);
+    });
+  }
+
+  registerFencedHighlighter(["python", "py"], highlightPythonCode);
+  registerFencedHighlighter(["javascript", "js", "mjs", "cjs", "json"], highlightJsCode);
+  registerFencedHighlighter(["jsx"], (c) => highlightTsCode(c, true));
+  registerFencedHighlighter(["ts", "typescript", "mts", "cts"], (c) => highlightTsCode(c, false));
+  registerFencedHighlighter(["tsx"], (c) => highlightTsCode(c, true));
+  registerFencedHighlighter(["html", "htm", "xml"], highlightHtmlCode);
+  registerFencedHighlighter(["css", "scss", "less"], highlightCssCode);
+  registerFencedHighlighter(["bash", "sh", "zsh", "shell", "text", "tree"], (c, lang) => highlightShellOrTree(c, lang));
+
   function renderFencedCodeBlock(lang, rawCode) {
     const normLang = String(lang || "text").toLowerCase();
-    let highlighted = "";
-    if (normLang === "python" || normLang === "py") {
-      highlighted = highlightPythonCode(rawCode);
-    } else if (["javascript", "js", "ts", "typescript", "json", "mjs"].includes(normLang)) {
-      highlighted = highlightJsCode(rawCode);
-    } else if (["bash", "sh", "zsh", "shell", "text", "tree"].includes(normLang)) {
-      highlighted = highlightShellOrTree(rawCode, normLang);
-    } else {
-      highlighted = escapeHtml(rawCode);
-    }
+    const hlFn = FENCED_HIGHLIGHTERS.get(normLang);
+    const highlighted = hlFn ? hlFn(rawCode, normLang) : escapeHtml(rawCode);
     return `<pre class="md-code-block"><div class="md-code-lang">${escapeHtml(normLang)}</div><code>${highlighted}</code></pre>`;
   }
 
@@ -1090,9 +1439,140 @@ window.VibeRendererRegistry = (function () {
         continue;
       }
 
-      // 水平分割线 (--- / *** / ___ / ====)
-      if (/^(?:[-]{3,}|[*]{3,}|[_]{3,}|[=]{3,})$/.test(trimmed)) {
+      // 水平分割线 (--- / *** / ___ / ==== / <hr>)
+      if (/^(?:[-]{3,}|[*]{3,}|[_]{3,}|[=]{3,}|<hr\s*\/?>)$/i.test(trimmed)) {
         out.push('<div class="md-divider-wrap"><hr class="md-divider" /></div>');
+        i++;
+        continue;
+      }
+
+      // 0. HTML 注释 <!-- ... -->（渲染视图隐藏注释标记，源码与编辑器完整保留）
+      if (trimmed.startsWith("<!--")) {
+        while (i < lines.length && !lines[i].includes("-->")) {
+          i++;
+        }
+        i++;
+        continue;
+      }
+
+      // 0b. HTML 标题标签 <h1 align="center">...</h1> ~ <h6 ...>...</h6>
+      const htmlHeadingStart = trimmed.match(/^<h([1-6])\b([^>]*)>([\s\S]*)$/i);
+      if (htmlHeadingStart) {
+        const level = Number(htmlHeadingStart[1]);
+        const attrStr = htmlHeadingStart[2] || "";
+        const closeRe = new RegExp(`</h${level}>`, "i");
+        const buf = [htmlHeadingStart[3]];
+        while (!closeRe.test(buf[buf.length - 1]) && i + 1 < lines.length) {
+          i++;
+          buf.push(lines[i]);
+        }
+        const innerRaw = buf.join(" ").replace(closeRe, "").trim();
+        const align = extractHtmlAttr(attrStr, "align").toLowerCase();
+        const alignStyle = ["center", "right", "left"].includes(align) ? ` style="text-align:${align};"` : "";
+        const alignCls = align === "center" ? " md-align-center" : "";
+        out.push(`<h${level} class="md-heading md-h${level}${alignCls}"${alignStyle}>${formatInlineMarkdown(innerRaw)}</h${level}>`);
+        i++;
+        continue;
+      }
+
+      // 0c. HTML 折叠块 <details> ... <summary>...</summary> ... </details>
+      if (/^<details\b/i.test(trimmed)) {
+        const detLines = [line];
+        while (i + 1 < lines.length && !/<\/details>/i.test(detLines[detLines.length - 1])) {
+          i++;
+          detLines.push(lines[i]);
+        }
+        const fullDetails = detLines
+          .join("\n")
+          .replace(/^[\s\S]*?<details\b[^>]*>/i, "")
+          .replace(/<\/details>[\s\S]*$/i, "")
+          .trim();
+        const sumMatch = fullDetails.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/i);
+        const summaryTitle = sumMatch ? sumMatch[1].trim() : "Details";
+        const bodyRaw = sumMatch ? fullDetails.replace(sumMatch[0], "").trim() : fullDetails;
+        const bodyParagraphs = bodyRaw
+          .split(/\n{2,}/)
+          .filter((p) => p.trim())
+          .map((p) => `<div class="md-details-p">${formatInlineMarkdown(p.trim())}</div>`)
+          .join("");
+        out.push(
+          `<details class="md-details"><summary class="md-summary">${formatInlineMarkdown(summaryTitle)}</summary><div class="md-details-body">${bodyParagraphs}</div></details>`
+        );
+        i++;
+        continue;
+      }
+
+      // 0d. HTML 段落与对齐容器块 <p align="center">...</p> / <div align="center">...</div> / <center>...</center>
+      const htmlBlockStart = trimmed.match(/^<(p|div|center)\b([^>]*)>/i);
+      if (htmlBlockStart) {
+        const tagName = htmlBlockStart[1].toLowerCase();
+        const attrStr = htmlBlockStart[2] || "";
+        const openRe = new RegExp(`<${tagName}\\b[^>]*>`, "gi");
+        const closeRe = new RegExp(`</${tagName}>`, "gi");
+        const blockLines = [];
+        let depth = 0;
+
+        while (i < lines.length) {
+          const cur = lines[i];
+          const opens = (cur.match(openRe) || []).length;
+          const closes = (cur.match(closeRe) || []).length;
+          depth += opens - closes;
+          blockLines.push(cur);
+          i++;
+          if (depth <= 0) break;
+        }
+
+        let innerJoined = blockLines
+          .join("\n")
+          .trim()
+          .replace(new RegExp(`^<${tagName}\\b[^>]*>`, "i"), "")
+          .replace(new RegExp(`</${tagName}>\\s*$`, "i"), "")
+          .trim();
+
+        const alignAttr = tagName === "center" ? "center" : extractHtmlAttr(attrStr, "align").toLowerCase();
+        const alignStyle = ["center", "right", "left"].includes(alignAttr) ? ` style="text-align:${alignAttr};"` : "";
+        const alignCls = alignAttr === "center" ? " md-align-center" : "";
+
+        // 处理容器内部可能嵌套的 <h1..h6> 标题标签
+        innerJoined = innerJoined.replace(
+          /<h([1-6])\b([^>]*)>([\s\S]*?)<\/h\1>/gi,
+          (_, hLv, hAttr, hInner) => {
+            const hAlign = extractHtmlAttr(hAttr, "align").toLowerCase() || alignAttr;
+            const hStyle = ["center", "right", "left"].includes(hAlign) ? ` style="text-align:${hAlign};"` : "";
+            return `</p><h${hLv} class="md-heading md-h${hLv}"${hStyle}>${formatInlineMarkdown(hInner.trim())}</h${hLv}><p>`;
+          }
+        );
+
+        // 清理内部嵌套的 <p ...> 与 </p> 分隔并逐段渲染
+        const subParas = innerJoined
+          .split(/<\/?p\b[^>]*>/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+        if (subParas.length === 0 && innerJoined) {
+          out.push(`<div class="md-para md-html-block${alignCls}"${alignStyle}>${formatInlineMarkdown(innerJoined)}</div>`);
+        } else {
+          subParas.forEach((sp) => {
+            if (/^<h[1-6]\b/i.test(sp)) {
+              out.push(sp);
+            } else {
+              // 将跨行普通文本合并（保留跨行 <img ...> 属性与显式 <br>）
+              const normalizedSp = sp.replace(/\n+/g, " ");
+              out.push(`<div class="md-para md-html-block${alignCls}"${alignStyle}>${formatInlineMarkdown(normalizedSp)}</div>`);
+            }
+          });
+        }
+        continue;
+      }
+
+      // 0e. 独立跨行 <img ...> 标签（未包裹在 <p> 内）
+      if (/^<img\b/i.test(trimmed)) {
+        const imgLines = [trimmed];
+        while (!imgLines[imgLines.length - 1].includes(">") && i + 1 < lines.length) {
+          i++;
+          imgLines.push(lines[i].trim());
+        }
+        out.push(`<div class="md-para md-html-block">${formatInlineMarkdown(imgLines.join(" "))}</div>`);
         i++;
         continue;
       }
@@ -1384,11 +1864,66 @@ window.VibeRendererRegistry = (function () {
   });
 
   // ---------------------------------------------------------------------------
-  // 内置第一阶段扩展语言 2: JavaScript / ES Module (.js / .mjs / .cjs) 专属结构化渲染器
-  // 自动提取顶部 JSDoc 模块说明、ESM import / CommonJS require 依赖胶囊栏与函数/类模块卡片
+  // 多语言元数据中心与通用代码语言渲染工厂 (LANG_META_BY_EXT + registerCodeLanguage)
   // ---------------------------------------------------------------------------
-  registerFormat([".js", ".mjs", ".cjs"], function renderJavaScriptSegment(rawText, seg) {
+  const LANG_META_BY_EXT = new Map([
+    [".txt", { id: "txt", tag: "TXT", icon: "📄", commentLine: "#", commentBlock: null }],
+    [".md", { id: "markdown", tag: "MD", icon: "📝", commentLine: "", commentBlock: ["<!--", "-->"] }],
+    [".markdown", { id: "markdown", tag: "MD", icon: "📝", commentLine: "", commentBlock: ["<!--", "-->"] }],
+    [".mdx", { id: "markdown", tag: "MD", icon: "📝", commentLine: "", commentBlock: ["<!--", "-->"] }],
+    [".mdc", { id: "markdown", tag: "MD", icon: "📝", commentLine: "", commentBlock: ["<!--", "-->"] }],
+    [".py", { id: "python", tag: "PY", icon: "🐍", commentLine: "#", commentBlock: null, highlight: highlightPythonCode }],
+    [".js", { id: "javascript", tag: "JS", icon: "⚡", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightJsCode }],
+    [".mjs", { id: "javascript", tag: "JS", icon: "⚡", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightJsCode }],
+    [".cjs", { id: "javascript", tag: "JS", icon: "⚡", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightJsCode }],
+    [".jsx", { id: "jsx", tag: "JSX", icon: "⚛️", commentLine: "//", commentBlock: ["/*", "*/"], highlight: (c) => highlightTsCode(c, true) }],
+    [".ts", { id: "typescript", tag: "TS", icon: "🔷", commentLine: "//", commentBlock: ["/*", "*/"], highlight: (c) => highlightTsCode(c, false) }],
+    [".mts", { id: "typescript", tag: "TS", icon: "🔷", commentLine: "//", commentBlock: ["/*", "*/"], highlight: (c) => highlightTsCode(c, false) }],
+    [".cts", { id: "typescript", tag: "TS", icon: "🔷", commentLine: "//", commentBlock: ["/*", "*/"], highlight: (c) => highlightTsCode(c, false) }],
+    [".tsx", { id: "tsx", tag: "TSX", icon: "⚛️", commentLine: "//", commentBlock: ["/*", "*/"], highlight: (c) => highlightTsCode(c, true) }],
+    [".sh", { id: "shell", tag: "SH", icon: "🐚", commentLine: "#", commentBlock: null, highlight: (c) => highlightShellOrTree(c, "sh") }],
+    [".bash", { id: "shell", tag: "SH", icon: "🐚", commentLine: "#", commentBlock: null, highlight: (c) => highlightShellOrTree(c, "sh") }],
+    [".zsh", { id: "shell", tag: "SH", icon: "🐚", commentLine: "#", commentBlock: null, highlight: (c) => highlightShellOrTree(c, "sh") }],
+    [".html", { id: "html", tag: "HTML", icon: "🌐", commentLine: "", commentBlock: ["<!--", "-->"], highlight: highlightHtmlCode }],
+    [".htm", { id: "html", tag: "HTML", icon: "🌐", commentLine: "", commentBlock: ["<!--", "-->"], highlight: highlightHtmlCode }],
+    [".css", { id: "css", tag: "CSS", icon: "🎨", commentLine: "", commentBlock: ["/*", "*/"], highlight: highlightCssCode }],
+    [".scss", { id: "css", tag: "CSS", icon: "🎨", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightCssCode }],
+    [".less", { id: "css", tag: "CSS", icon: "🎨", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightCssCode }],
+    [".json", { id: "json", tag: "JSON", icon: "⚙️", commentLine: "//", commentBlock: null, highlight: highlightJsCode }],
+    [".yaml", { id: "yaml", tag: "YAML", icon: "⚙️", commentLine: "#", commentBlock: null }],
+    [".yml", { id: "yaml", tag: "YAML", icon: "⚙️", commentLine: "#", commentBlock: null }],
+    [".toml", { id: "toml", tag: "TOML", icon: "⚙️", commentLine: "#", commentBlock: null }],
+  ]);
+
+  function getLanguageMeta(filename) {
+    const fn = String(filename || "").trim().toLowerCase();
+    const dotIdx = fn.lastIndexOf(".");
+    if (dotIdx === -1) return null;
+    return LANG_META_BY_EXT.get(fn.slice(dotIdx)) || null;
+  }
+
+  function wrapAiTagForFile(filename, tag, lines) {
+    const meta = getLanguageMeta(filename);
+    if (meta && !meta.commentLine && meta.commentBlock) {
+      const [open, close] = meta.commentBlock;
+      return [`${open} @AI:${tag} ${close}`, ...lines, `${open} @AI:END ${close}`].join("\n");
+    }
+    const prefix = (meta && meta.commentLine) || "#";
+    return [`${prefix} @AI:${tag}`, ...lines].join("\n");
+  }
+
+  // ---------------------------------------------------------------------------
+  // 内置扩展语言 2: JavaScript / TypeScript / TSX / JSX 家族结构化渲染器
+  // 自动提取顶部 JSDoc、多行 ESM import / import type / CommonJS require 依赖胶囊与符号卡片
+  // ---------------------------------------------------------------------------
+  function renderJsTsFamilySegment(rawText, seg, filename) {
     if (!rawText || !rawText.trim()) return "";
+    const meta = getLanguageMeta(filename) || { id: "javascript", tag: "JS", icon: "⚡" };
+    const isTs = meta.id === "typescript" || meta.id === "tsx";
+    const isJsx = meta.id === "tsx" || meta.id === "jsx";
+    const accentKey = isTs ? "ts" : isJsx ? "jsx" : "js";
+    const highlightFn = isTs || isJsx ? (c) => highlightTsCode(c, isJsx) : highlightJsCode;
+
     const lines = rawText.split("\n");
     while (lines.length && !lines[0].trim()) lines.shift();
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
@@ -1398,11 +1933,10 @@ window.VibeRendererRegistry = (function () {
     const blocksHtml = [];
 
     if (seg.start_line === 1) {
-      let moduleMode = "";
+      let moduleMode = isTs ? (isJsx ? "TSX" : "TS") : isJsx ? "JSX" : "";
       const moduleDocLines = [];
       const importItems = [];
 
-      // 1. 识别顶部 #!/usr/bin/env node 或 'use strict'
       while (i < lines.length) {
         const t = lines[i].trim();
         if (!t) {
@@ -1412,15 +1946,16 @@ window.VibeRendererRegistry = (function () {
         if (t.startsWith("#!")) {
           moduleMode = "NODE";
           i++;
-        } else if (/^['"]use strict['"];?$/.test(t)) {
-          moduleMode = "STRICT";
+        } else if (/^['"]use (?:strict|client|server)['"];?$/.test(t)) {
+          moduleMode = t.replace(/['";]/g, "").toUpperCase();
+          i++;
+        } else if (t.startsWith("/// <reference")) {
           i++;
         } else {
           break;
         }
       }
 
-      // 2. 识别顶部模块级 JSDoc 注释 (/** ... */ 或 /* ... */)
       while (i < lines.length && !lines[i].trim()) i++;
       if (i < lines.length && lines[i].trim().startsWith("/*")) {
         while (i < lines.length) {
@@ -1433,61 +1968,82 @@ window.VibeRendererRegistry = (function () {
           if (cleaned && !cleaned.startsWith("@module")) {
             moduleDocLines.push(cleaned);
           } else if (cleaned.startsWith("@module")) {
-            moduleMode = cleaned.replace(/^@module\s+/, "").trim() || "ESM";
+            moduleMode = cleaned.replace(/^@module\s+/, "").trim() || moduleMode || "ESM";
           }
           const hitEnd = cur.includes("*/");
           i++;
           if (hitEnd) break;
         }
+      } else if (i < lines.length && lines[i].trim().startsWith("//")) {
+        while (i < lines.length && lines[i].trim().startsWith("//")) {
+          const cleaned = lines[i].trim().replace(/^\/\/+\s*/, "").trim();
+          if (cleaned && !cleaned.startsWith("@AI:")) moduleDocLines.push(cleaned);
+          i++;
+        }
       }
 
-      // 3. 识别顶部连续的 ESM import ... from '...' 或 CommonJS require('...')
+      // 识别顶部连续单行/多行 import / import type / require
       while (i < lines.length) {
         const t = lines[i].trim();
         if (!t) {
           i++;
           continue;
         }
-        const esmFrom = t.match(/^import\s+(.+?)\s+from\s+['"]([^'"]+)['"];?$/);
-        const esmSide = t.match(/^import\s+['"]([^'"]+)['"];?$/);
+        if (/^import\b/.test(t)) {
+          let stmt = t;
+          const startIdx = i;
+          while (i + 1 < lines.length && !/\bfrom\s+['"][^'"]+['"]/.test(stmt) && !/^import\s+['"][^'"]+['"]/.test(stmt) && !stmt.endsWith(";")) {
+            i++;
+            stmt += " " + lines[i].trim();
+          }
+          const esmFrom = stmt.match(/^import\s+(?:type\s+)?(.+?)\s+from\s+['"]([^'"]+)['"];?$/);
+          const esmSide = stmt.match(/^import\s+['"]([^'"]+)['"];?$/);
+          if (esmFrom) {
+            if (!moduleMode) moduleMode = "ES MODULE";
+            const targets = esmFrom[1].replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+            importItems.push({ mod: esmFrom[2], targets, raw: stmt });
+            i++;
+            continue;
+          }
+          if (esmSide) {
+            if (!moduleMode) moduleMode = "ES MODULE";
+            importItems.push({ mod: esmSide[1], targets: "", raw: stmt });
+            i++;
+            continue;
+          }
+          i = startIdx;
+          break;
+        }
         const cjsReq = t.match(/^(?:const|let|var)\s+(.+?)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\);?$/);
-        if (esmFrom) {
-          if (!moduleMode) moduleMode = "ES MODULE";
-          const targets = esmFrom[1].replace(/^\{|\}$/g, "").trim();
-          importItems.push({ mod: esmFrom[2], targets, raw: t });
-          i++;
-        } else if (esmSide) {
-          if (!moduleMode) moduleMode = "ES MODULE";
-          importItems.push({ mod: esmSide[1], targets: "", raw: t });
-          i++;
-        } else if (cjsReq) {
+        if (cjsReq) {
           if (!moduleMode) moduleMode = "COMMONJS";
           const targets = cjsReq[1].replace(/^\{|\}$/g, "").trim();
           importItems.push({ mod: cjsReq[2], targets, raw: t });
           i++;
-        } else {
-          break;
+          continue;
         }
+        break;
       }
 
       if (moduleMode || moduleDocLines.length > 0 || importItems.length > 0) {
         const i18n = window.VibeI18n;
         const importsLabel = i18n ? i18n.t("py_imports") : "依赖导入";
+        const defaultTitle = isTs ? "TypeScript Module Header" : isJsx ? "React JSX Module Header" : "JavaScript Module Header";
         const docTitle =
-          moduleDocLines.length > 0 ? escapeHtml(moduleDocLines.slice(0, 2).join(" · ")) : "JavaScript Module Header";
+          moduleDocLines.length > 0 ? escapeHtml(moduleDocLines.slice(0, 2).join(" · ")) : defaultTitle;
         const importPills = importItems
           .map((item) => {
             if (item.targets) {
-              return `<span class="py-import-pill" title="${escapeHtml(item.raw)}"><span class="py-imp-mod">${escapeHtml(item.mod)}</span><span class="py-imp-arrow">:</span><code class="py-imp-sym">${escapeHtml(item.targets)}</code></span>`;
+              return `<span class="py-import-pill" title="${escapeHtml(item.raw)}"><span class="py-imp-mod">${escapeHtml(item.mod)}</span><span class="py-imp-arrow">:</span><code class="py-imp-sym">${escapeHtml(item.targets.slice(0, 40))}</code></span>`;
             }
             return `<span class="py-import-pill" title="${escapeHtml(item.raw)}"><code class="py-imp-sym">${escapeHtml(item.mod)}</code></span>`;
           })
           .join("");
 
         blocksHtml.push(`
-          <div class="py-header-card js-header-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑 JS 头文件 (L${seg.start_line}-${seg.end_line})">
+          <div class="py-header-card ${accentKey}-header-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑 ${meta.tag} 头文件 (L${seg.start_line}-${seg.end_line})">
             <div class="py-header-top">
-              <span class="ai-badge ai-badge-js">⚡ HEADER</span>
+              <span class="ai-badge ai-badge-${accentKey}">${meta.icon} HEADER</span>
               <span class="py-header-doc">${docTitle}</span>
               ${moduleMode ? `<span class="py-encoding-pill">${escapeHtml(moduleMode)}</span>` : ""}
               <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
@@ -1510,32 +2066,47 @@ window.VibeRendererRegistry = (function () {
     while (restLines.length && !restLines[restLines.length - 1].trim()) restLines.pop();
 
     if (restLines.length > 0) {
-      const sig = seg.signature || restLines.find((l) => l.trim() && !l.trim().startsWith("//") && !l.trim().startsWith("/*") && !l.trim().startsWith("*")) || "JS Module";
+      const sig =
+        seg.signature ||
+        restLines.find((l) => l.trim() && !l.trim().startsWith("//") && !l.trim().startsWith("/*") && !l.trim().startsWith("*")) ||
+        `${meta.tag} Module`;
       const purpose = seg.purpose_comment || "";
-      let badgeHtml = `<span class="sh-stage-badge js-badge-mod">⚡ MODULE</span>`;
-      if (/\bclass\s+[a-zA-Z_$]\w*/.test(sig)) {
-        badgeHtml = `<span class="sh-stage-badge js-badge-mod">⚡ CLASS</span>`;
+      let kindLabel = "MODULE";
+      if (/\binterface\s+[a-zA-Z_$]\w*/.test(sig)) {
+        kindLabel = "INTERFACE";
+      } else if (/\btype\s+[a-zA-Z_$]\w*/.test(sig)) {
+        kindLabel = "TYPE";
+      } else if (/\benum\s+[a-zA-Z_$]\w*/.test(sig)) {
+        kindLabel = "ENUM";
+      } else if (/\bclass\s+[a-zA-Z_$]\w*/.test(sig)) {
+        kindLabel = "CLASS";
+      } else if (isJsx && /\b(?:function|const)\s+[A-Z][a-zA-Z0-9_]*/.test(sig)) {
+        kindLabel = "COMPONENT";
+      } else if (/\b(?:function|const)\s+use[A-Z][a-zA-Z0-9_]*/.test(sig)) {
+        kindLabel = "HOOK";
       } else if (/\bfunction\b|=>/.test(sig)) {
-        badgeHtml = `<span class="sh-stage-badge js-badge-mod">⚡ FUNC</span>`;
+        kindLabel = "FUNC";
       } else if (/^export\b/.test(sig.trim())) {
-        badgeHtml = `<span class="sh-stage-badge js-badge-mod">⚡ EXPORT</span>`;
+        kindLabel = "EXPORT";
       }
 
       blocksHtml.push(`
-        <div class="sh-stage-card js-module-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑此 JS 模块 (L${seg.start_line}-${seg.end_line})">
-          <div class="sh-stage-header js-module-header">
-            ${badgeHtml}
+        <div class="sh-stage-card ${accentKey}-module-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑此 ${meta.tag} 模块 (L${seg.start_line}-${seg.end_line})">
+          <div class="sh-stage-header ${accentKey}-module-header">
+            <span class="sh-stage-badge ${accentKey}-badge-mod">${meta.icon} ${kindLabel}</span>
             <code class="sh-func-sig">${escapeHtml(sig)}</code>
             ${purpose && purpose !== sig ? `<span class="sh-stage-title">${escapeHtml(purpose.slice(0, 72))}</span>` : ""}
             <span class="ai-line-tag" style="margin-left:auto;">L${seg.start_line}-${seg.end_line}</span>
           </div>
-          <pre class="md-code-block sh-stage-code"><code>${highlightJsCode(restLines.join("\n"))}</code></pre>
+          <pre class="md-code-block sh-stage-code"><code>${highlightFn(restLines.join("\n"))}</code></pre>
         </div>
       `);
     }
 
     return `<div class="segment-py-wrap" data-seg-id="${seg.id}">${blocksHtml.join("")}</div>`;
-  });
+  }
+
+  registerFormat([".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"], renderJsTsFamilySegment);
 
   // 扩展语言 3: JSON 配置文件 (.json) — 自动提取顶层字段摘要胶囊与键值高亮
   registerFormat([".json"], function renderJsonSegment(rawText, seg) {
@@ -1804,9 +2375,250 @@ window.VibeRendererRegistry = (function () {
     return `<pre class="md-code-block py-interactive-block" data-seg-id="${seg.id}"><code>${highlightShellOrTree(rawText.trim(), "sh")}</code></pre>`;
   });
 
-  registerFormat([".ts", ".csv", ".tex", ".html"], function renderCodeFallback(rawText, seg) {
+  // 扩展语言 6: HTML 页面 (.html, .htm) — 文档头 / 嵌入式样式 / 语义区块 / 脚本卡片
+  registerFormat([".html", ".htm"], function renderHtmlSegment(rawText, seg) {
     if (!rawText || !rawText.trim()) return "";
-    return `<pre class="md-code-block py-interactive-block" data-seg-id="${seg.id}"><code>${highlightJsCode(rawText.trim())}</code></pre>`;
+    const trimmed = rawText.trim();
+    const firstLine = trimmed.split("\n")[0].trim().toLowerCase();
+    const title = seg.signature || "HTML Section";
+    const subtitle = seg.purpose_comment || `L${seg.start_line}-${seg.end_line}`;
+
+    if (seg.start_line === 1 || /^(?:<!doctype|<html|<head)\b/.test(firstLine)) {
+      const assets = [];
+      const assetRe = /\b(?:href|src)\s*=\s*["']([^"']+\.(?:css|js|mjs|ts|png|svg|ico|json))["']/gi;
+      let m;
+      while ((m = assetRe.exec(rawText)) !== null && assets.length < 10) {
+        if (!assets.includes(m[1])) assets.push(m[1]);
+      }
+      const assetPills = assets
+        .map((a) => {
+          const isRemote = /^https?:\/\//i.test(a);
+          const refCls = isRemote ? "" : " md-file-ref";
+          const refAttr = isRemote ? "" : ` data-vibe-href="${escapeHtml(a)}"`;
+          return `<span class="py-import-pill${refCls}"${refAttr} title="${escapeHtml(a)}"><span class="py-imp-mod">🔗</span><code class="py-imp-sym">${escapeHtml(a)}</code></span>`;
+        })
+        .join("");
+
+      return `
+        <div class="segment-py-wrap" data-seg-id="${seg.id}">
+          <div class="py-header-card html-header-card py-interactive-block" data-seg-id="${seg.id}" title="HTML Document Head (L${seg.start_line}-${seg.end_line})">
+            <div class="py-header-top">
+              <span class="ai-badge ai-badge-html">🌐 HEAD</span>
+              <span class="py-header-doc">${escapeHtml(title)}</span>
+              <span class="py-encoding-pill">HTML5</span>
+              <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
+            </div>
+            ${
+              assetPills
+                ? `<div class="py-imports-row"><span class="py-imports-label">🔗 关联资源</span><div class="py-imports-list">${assetPills}</div></div>`
+                : ""
+            }
+          </div>
+          <pre class="md-code-block sh-stage-code py-interactive-block" data-seg-id="${seg.id}"><code>${highlightHtmlCode(trimmed)}</code></pre>
+        </div>
+      `;
+    }
+
+    let badge = "🌐 HTML";
+    let cardMod = "html-module-card";
+    let headMod = "html-module-header";
+    let badgeMod = "html-badge-mod";
+    if (/^<style\b/.test(firstLine)) {
+      badge = "🎨 STYLE";
+      cardMod = "css-module-card";
+      headMod = "css-module-header";
+      badgeMod = "css-badge-mod";
+    } else if (/^<script\b/.test(firstLine) && !/\bsrc\s*=/.test(firstLine)) {
+      badge = "⚡ SCRIPT";
+      cardMod = "js-module-card";
+      headMod = "js-module-header";
+      badgeMod = "js-badge-mod";
+    }
+
+    return `
+      <div class="segment-py-wrap" data-seg-id="${seg.id}">
+        <div class="sh-stage-card ${cardMod} py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑 HTML 区块 (L${seg.start_line}-${seg.end_line})">
+          <div class="sh-stage-header ${headMod}">
+            <span class="sh-stage-badge ${badgeMod}">${badge}</span>
+            <code class="sh-func-sig">${escapeHtml(title)}</code>
+            ${subtitle && subtitle !== title ? `<span class="sh-stage-title">${escapeHtml(subtitle.slice(0, 72))}</span>` : ""}
+            <span class="ai-line-tag" style="margin-left:auto;">L${seg.start_line}-${seg.end_line}</span>
+          </div>
+          <pre class="md-code-block sh-stage-code"><code>${highlightHtmlCode(trimmed)}</code></pre>
+        </div>
+      </div>
+    `;
+  });
+
+  // 扩展语言 7: CSS / SCSS / Less 样式表 (.css, .scss, .less)
+  registerFormat([".css", ".scss", ".less"], function renderCssSegment(rawText, seg) {
+    if (!rawText || !rawText.trim()) return "";
+    const trimmed = rawText.trim();
+    const title = seg.signature || "CSS Rules";
+    const subtitle = seg.purpose_comment || `L${seg.start_line}-${seg.end_line}`;
+    const isRoot = /(?:^|\n)\s*:root\b/.test(trimmed);
+
+    if (isRoot) {
+      const vars = [];
+      const varRe = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;]+);/g;
+      let vm;
+      while ((vm = varRe.exec(trimmed)) !== null && vars.length < 14) {
+        vars.push({ name: vm[1], val: vm[2].trim().slice(0, 24) });
+      }
+      const varPills = vars
+        .map(
+          (v) =>
+            `<span class="py-import-pill"><span class="py-imp-mod">${escapeHtml(v.name)}</span><span class="py-imp-arrow">:</span><code class="py-imp-sym">${escapeHtml(v.val)}</code></span>`
+        )
+        .join("");
+
+      return `
+        <div class="segment-py-wrap" data-seg-id="${seg.id}">
+          <div class="py-header-card css-header-card py-interactive-block" data-seg-id="${seg.id}" title="CSS Tokens (L${seg.start_line}-${seg.end_line})">
+            <div class="py-header-top">
+              <span class="ai-badge ai-badge-css">🎨 TOKENS</span>
+              <span class="py-header-doc">${escapeHtml(title)}</span>
+              <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
+            </div>
+            ${
+              varPills
+                ? `<div class="py-imports-row"><span class="py-imports-label">🎨 CSS 变量</span><div class="py-imports-list">${varPills}</div></div>`
+                : ""
+            }
+          </div>
+          <pre class="md-code-block sh-stage-code py-interactive-block" data-seg-id="${seg.id}"><code>${highlightCssCode(trimmed)}</code></pre>
+        </div>
+      `;
+    }
+
+    let badge = "🎨 CSS";
+    if (/^@media\b/i.test(trimmed)) badge = "📱 MEDIA";
+    else if (/^@(?:-webkit-)?keyframes\b/i.test(trimmed)) badge = "🎞️ KEYFRAMES";
+    else if (/^@(?:layer|supports|container)\b/i.test(trimmed)) badge = "🧩 AT-RULE";
+
+    return `
+      <div class="segment-py-wrap" data-seg-id="${seg.id}">
+        <div class="sh-stage-card css-module-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑 CSS 区块 (L${seg.start_line}-${seg.end_line})">
+          <div class="sh-stage-header css-module-header">
+            <span class="sh-stage-badge css-badge-mod">${badge}</span>
+            <code class="sh-func-sig">${escapeHtml(title)}</code>
+            ${subtitle && subtitle !== title ? `<span class="sh-stage-title">${escapeHtml(subtitle.slice(0, 72))}</span>` : ""}
+            <span class="ai-line-tag" style="margin-left:auto;">L${seg.start_line}-${seg.end_line}</span>
+          </div>
+          <pre class="md-code-block sh-stage-code"><code>${highlightCssCode(trimmed)}</code></pre>
+        </div>
+      </div>
+    `;
+  });
+
+  // ---------------------------------------------------------------------------
+  // 通用多语言渲染工厂 (供第二档花括号语言与第三档脚本/数据语言复用)
+  // ---------------------------------------------------------------------------
+  function registerCodeLanguage(cfg) {
+    const {
+      id,
+      exts,
+      tag,
+      icon,
+      accent = id,
+      commentLine = "//",
+      commentBlock = ["/*", "*/"],
+      fencedAliases = [],
+      highlightConfig,
+      customHighlight,
+      extractImports,
+      detectKind,
+      headerTitle,
+    } = cfg;
+
+    const hlFn = customHighlight || ((code) => highlightGenericCode(code, highlightConfig || { commentLine, blockStart: commentBlock ? commentBlock[0] : null, blockEnd: commentBlock ? commentBlock[1] : null }));
+
+    TAG_ICONS[tag.toUpperCase()] = icon;
+    exts.forEach((ext) => {
+      LANG_META_BY_EXT.set(ext.toLowerCase(), {
+        id,
+        tag: tag.toUpperCase(),
+        icon,
+        commentLine,
+        commentBlock,
+        highlight: hlFn,
+      });
+    });
+    if (fencedAliases.length > 0) {
+      registerFencedHighlighter(fencedAliases, hlFn);
+    }
+
+    registerFormat(exts, function renderConfiguredCodeSegment(rawText, seg) {
+      if (!rawText || !rawText.trim()) return "";
+      const trimmed = rawText.trim();
+      const blocksHtml = [];
+
+      if (seg.start_line === 1 && typeof extractImports === "function") {
+        const headerInfo = extractImports(trimmed);
+        if (headerInfo && (headerInfo.imports.length > 0 || headerInfo.docLines.length > 0 || headerInfo.mode)) {
+          const i18n = window.VibeI18n;
+          const importsLabel = headerInfo.importsLabel || (i18n ? i18n.t("py_imports") : "依赖导入");
+          const docTitle = headerInfo.docLines.length > 0
+            ? escapeHtml(headerInfo.docLines.slice(0, 2).join(" · "))
+            : escapeHtml(headerTitle || `${tag} Module Header`);
+          const pills = headerInfo.imports
+            .slice(0, 14)
+            .map((item) => {
+              if (item.targets) {
+                return `<span class="py-import-pill" title="${escapeHtml(item.raw || item.mod)}"><span class="py-imp-mod">${escapeHtml(item.mod)}</span><span class="py-imp-arrow">:</span><code class="py-imp-sym">${escapeHtml(item.targets)}</code></span>`;
+              }
+              return `<span class="py-import-pill" title="${escapeHtml(item.raw || item.mod)}"><code class="py-imp-sym">${escapeHtml(item.mod)}</code></span>`;
+            })
+            .join("");
+
+          blocksHtml.push(`
+            <div class="py-header-card lang-header-${accent} py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑 ${tag} 头文件 (L${seg.start_line}-${seg.end_line})">
+              <div class="py-header-top">
+                <span class="ai-badge ai-badge-${accent}">${icon} HEADER</span>
+                <span class="py-header-doc">${docTitle}</span>
+                ${headerInfo.mode ? `<span class="py-encoding-pill">${escapeHtml(headerInfo.mode)}</span>` : ""}
+                <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
+              </div>
+              ${
+                pills
+                  ? `<div class="py-imports-row"><span class="py-imports-label">${escapeHtml(importsLabel)}</span><div class="py-imports-list">${pills}</div></div>`
+                  : ""
+              }
+            </div>
+          `);
+          const rest = headerInfo.restCode ? headerInfo.restCode.trim() : "";
+          if (!rest) {
+            return `<div class="segment-py-wrap" data-seg-id="${seg.id}">${blocksHtml.join("")}</div>`;
+          }
+          blocksHtml.push(
+            `<pre class="md-code-block sh-stage-code py-interactive-block" data-seg-id="${seg.id}"><code>${hlFn(rest)}</code></pre>`
+          );
+          return `<div class="segment-py-wrap" data-seg-id="${seg.id}">${blocksHtml.join("")}</div>`;
+        }
+      }
+
+      const sig = seg.signature || trimmed.split("\n")[0].trim().slice(0, 72) || `${tag} Module`;
+      const purpose = seg.purpose_comment || "";
+      const kindLabel = typeof detectKind === "function" ? detectKind(sig, trimmed) : "MODULE";
+
+      blocksHtml.push(`
+        <div class="sh-stage-card lang-card-${accent} py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑此 ${tag} 模块 (L${seg.start_line}-${seg.end_line})">
+          <div class="sh-stage-header lang-head-${accent}">
+            <span class="sh-stage-badge lang-badge-${accent}">${icon} ${escapeHtml(kindLabel)}</span>
+            <code class="sh-func-sig">${escapeHtml(sig)}</code>
+            ${purpose && purpose !== sig ? `<span class="sh-stage-title">${escapeHtml(purpose.slice(0, 72))}</span>` : ""}
+            <span class="ai-line-tag" style="margin-left:auto;">L${seg.start_line}-${seg.end_line}</span>
+          </div>
+          <pre class="md-code-block sh-stage-code"><code>${hlFn(trimmed)}</code></pre>
+        </div>
+      `);
+      return `<div class="segment-py-wrap" data-seg-id="${seg.id}">${blocksHtml.join("")}</div>`;
+    });
+  }
+
+  registerFormat([".csv", ".tex"], function renderCodeFallback(rawText, seg) {
+    if (!rawText || !rawText.trim()) return "";
+    return `<pre class="md-code-block py-interactive-block" data-seg-id="${seg.id}"><code>${escapeHtml(rawText.trim())}</code></pre>`;
   });
 
   // ---------------------------------------------------------------------------
@@ -1820,14 +2632,26 @@ window.VibeRendererRegistry = (function () {
     CONTEXT: "📘",
     PY: "🐍",
     JS: "⚡",
+    TS: "🔷",
+    TSX: "⚛️",
+    JSX: "⚛️",
     SH: "🐚",
+    HTML: "🌐",
+    CSS: "🎨",
   };
 
   function getCommentPrefixForFile(filename, seg) {
-    const fn = String(filename || "").toLowerCase();
+    const meta = getLanguageMeta(filename);
+    if (meta) {
+      if (meta.commentLine) return meta.commentLine;
+      if (meta.commentBlock) return meta.commentBlock[0];
+    }
     const lang = String((seg && seg.code_lang) || "").toLowerCase();
-    if (fn.endsWith(".js") || fn.endsWith(".mjs") || fn.endsWith(".cjs") || fn.endsWith(".ts") || ["js", "javascript", "ts", "typescript"].includes(lang)) {
+    if (["js", "javascript", "ts", "typescript", "tsx", "jsx", "go", "rust", "rs", "c", "cpp", "java", "cs", "swift", "kt", "kotlin"].includes(lang)) {
       return "//";
+    }
+    if (["sql", "lua"].includes(lang)) {
+      return "--";
     }
     return "#";
   }
@@ -1875,16 +2699,13 @@ window.VibeRendererRegistry = (function () {
     const sig = escapeHtml(seg.signature || "");
     const purpose = escapeHtml(seg.purpose_comment || "");
     const rawBody = seg.hidden_body || "";
-    const isSh = /\.(sh|bash|zsh)$/i.test(filename || "");
-    const isPy = /\.py$/i.test(filename || "");
-    const isJs = /\.(js|mjs|cjs|ts)$/i.test(filename || "");
+    const meta = getLanguageMeta(filename);
+    const fencedHl = seg.code_lang ? FENCED_HIGHLIGHTERS.get(String(seg.code_lang).toLowerCase()) : null;
     const body = rawBody
-      ? isSh
-        ? highlightShellOrTree(rawBody, "sh")
-        : isPy
-        ? highlightPythonCode(rawBody)
-        : isJs
-        ? highlightJsCode(rawBody)
+      ? meta && typeof meta.highlight === "function"
+        ? meta.highlight(rawBody)
+        : fencedHl
+        ? fencedHl(rawBody, String(seg.code_lang || "").toLowerCase())
         : escapeHtml(rawBody)
       : "";
     const isMd = /\.(md|markdown|mdx|mdc)$/i.test(filename || "") && !seg.in_code_fence;
@@ -1941,6 +2762,587 @@ window.VibeRendererRegistry = (function () {
 
   registerTagCard("CONSTRAINT", renderRuleOrContextCard);
   registerTagCard("CONTEXT", renderRuleOrContextCard);
+
+  // ---------------------------------------------------------------------------
+  // 第二档：通用花括号编程语言家族注册 (Go / Rust / C / C++ / Java / C# / Swift / Kotlin)
+  // ---------------------------------------------------------------------------
+  function extractLeadingComments(lines, linePrefix = "//") {
+    const docs = [];
+    let i = 0;
+    while (i < lines.length) {
+      const t = lines[i].trim();
+      if (!t) {
+        i++;
+        continue;
+      }
+      if (linePrefix && t.startsWith(linePrefix)) {
+        const clean = t.replace(new RegExp(`^${linePrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}+\\s*`), "").trim();
+        if (clean && !clean.startsWith("@AI:")) docs.push(clean);
+        i++;
+      } else if (t.startsWith("/*")) {
+        while (i < lines.length) {
+          const cur = lines[i].trim();
+          const clean = cur.replace(/^\/\*+\s*/, "").replace(/\s*\*+\/$/, "").replace(/^\*\s?/, "").trim();
+          if (clean && !clean.startsWith("@AI:")) docs.push(clean);
+          const hitEnd = cur.includes("*/");
+          i++;
+          if (hitEnd) break;
+        }
+      } else {
+        break;
+      }
+    }
+    return { docs, nextIdx: i };
+  }
+
+  registerCodeLanguage({
+    id: "go",
+    exts: [".go"],
+    tag: "GO",
+    icon: "🐹",
+    accent: "go",
+    fencedAliases: ["go", "golang"],
+    headerTitle: "Go Package Header",
+    highlightConfig: {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      keywords:
+        "package|import|func|return|type|struct|interface|map|chan|go|defer|select|case|default|switch|if|else|for|range|break|continue|fallthrough|goto|var|const|nil|true|false|iota",
+      types:
+        "string|int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|uintptr|float32|float64|complex64|complex128|byte|rune|bool|error|any|comparable|context|Context",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "//");
+      let pkg = "";
+      const imports = [];
+      let inGroup = false;
+      for (const raw of lines) {
+        const t = raw.trim();
+        const pm = t.match(/^package\s+([a-zA-Z_]\w*)/);
+        if (pm) {
+          pkg = `package ${pm[1]}`;
+          continue;
+        }
+        if (/^import\s*\(/.test(t)) {
+          inGroup = true;
+          continue;
+        }
+        if (inGroup) {
+          if (t === ")") {
+            inGroup = false;
+            continue;
+          }
+          const im = t.match(/^(?:([a-zA-Z_.]\w*)\s+)?"([^"]+)"/);
+          if (im) imports.push({ mod: im[2], targets: im[1] || "", raw: t });
+          continue;
+        }
+        const single = t.match(/^import\s+(?:([a-zA-Z_.]\w*)\s+)?"([^"]+)"/);
+        if (single) imports.push({ mod: single[2], targets: single[1] || "", raw: t });
+      }
+      return pkg || imports.length ? { mode: pkg, docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/^func\s*\([^)]*\)/.test(sig)) return "METHOD";
+      if (/^func\b/.test(sig)) return "FUNC";
+      if (/\bstruct\b/.test(sig)) return "STRUCT";
+      if (/\binterface\b/.test(sig)) return "INTERFACE";
+      if (/^type\b/.test(sig)) return "TYPE";
+      return "MODULE";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "rust",
+    exts: [".rs"],
+    tag: "RS",
+    icon: "🦀",
+    accent: "rust",
+    fencedAliases: ["rust", "rs"],
+    headerTitle: "Rust Module Header",
+    highlightConfig: {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      decoratorPrefix: "#[",
+      keywords:
+        "fn|let|mut|const|static|struct|enum|trait|impl|type|mod|pub|use|crate|super|self|Self|as|in|where|for|loop|while|if|else|match|return|break|continue|async|await|move|unsafe|extern|ref|dyn|true|false|macro_rules",
+      types:
+        "i8|i16|i32|i64|i128|isize|u8|u16|u32|u64|u128|usize|f32|f64|bool|char|str|String|Vec|Option|Result|Box|Rc|Arc|HashMap|HashSet|BTreeMap|Pin|Future|Some|None|Ok|Err",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "//");
+      const imports = [];
+      let hasMod = false;
+      for (const raw of lines) {
+        const t = raw.trim();
+        const um = t.match(/^(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);?/);
+        if (um) imports.push({ mod: um[1].trim().slice(0, 44), targets: "", raw: t });
+        const mm = t.match(/^(?:pub(?:\([^)]*\))?\s+)?mod\s+([a-zA-Z_]\w*)\s*;/);
+        if (mm) {
+          hasMod = true;
+          imports.push({ mod: `mod ${mm[1]}`, targets: "", raw: t });
+        }
+      }
+      return imports.length ? { mode: hasMod ? "CRATE" : "RUST", docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/\bstruct\b/.test(sig)) return "STRUCT";
+      if (/\benum\b/.test(sig)) return "ENUM";
+      if (/\btrait\b/.test(sig)) return "TRAIT";
+      if (/\bimpl\b/.test(sig)) return "IMPL";
+      if (/\bmacro_rules!/.test(sig)) return "MACRO";
+      if (/\bfn\b/.test(sig)) return "FN";
+      if (/\bmod\b/.test(sig)) return "MOD";
+      return "MODULE";
+    },
+  });
+
+  function extractCIncludes(text, defaultMode) {
+    const lines = text.split("\n");
+    const { docs } = extractLeadingComments(lines, "//");
+    const imports = [];
+    let mode = "";
+    for (const raw of lines) {
+      const t = raw.trim();
+      const inc = t.match(/^#\s*include\s+([<"][^>"]+[>"])/);
+      if (inc) imports.push({ mod: inc[1], targets: "", raw: t });
+      if (/^#\s*pragma\s+once\b/.test(t)) mode = "HEADER";
+      const useNs = t.match(/^using\s+namespace\s+([a-zA-Z0-9_:]+)\s*;/);
+      if (useNs) imports.push({ mod: "using", targets: useNs[1], raw: t });
+    }
+    return imports.length || mode ? { mode: mode || defaultMode, docLines: docs, imports, importsLabel: "包含头文件", restCode: "" } : null;
+  }
+
+  registerCodeLanguage({
+    id: "c",
+    exts: [".c", ".h"],
+    tag: "C",
+    icon: "⚙️",
+    accent: "c",
+    fencedAliases: ["c", "h"],
+    headerTitle: "C Header & Includes",
+    highlightConfig: {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      preprocessor: true,
+      keywords:
+        "auto|break|case|const|continue|default|do|else|enum|extern|for|goto|if|inline|register|restrict|return|sizeof|static|struct|switch|typedef|union|volatile|while|NULL|true|false",
+      types:
+        "void|char|short|int|long|float|double|signed|unsigned|bool|size_t|ssize_t|ptrdiff_t|int8_t|int16_t|int32_t|int64_t|uint8_t|uint16_t|uint32_t|uint64_t|FILE",
+    },
+    extractImports: (text) => extractCIncludes(text, "C"),
+    detectKind(sig) {
+      if (/\bstruct\b/.test(sig)) return "STRUCT";
+      if (/\benum\b/.test(sig)) return "ENUM";
+      if (/\bunion\b/.test(sig)) return "UNION";
+      if (/\(/.test(sig)) return "FUNC";
+      return "MODULE";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "cpp",
+    exts: [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"],
+    tag: "CPP",
+    icon: "⚙️",
+    accent: "cpp",
+    fencedAliases: ["cpp", "c++", "cxx", "hpp"],
+    headerTitle: "C++ Header & Includes",
+    highlightConfig: {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      preprocessor: true,
+      keywords:
+        "alignas|alignof|auto|break|case|catch|class|concept|const|consteval|constexpr|constinit|continue|co_await|co_return|co_yield|decltype|default|delete|do|else|enum|explicit|export|extern|final|for|friend|goto|if|inline|mutable|namespace|new|noexcept|nullptr|operator|override|private|protected|public|requires|return|sizeof|static|struct|switch|template|this|throw|try|typedef|typename|union|using|virtual|volatile|while|true|false",
+      types:
+        "void|bool|char|short|int|long|float|double|size_t|uint8_t|uint32_t|uint64_t|int32_t|int64_t|std|string|string_view|vector|map|unordered_map|set|optional|variant|unique_ptr|shared_ptr|span|pair|tuple",
+    },
+    extractImports: (text) => extractCIncludes(text, "C++"),
+    detectKind(sig) {
+      if (/\bclass\b/.test(sig)) return "CLASS";
+      if (/\bstruct\b/.test(sig)) return "STRUCT";
+      if (/\bnamespace\b/.test(sig)) return "NAMESPACE";
+      if (/\benum\b/.test(sig)) return "ENUM";
+      if (/\(/.test(sig)) return "FUNC";
+      return "MODULE";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "java",
+    exts: [".java"],
+    tag: "JAVA",
+    icon: "☕",
+    accent: "java",
+    fencedAliases: ["java"],
+    headerTitle: "Java Package & Imports",
+    highlightConfig: {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      decoratorPrefix: "@",
+      keywords:
+        "package|import|public|protected|private|class|interface|enum|record|extends|implements|abstract|final|static|synchronized|volatile|transient|native|strictfp|sealed|permits|non-sealed|new|return|if|else|switch|case|default|for|while|do|break|continue|try|catch|finally|throw|throws|instanceof|this|super|var|void|true|false|null",
+      types:
+        "String|Object|Integer|Long|Double|Float|Boolean|Byte|Short|Character|List|ArrayList|Map|HashMap|Set|Optional|Stream|CompletableFuture|Exception|RuntimeException|int|long|double|float|boolean|byte|short|char",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "//");
+      let pkg = "";
+      const imports = [];
+      for (const raw of lines) {
+        const t = raw.trim();
+        const pm = t.match(/^package\s+([^;]+);/);
+        if (pm) pkg = pm[1].trim();
+        const im = t.match(/^import\s+(?:static\s+)?([^;]+);/);
+        if (im) {
+          const full = im[1].trim();
+          const lastDot = full.lastIndexOf(".");
+          imports.push(lastDot > 0 ? { mod: full.slice(0, lastDot), targets: full.slice(lastDot + 1), raw: t } : { mod: full, targets: "", raw: t });
+        }
+      }
+      return pkg || imports.length ? { mode: pkg || "JAVA", docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/\binterface\b/.test(sig)) return "INTERFACE";
+      if (/\brecord\b/.test(sig)) return "RECORD";
+      if (/\benum\b/.test(sig)) return "ENUM";
+      if (/\bclass\b/.test(sig)) return "CLASS";
+      if (/\(/.test(sig)) return "METHOD";
+      return "MODULE";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "cs",
+    exts: [".cs"],
+    tag: "CS",
+    icon: "🔷",
+    accent: "cs",
+    fencedAliases: ["cs", "csharp", "c#"],
+    headerTitle: "C# Using Directives",
+    highlightConfig: {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      decoratorPrefix: "[",
+      keywords:
+        "using|global|namespace|public|private|protected|internal|class|struct|interface|record|enum|delegate|static|abstract|sealed|partial|readonly|ref|out|in|virtual|override|async|await|new|return|if|else|switch|case|default|for|foreach|while|do|break|continue|try|catch|finally|throw|is|as|typeof|nameof|this|base|var|void|true|false|null|get|set|init|where",
+      types:
+        "string|int|long|double|float|decimal|bool|byte|char|object|dynamic|Task|ValueTask|List|Dictionary|IEnumerable|IReadOnlyList|Action|Func|Span|Guid|DateTime|CancellationToken",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "//");
+      let ns = "";
+      const imports = [];
+      for (const raw of lines) {
+        const t = raw.trim();
+        const um = t.match(/^(?:global\s+)?using\s+(?:static\s+)?([^;]+);/);
+        if (um) imports.push({ mod: um[1].trim(), targets: "", raw: t });
+        const nm = t.match(/^namespace\s+([^;{]+);/);
+        if (nm) ns = nm[1].trim();
+      }
+      return ns || imports.length ? { mode: ns || ".NET", docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/\bnamespace\b/.test(sig)) return "NAMESPACE";
+      if (/\binterface\b/.test(sig)) return "INTERFACE";
+      if (/\brecord\b/.test(sig)) return "RECORD";
+      if (/\bstruct\b/.test(sig)) return "STRUCT";
+      if (/\benum\b/.test(sig)) return "ENUM";
+      if (/\bclass\b/.test(sig)) return "CLASS";
+      if (/\(/.test(sig)) return "METHOD";
+      return "MODULE";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "swift",
+    exts: [".swift"],
+    tag: "SWIFT",
+    icon: "🦅",
+    accent: "swift",
+    fencedAliases: ["swift"],
+    headerTitle: "Swift Imports",
+    highlightConfig: {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      decoratorPrefix: "@",
+      keywords:
+        "import|public|private|fileprivate|internal|open|final|class|struct|enum|protocol|extension|actor|func|init|deinit|typealias|associatedtype|let|var|static|override|mutating|async|await|throws|rethrows|try|catch|throw|return|if|else|guard|switch|case|default|for|in|while|repeat|break|continue|defer|where|some|any|self|Self|super|nil|true|false",
+      types:
+        "String|Int|Double|Float|Bool|Array|Dictionary|Set|Optional|Result|Task|Error|Data|URL|Date|UUID|View|State|Binding|ObservableObject|Void|AnyObject",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "//");
+      const imports = [];
+      for (const raw of lines) {
+        const t = raw.trim();
+        const im = t.match(/^(?:@_exported\s+)?import\s+([a-zA-Z0-9_.]+)/);
+        if (im) imports.push({ mod: im[1], targets: "", raw: t });
+      }
+      return imports.length ? { mode: "SWIFT", docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/\bprotocol\b/.test(sig)) return "PROTOCOL";
+      if (/\bextension\b/.test(sig)) return "EXTENSION";
+      if (/\bactor\b/.test(sig)) return "ACTOR";
+      if (/\bstruct\b/.test(sig)) return "STRUCT";
+      if (/\benum\b/.test(sig)) return "ENUM";
+      if (/\bclass\b/.test(sig)) return "CLASS";
+      if (/\bfunc\b|\binit\b/.test(sig)) return "FUNC";
+      return "MODULE";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "kotlin",
+    exts: [".kt", ".kts"],
+    tag: "KT",
+    icon: "🟣",
+    accent: "kotlin",
+    fencedAliases: ["kt", "kotlin", "kts"],
+    headerTitle: "Kotlin Package & Imports",
+    highlightConfig: {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      decoratorPrefix: "@",
+      keywords:
+        "package|import|public|private|protected|internal|open|abstract|sealed|data|enum|annotation|value|class|interface|object|companion|fun|val|var|const|lateinit|by|override|suspend|inline|operator|infix|return|if|else|when|for|in|while|do|break|continue|try|catch|finally|throw|is|as|this|super|true|false|null|typealias",
+      types:
+        "String|Int|Long|Double|Float|Boolean|Unit|Any|Nothing|List|MutableList|Map|MutableMap|Set|Pair|Triple|Result|Flow|Deferred|CoroutineScope",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "//");
+      let pkg = "";
+      const imports = [];
+      for (const raw of lines) {
+        const t = raw.trim();
+        const pm = t.match(/^package\s+([^\s;]+)/);
+        if (pm) pkg = pm[1].trim();
+        const im = t.match(/^import\s+([^\s;]+)/);
+        if (im) {
+          const full = im[1].trim();
+          const lastDot = full.lastIndexOf(".");
+          imports.push(lastDot > 0 ? { mod: full.slice(0, lastDot), targets: full.slice(lastDot + 1), raw: t } : { mod: full, targets: "", raw: t });
+        }
+      }
+      return pkg || imports.length ? { mode: pkg || "KOTLIN", docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/\binterface\b/.test(sig)) return "INTERFACE";
+      if (/\bobject\b/.test(sig)) return "OBJECT";
+      if (/\bdata\s+class\b/.test(sig)) return "DATA CLASS";
+      if (/\benum\s+class\b/.test(sig)) return "ENUM";
+      if (/\bclass\b/.test(sig)) return "CLASS";
+      if (/\bfun\b/.test(sig)) return "FUN";
+      return "MODULE";
+    },
+  });
+
+  // ---------------------------------------------------------------------------
+  // 第三档：数据科学、查询与脚本语言注册 (R / SQL / Julia / Lua / Ruby)
+  // ---------------------------------------------------------------------------
+  registerCodeLanguage({
+    id: "r",
+    exts: [".r"],
+    tag: "R",
+    icon: "📊",
+    accent: "r",
+    commentLine: "#",
+    commentBlock: null,
+    fencedAliases: ["r", "rlang"],
+    headerTitle: "R Script Header & Packages",
+    highlightConfig: {
+      commentLine: "#",
+      blockStart: null,
+      blockEnd: null,
+      keywords:
+        "if|else|repeat|while|function|for|in|next|break|return|TRUE|FALSE|NULL|Inf|NaN|NA|NA_integer_|NA_real_|NA_complex_|NA_character_|library|require|source|options",
+      types:
+        "data|frame|tibble|list|vector|matrix|factor|numeric|character|logical|integer|ggplot|dplyr|tidyr|purrr|readr|R6Class|setClass",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "#");
+      const imports = [];
+      for (const raw of lines) {
+        const t = raw.trim();
+        const lm = t.match(/(?:library|require)\(\s*['"]?([a-zA-Z0-9_.]+)['"]?/);
+        if (lm) imports.push({ mod: lm[1], targets: "", raw: t });
+        const sm = t.match(/^source\(\s*['"]([^'"]+)['"]/);
+        if (sm) imports.push({ mod: "source", targets: sm[1], raw: t });
+      }
+      return imports.length ? { mode: "R", docLines: docs, imports, importsLabel: "加载包/脚本", restCode: "" } : null;
+    },
+    detectKind(sig, raw) {
+      if (/(?:<-|=)\s*function\s*\(/.test(sig)) return "FUNC";
+      if (/R6Class|setClass/.test(sig)) return "CLASS";
+      if (/^#\s*.+[-=#]{4,}/.test(raw.split("\n")[0].trim())) return "STAGE";
+      return "BLOCK";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "sql",
+    exts: [".sql"],
+    tag: "SQL",
+    icon: "🗄️",
+    accent: "sql",
+    commentLine: "--",
+    commentBlock: ["/*", "*/"],
+    fencedAliases: ["sql", "postgres", "postgresql", "mysql", "sqlite"],
+    headerTitle: "SQL Script Header",
+    highlightConfig: {
+      commentLine: "--",
+      blockStart: "/*",
+      blockEnd: "*/",
+      caseInsensitive: true,
+      keywords:
+        "SELECT|DISTINCT|FROM|WHERE|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|CROSS|ON|USING|GROUP|BY|HAVING|ORDER|ASC|DESC|LIMIT|OFFSET|UNION|ALL|EXCEPT|INTERSECT|WITH|RECURSIVE|AS|INSERT|INTO|VALUES|UPDATE|SET|DELETE|MERGE|CREATE|OR|REPLACE|TEMP|TEMPORARY|MATERIALIZED|TABLE|VIEW|INDEX|FUNCTION|PROCEDURE|TRIGGER|SCHEMA|TYPE|ALTER|DROP|IF|NOT|EXISTS|PRIMARY|KEY|FOREIGN|REFERENCES|UNIQUE|DEFAULT|CHECK|CONSTRAINT|CASE|WHEN|THEN|ELSE|END|AND|OR|IN|IS|NULL|LIKE|ILIKE|BETWEEN|OVER|PARTITION|RETURNS|LANGUAGE|BEGIN|RETURN|DECLARE|PRAGMA|USE",
+      types:
+        "INT|INTEGER|BIGINT|SMALLINT|SERIAL|BIGSERIAL|NUMERIC|DECIMAL|FLOAT|DOUBLE|REAL|BOOLEAN|BOOL|TEXT|VARCHAR|CHAR|DATE|TIME|TIMESTAMP|TIMESTAMPTZ|JSON|JSONB|UUID|BYTEA|ARRAY",
+    },
+    detectKind(sig) {
+      const up = sig.toUpperCase();
+      if (/^CREATE\b.*\bTABLE\b/.test(up)) return "TABLE";
+      if (/^CREATE\b.*\bVIEW\b/.test(up)) return "VIEW";
+      if (/^CREATE\b.*\b(?:FUNCTION|PROCEDURE)\b/.test(up)) return "FUNC";
+      if (/^CREATE\b.*\bINDEX\b/.test(up)) return "INDEX";
+      if (/^WITH\b/.test(up)) return "CTE";
+      if (/^SELECT\b/.test(up)) return "SELECT";
+      if (/^(?:INSERT|UPDATE|DELETE|MERGE)\b/.test(up)) return "DML";
+      if (/^(?:ALTER|DROP)\b/.test(up)) return "DDL";
+      return "SQL";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "julia",
+    exts: [".jl"],
+    tag: "JL",
+    icon: "🔬",
+    accent: "julia",
+    commentLine: "#",
+    commentBlock: ["#=", "=#"],
+    fencedAliases: ["jl", "julia"],
+    headerTitle: "Julia Module Header",
+    highlightConfig: {
+      commentLine: "#",
+      blockStart: "#=",
+      blockEnd: "=#",
+      decoratorPrefix: "@",
+      keywords:
+        "module|baremodule|using|import|export|include|function|macro|struct|mutable|abstract|primitive|type|begin|let|do|end|if|elseif|else|for|while|in|break|continue|try|catch|finally|return|const|global|local|where|isa|true|false|nothing|missing",
+      types:
+        "Int|Int64|Int32|UInt64|Float64|Float32|Bool|String|Symbol|Char|Any|Number|Real|AbstractFloat|Array|Vector|Matrix|Dict|Set|Tuple|NamedTuple|DataFrame|Function",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "#");
+      const imports = [];
+      for (const raw of lines) {
+        const t = raw.trim();
+        const um = t.match(/^(?:using|import)\s+(.+)$/);
+        if (um) imports.push({ mod: um[1].trim().slice(0, 42), targets: "", raw: t });
+        const im = t.match(/^include\(\s*["']([^"']+)["']\s*\)/);
+        if (im) imports.push({ mod: "include", targets: im[1], raw: t });
+      }
+      return imports.length ? { mode: "JULIA", docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/^(?:mutable\s+)?struct\b/.test(sig)) return "STRUCT";
+      if (/^abstract\s+type\b/.test(sig)) return "TYPE";
+      if (/^macro\b/.test(sig)) return "MACRO";
+      if (/^(?:bare)?module\b/.test(sig)) return "MODULE";
+      if (/^function\b|\([^)]*\)\s*=/.test(sig)) return "FUNC";
+      return "BLOCK";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "lua",
+    exts: [".lua"],
+    tag: "LUA",
+    icon: "🌙",
+    accent: "lua",
+    commentLine: "--",
+    commentBlock: ["--[[", "]]"],
+    fencedAliases: ["lua"],
+    headerTitle: "Lua Module Header",
+    highlightConfig: {
+      commentLine: "--",
+      blockStart: "--[[",
+      blockEnd: "]]",
+      keywords:
+        "local|function|end|if|then|elseif|else|for|in|while|do|repeat|until|break|return|and|or|not|nil|true|false|goto|require",
+      types: "string|table|math|io|os|coroutine|debug|utf8|pairs|ipairs|pcall|xpcall|setmetatable|getmetatable|tonumber|tostring|type|print",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "--");
+      const imports = [];
+      for (const raw of lines) {
+        const t = raw.trim();
+        const rm = t.match(/^(?:local\s+([a-zA-Z_]\w*)\s*=\s*)?require\s*\(?\s*['"]([^'"]+)['"]\s*\)?/);
+        if (rm) imports.push({ mod: rm[2], targets: rm[1] || "", raw: t });
+      }
+      return imports.length ? { mode: "LUA", docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/^local\s+function\b/.test(sig)) return "LOCAL FN";
+      if (/\bfunction\b/.test(sig)) return "FUNC";
+      return "MODULE";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "ruby",
+    exts: [".rb"],
+    tag: "RB",
+    icon: "💎",
+    accent: "ruby",
+    commentLine: "#",
+    commentBlock: ["=begin", "=end"],
+    fencedAliases: ["rb", "ruby"],
+    headerTitle: "Ruby Requires & Header",
+    highlightConfig: {
+      commentLine: "#",
+      blockStart: "=begin",
+      blockEnd: "=end",
+      keywords:
+        "module|class|def|end|if|elsif|else|unless|case|when|while|until|for|in|do|begin|rescue|ensure|raise|return|yield|super|self|true|false|nil|and|or|not|require|require_relative|include|extend|prepend|attr_reader|attr_writer|attr_accessor|private|protected|public",
+      types: "String|Integer|Float|Array|Hash|Set|Symbol|Struct|OpenStruct|Time|Date|File|Dir|Regexp|Proc|Lambda|StandardError|RuntimeError",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "#");
+      const imports = [];
+      for (const raw of lines) {
+        const t = raw.trim();
+        const rm = t.match(/^require(?:_relative)?\s+['"]([^'"]+)['"]/);
+        if (rm) imports.push({ mod: rm[1], targets: "", raw: t });
+      }
+      return imports.length ? { mode: "RUBY", docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/^module\b/.test(sig)) return "MODULE";
+      if (/^class\b/.test(sig)) return "CLASS";
+      if (/^def\b/.test(sig)) return "DEF";
+      return "BLOCK";
+    },
+  });
 
   // ---------------------------------------------------------------------------
   // 内置可插拔“流程图目录”渲染器 (Flowchart Directory Renderer)
@@ -2009,6 +3411,7 @@ window.VibeRendererRegistry = (function () {
 
   // 统一调度入口：根据段落类型与文件后缀渲染 HTML
   function renderSegment(seg, filename) {
+    activeRenderDocPath = filename || "";
     if (seg.kind === "ai_block") {
       const tag = (seg.tag || "CONTEXT").toUpperCase();
       const cardFn = tagCardRenderers.get(tag) || renderRuleOrContextCard;
@@ -2017,15 +3420,18 @@ window.VibeRendererRegistry = (function () {
     const extMatch = String(filename || ".txt").match(/(\.[^.]+)$/);
     const ext = extMatch ? extMatch[1].toLowerCase() : ".txt";
     const fmtFn = formatRenderers.get(ext) || formatRenderers.get(".txt");
-    return fmtFn(seg.raw_text, seg);
+    return fmtFn(seg.raw_text, seg, filename);
   }
 
   return {
     registerFormat,
+    registerCodeLanguage,
     registerTagCard,
     registerFlowchart,
     renderSegment,
     renderFlowchart,
+    getLanguageMeta,
+    wrapAiTagForFile,
     escapeHtml,
     getShellTokenDoc,
     clearLocalShellFuncs,

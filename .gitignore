@@ -15,3 +15,37 @@ venv/
 .env
 .env.*
 !.env.example
+
+# 桌面端打包缓存与构建输出。Desktop packaging caches & build outputs.
+.cache/
+build/
+dist/
+windows/VibeDocLauncher/bin/
+windows/VibeDocLauncher/obj/
+
+# Personal workspace state, research media, and publication working files.
+.vibedoc/
+/*.html
+/*.pptx
+/*.mp4
+/*.mov
+/course_animation_assets/
+/promo_video/
+/deliverables/
+/private/
+
+# New experiments and examples stay local until explicitly reviewed.
+# Git continues to track files already committed.
+/experiments/*
+/tests/test_eval_suite.py
+/examples/*
+!/examples/agent_router.js
+!/examples/agent_workflow.md
+!/examples/architecture_spec.md
+!/examples/deploy_pipeline.sh
+!/examples/mlx_inference.py
+!/examples/vibe_template.txt
+!/examples/collab_showcase/
+/examples/collab_showcase/*
+!/examples/collab_showcase/README.md
+!/examples/collab_showcase/inference_gateway.py

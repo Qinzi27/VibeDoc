@@ -4,7 +4,7 @@
 
 Read annotated source as blocks, follow function calls, and review proposed edits against protected code.
 
-[打开交互演示 · Product tour](https://qinzi27.github.io/VibeDoc/) · [下载 macOS 通用版](https://github.com/Qinzi27/VibeDoc/releases/download/v0.5.0/VibeDoc-0.5.0-macOS-universal.zip) · [安装要求与版本说明](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.5.0)
+[打开交互演示 · Product tour](https://qinzi27.github.io/VibeDoc/) · [下载 Windows / macOS 桌面版 · Downloads](https://github.com/Qinzi27/VibeDoc/releases/latest)
 
 [![VibeDoc v0.5.0 架构渲染器。签名和计费函数显示为 LOCK，dispatch_inference 显示为 EDIT。](docs/showcase/blocks.jpg)](https://qinzi27.github.io/VibeDoc/#blocks)
 
@@ -33,21 +33,32 @@ VibeDoc（含 v0.5.0）按 GNU 通用公共许可证第 3 版发布。商业使�
 
 VibeDoc, including v0.5.0, is licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). For alternative commercial licensing of code controlled by the author, contact the maintainer. [License](LICENSE) · [Licensing inquiries](https://github.com/Qinzi27/VibeDoc/issues/new)
 
-<details>
-<summary>展开 master 分支的开发说明 · Developer notes</summary>
+[下载 Windows / macOS · Desktop downloads](https://github.com/Qinzi27/VibeDoc/releases/latest)
+
+打开就是文字，不丢失任何信息。以 `.txt` 与 `.md` 为核心载体，同时完整支持 **Python、JavaScript、TypeScript / TSX / JSX、HTML、CSS / SCSS / Less、Shell、Go、Rust、C / C++、Java、C#、Swift、Kotlin、R、SQL、Julia、Lua、Ruby** 等多语言自动分块与语法高亮，提供**流程图目录（Flowchart Directory）**与**`@AI:*` 语义方块渲染器（Block Renderer）**。区块支持原位源码编辑与弹窗编辑两种方式，可在保留草稿的情况下切换。约束编译与验证目前作为独立实验运行，尚未接入桌面保存入口。
 
 ---
 
 ## 一、 快速启动
 
+**macOS 12+**　Apple Silicon（M 系列）选择 `macOS-arm64.dmg`，Intel Mac 选择 `macOS-x64.dmg`。打开磁盘映像，把 VibeDoc 拖到「应用程序」。两个版本均内置 Python，采用 ad-hoc 签名，未经 Apple 公证。
+
+**Windows 10 / 11 x64**　选择 `Windows-x64-setup.exe` 安装。也可以下载 `Windows-x64-portable.zip`，完整解压后双击 `VibeDoc.exe`。两种方式均内置 Python。
+
+**English**　Download the DMG for your Mac processor, or the x64 installer or portable ZIP for Windows. All desktop packages include Python.
+
 无需安装任何重型框架或第三方依赖（基于 Python 3 标准库即可运行）：
 
 ```bash
-# 1. 启动极简桌面客户端窗口（面向发布的纯净版：仅含渲染器、流程图目录与纯文本编辑）
+# 1. 启动本地编辑器 / Start the local editor.
 python3 app.py
 
-# 2. 独立运行外部实验：@AI:* 五类标签遵守度与可迁移性测试实验室
+# 2. 运行原有标签演示 / Run the original tag demonstration.
 python3 experiments/protocol_lab/run_lab.py
+
+# 3. 运行独立的约束前检与写入验证演示（Python 3.9+）。
+# Run the independent preflight and write-validation demo (Python 3.9+).
+python3 -m experiments.preflight_lab demo
 ```
 
 ---
@@ -56,11 +67,19 @@ python3 experiments/protocol_lab/run_lab.py
 
 | 标签 | 含义 | AI 行为 | 编辑器渲染方式 |
 | :--- | :--- | :--- | :--- |
-| `@AI:LOCK` | 保护区域 | 不允许修改 | **折叠内部实现**：仅渲染函数名（如 `def load_model():`）与作用注释，点击方块可弹窗查看或临时解锁修改 |
-| `@AI:EDIT` | 修改目标 | 优先检查并修改 | **焦点展开**：高亮显示待修改区域，点击方块进入窗口化修改 |
-| `@AI:SKIP` | 无关注释 | 可以忽略其内容 | **弱化收起**：发往 AI 上下文时自动物理剥离，零 Token 消耗与干扰 |
-| `@AI:CONSTRAINT` | 关键约束 | 必须阅读并遵守 | **规则卡片**：置顶注入 System 约束，并在后置校验中拦截违禁依赖 |
+| `@AI:LOCK` | 保护区域 | 不允许修改 | **折叠内部实现**：渲染函数名与作用注释，支持原位或弹窗查看、人工临时解锁编辑 |
+| `@AI:EDIT` | 修改目标 | 优先检查并修改 | **焦点展开**：高亮目标，点击方块原位编辑源码，也可选择弹窗方式 |
+| `@AI:SKIP` | 无关注释 | 可以忽略其内容 | **弱化收起**：编辑器仍保留原文；独立实验可在构造上下文时省略 |
+| `@AI:CONSTRAINT` | 关键约束 | 必须阅读并遵守 | **规则卡片**：展示约束原文；独立校验试作负责投递与受支持规则的检查 |
 | `@AI:CONTEXT` | 背景说明 | 需要时阅读 | **背景卡片**：展示模块上下文说明 |
+
+上述 AI 行为是协议约定。界面标签本身不会阻止外部文件工具修改源码。
+
+### 可迁移约束校验试作
+
+[`experiments/preflight_lab`](experiments/preflight_lab/README.md) 实现了不依赖 MCP 的“准备约束 → 宿主分发 → 校验候选 → 显式写入”。第一版处理带显式 ID 与 `@AI:END` 的 Python 函数块，核对完整上下文、精确文件版本、单块修改范围、函数签名和静态导入规则。MCP 后续可作为接入插件。
+
+演示使用临时副本与确定性适配器，没有调用真实模型，也没有证明弱模型效果提升。送达证据只到受信接入程序；普通文件写入仍可绕过该试作。完整接入步骤与边界见实验说明。
 
 ---
 
@@ -82,6 +101,7 @@ agitated-tesla/
 │   ├── vibe_template.txt      # TXT 核心架构模板示例
 │   └── architecture_spec.md   # Markdown 架构说明示例
 └── experiments/               # 【外部独立实验应用】不随编辑器主界面发布
+    ├── preflight_lab/         # 独立约束前检与写入验证 / Independent preflight and write validation
     └── protocol_lab/
         ├── compiler.py        # 软/硬约束上下文编译器
         ├── validator.py       # @AI:LOCK 哈希校验、回滚与 @AI:CONSTRAINT 违禁词拦截
@@ -123,5 +143,3 @@ agitated-tesla/
    ```javascript
    VibeRendererRegistry.registerFlowchart((flowchartData, mode) => { /* 自定义目录流程图 */ });
    ```
-
-</details>

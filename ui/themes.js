@@ -12,6 +12,7 @@ window.VibeI18n = (function () {
       tab_blocks: "📦 架构渲染器",
       tab_flowchart: "🗺️ 流程图目录",
       tab_raw: "📝 纯文本无损",
+      tab_lab: "🧪 协作 Lab",
       label_theme: "主题:",
       label_lang: "语言:",
       // 行内编辑与弹窗编辑共用模式选择词条。 / Inline and popup editing share these mode labels.
@@ -85,12 +86,15 @@ window.VibeI18n = (function () {
       filter_all: "全部",
       btn_tooltip_off: "💡 函数释义: 关",
       btn_tooltip_on: "💡 函数释义: 开",
+      btn_backlog_label: "📌 待定事项",
+      btn_guide_label: "📖 使用指南",
       modal_quick_edit_title: "✏️ 模块快速编辑",
     },
     en: {
       tab_blocks: "📦 Renderer",
       tab_flowchart: "🗺️ Flowchart",
       tab_raw: "📝 Raw Text",
+      tab_lab: "🧪 Collab Lab",
       label_theme: "Theme:",
       label_lang: "Lang:",
       // 行内编辑与弹窗编辑共用模式选择词条。 / Inline and popup editing share these mode labels.
@@ -163,6 +167,8 @@ window.VibeI18n = (function () {
       filter_all: "All",
       btn_tooltip_off: "💡 Hover Tips: OFF",
       btn_tooltip_on: "💡 Hover Tips: ON",
+      btn_backlog_label: "📌 Backlog",
+      btn_guide_label: "📖 Quick Guide",
       modal_quick_edit_title: "✏️ Module Quick Edit",
     },
   };
