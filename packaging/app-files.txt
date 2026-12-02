@@ -2,6 +2,7 @@ app.py
 VERSION
 README.md
 LICENSE
+docs/CHANGE_REVIEW.md
 core/agent_runner.py
 core/backlog.py
 core/collab.py

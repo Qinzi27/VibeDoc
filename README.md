@@ -75,6 +75,10 @@ python3 -m experiments.preflight_lab demo
 
 上述 AI 行为是协议约定。界面标签本身不会阻止外部文件工具修改源码。
 
+### 统一变更审查与确定性 QC 参数预览（Unified Change Review）
+
+在顶栏切换到 **「变更审查」(`⌘4` / `Ctrl+4`)**，可在离线状态下完成 **Python 源码修改** 与 **JSON 参数修改** 的完整受控审查闭环：内容感知差异（支持按修改组部分接受）、机器检查（区分 `PASS / FAIL / NOT_RUN / UNSUPPORTED / ERROR`）、合成 QC 数据的精确对象集合变化预览（`(dataset_id, sample_id, cell_id)`，含「同数异集」识别）、任务级授权与逐修订人工批准分离、冲突保护与原子写回，以及持久化历史与回退提案。内置示例位于 [`examples/review_showcase/`](examples/review_showcase/README.md)，完整设计与信任边界说明见 [`docs/CHANGE_REVIEW.md`](docs/CHANGE_REVIEW.md)。
+
 ### 可迁移约束校验试作
 
 [`experiments/preflight_lab`](experiments/preflight_lab/README.md) 实现了不依赖 MCP 的“准备约束 → 宿主分发 → 校验候选 → 显式写入”。第一版处理带显式 ID 与 `@AI:END` 的 Python 函数块，核对完整上下文、精确文件版本、单块修改范围、函数签名和静态导入规则。MCP 后续可作为接入插件。

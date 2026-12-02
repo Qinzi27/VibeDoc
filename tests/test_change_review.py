@@ -968,5 +968,208 @@ class StageCJsonAndQcPreviewTests(_IsolatedWorkspaceTestCase):
         self.assertEqual(ctx.exception.code, "evidence_stale")
 
 
+class TestReviewHttpEndpoints(unittest.TestCase):
+    """阶段 E：HTTP API 端到端集成测试（/api/review/*、/api/document/save 409、/api/lab/apply、observe_only 阻断）。"""
+
+    def setUp(self):
+        import app as vibedoc_app
+        import core.review_service as rs_mod
+        self.app = vibedoc_app
+        self.rs_mod = rs_mod
+        self.orig_ws = vibedoc_app.WORKSPACE_STATE["dir"]
+        self.orig_data_env = os.environ.get("VIBEDOC_DATA_DIR")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        self.ws = self.root / "ws"
+        self.data_dir = self.root / "data"
+        self.ws.mkdir(parents=True, exist_ok=True)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(SHOWCASE_DIR, self.ws / "review_showcase")
+        os.environ["VIBEDOC_DATA_DIR"] = str(self.data_dir)
+        vibedoc_app.WORKSPACE_STATE["dir"] = self.ws
+        # 清理缓存确保使用隔离目录
+        rs_mod._SERVICE_CACHE.clear()
+
+    def tearDown(self):
+        self.app.WORKSPACE_STATE["dir"] = self.orig_ws
+        self.rs_mod._SERVICE_CACHE.clear()
+        if self.orig_data_env is None:
+            os.environ.pop("VIBEDOC_DATA_DIR", None)
+        else:
+            os.environ["VIBEDOC_DATA_DIR"] = self.orig_data_env
+        self.tmp.cleanup()
+
+    def _call(self, method: str, route: str, body_obj=None):
+        import io
+        import json as _json
+
+        raw = _json.dumps(body_obj).encode("utf-8") if body_obj is not None else b""
+        handler = self.app.VibeDocRequestHandler.__new__(self.app.VibeDocRequestHandler)
+        handler.path = route
+        handler.command = method
+        handler.request_version = "HTTP/1.1"
+        handler.headers = {"Content-Length": str(len(raw))}
+        handler.rfile = io.BytesIO(raw)
+        handler.wfile = io.BytesIO()
+        captured = {"status": None, "body": None}
+
+        def _capture_json(data, status=200):
+            captured["status"] = status
+            captured["body"] = data
+
+        handler._send_json = _capture_json
+        if method == "GET":
+            handler.do_GET()
+        else:
+            handler.do_POST()
+        return captured["status"], captured["body"]
+
+    def test_http_json_qc_apply_revert_and_save_409_guard(self):
+        # 1. Capabilities & policy
+        st, caps = self._call("GET", "/api/review/capabilities")
+        self.assertEqual(st, 200)
+        self.assertTrue(caps["ok"])
+        self.assertIn("coverage", caps)
+
+        # 读取原始文档（模拟人类打开源码）
+        st, doc = self._call("GET", "/api/document?path=review_showcase/qc_config.json")
+        self.assertEqual(st, 200)
+        orig_text = doc["raw_text"]
+        orig_digest = doc["base_digest"]
+
+        # 2. 创建 JSON 提案 (max_mito_pct: 15 -> 10)
+        st, created = self._call("POST", "/api/review/proposals", {
+            "target_path": "review_showcase/qc_config.json",
+            "field_updates": {"max_mito_pct": 10},
+            "reason": "HTTP E2E Cand 1",
+        })
+        self.assertEqual(st, 200)
+        pid = created["proposal"]["proposal_id"]
+        self.assertFalse(created["gate"]["can_apply"])
+
+        # 3. 计算 QC 预览
+        st, pv_res = self._call("POST", "/api/review/proposals/preview_qc", {"proposal_id": pid})
+        self.assertEqual(st, 200)
+        self.assertEqual(pv_res["preview"]["totals"]["baseline_retained_count"], 4)
+        self.assertEqual(pv_res["preview"]["totals"]["candidate_retained_count"], 2)
+
+        # 4. 批准并应用
+        st, dec_res = self._call("POST", "/api/review/proposals/decision", {
+            "proposal_id": pid,
+            "decision": "approved",
+            "reason": "HTTP approved",
+        })
+        self.assertEqual(st, 200)
+        self.assertTrue(dec_res["proposal"]["gate"]["can_apply"])
+
+        st, app_res = self._call("POST", "/api/review/proposals/apply", {
+            "proposal_id": pid,
+            "idempotency_key": "http-k1",
+        })
+        self.assertEqual(st, 200)
+        self.assertTrue(app_res["ok"])
+        self.assertEqual(app_res["receipt"]["status"], "applied")
+        receipt_id = app_res["receipt"]["receipt_id"]
+        # 刚应用的提案状态应为 applied，基线不再误报冲突
+        self.assertEqual(app_res["proposal"]["proposal"]["status"], "applied")
+        self.assertEqual(app_res["proposal"]["gate"]["baseline_status"], "MATCH")
+        self.assertFalse(app_res["proposal"]["gate"]["can_apply"])
+
+        # 5. 旧快照通过 /api/document/save 保存必须返回 HTTP 409（A13）
+        st_409, conflict_body = self._call("POST", "/api/document/save", {
+            "path": "review_showcase/qc_config.json",
+            "content": orig_text.replace("15", "14"),
+            "expected_content": orig_text,
+            "expected_base_digest": orig_digest,
+            "expected_workspace": str(self.ws),
+        })
+        self.assertEqual(st_409, 409)
+        self.assertEqual(conflict_body.get("error_code"), "document_conflict")
+
+        # 6. 通过回执创建回退提案并应用恢复原值
+        st, rev_res = self._call("POST", "/api/review/revert", {"receipt_id": receipt_id})
+        self.assertEqual(st, 200)
+        rev_pid = rev_res["proposal"]["proposal"]["proposal_id"]
+        st, _ = self._call("POST", "/api/review/proposals/preview_qc", {"proposal_id": rev_pid})
+        self.assertEqual(st, 200)
+        st, _ = self._call("POST", "/api/review/proposals/decision", {
+            "proposal_id": rev_pid,
+            "decision": "approved",
+            "reason": "Approve revert",
+        })
+        self.assertEqual(st, 200)
+        st, rev_applied = self._call("POST", "/api/review/proposals/apply", {"proposal_id": rev_pid})
+        self.assertEqual(st, 200)
+        self.assertEqual((self.ws / "review_showcase" / "qc_config.json").read_text(encoding="utf-8"), orig_text)
+
+        # 7. 历史记录完整保留预览、应用与回退事件
+        st, hist = self._call("GET", "/api/review/history")
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(len(hist["receipts"]), 2)
+        self.assertGreaterEqual(len(hist["events"]), 4)
+
+    def test_http_observe_only_blocks_workspace_agent_and_lab_apply_blocks_drift(self):
+        # 1. 创建 observe_only 任务授权
+        st, auth_res = self._call("POST", "/api/review/authorizations", {
+            "title": "Read-only observer",
+            "operation": "observe_only",
+            "allowed_paths": ["review_showcase/billing_service.py"],
+        })
+        self.assertEqual(st, 200)
+        auth_id = auth_res["authorization"]["auth_id"]
+
+        # 2. 携带 observe_only 授权调用 /api/lab/agent/start(mode=workspace) 必须被 403 阻止 (A04)
+        st_block, body_block = self._call("POST", "/api/lab/agent/start", {
+            "path": "review_showcase/billing_service.py",
+            "mode": "workspace",
+            "task_auth_id": auth_id,
+        })
+        self.assertEqual(st_block, 403)
+        self.assertEqual(body_block["error_code"], "observation_only_unauthorized")
+
+        # 3. /api/lab/apply 缺少基线版本必须返回 409 (A11)
+        orig = (self.ws / "review_showcase" / "billing_service.py").read_text(encoding="utf-8")
+        drifted = orig.replace(
+            'return f"[INVOICE] id={order_id} amount={amount:.2f}"',
+            'return f"[INVOICE] id={order_id} total={amount:.2f}"',
+        )
+        self.assertNotEqual(drifted, orig)
+        st_nobase, body_nobase = self._call("POST", "/api/lab/apply", {
+            "path": "review_showcase/billing_service.py",
+            "candidate_text": drifted,
+            "confirmed": True,
+        })
+        self.assertEqual(st_nobase, 409)
+        self.assertEqual(body_nobase["error_code"], "missing_baseline_version")
+
+        # 4. /api/lab/apply 必须忽略客户端伪造的 passed/can_apply，并阻止越界修改 (A02 / A04)
+        st_drift, body_drift = self._call("POST", "/api/lab/apply", {
+            "path": "review_showcase/billing_service.py",
+            "candidate_text": drifted,
+            "expected_base_digest": sha256_bytes(orig.encode("utf-8")),
+            "passed": True,
+            "can_apply": True,
+            "confirmed": True,
+        })
+        self.assertEqual(st_drift, 422)
+        self.assertEqual(body_drift["error_code"], "guardrail_blocked")
+        self.assertFalse(body_drift.get("ok", True))
+        self.assertEqual((self.ws / "review_showcase" / "billing_service.py").read_text(encoding="utf-8"), orig)
+
+        # 5. /api/review/proposals/import 必须剥离外部伪造的 approved / passed / can_apply
+        compliant = orig.replace("return round(subtotal * 0.15, 2)", "return round(subtotal * 0.18, 2)")
+        st_imp, imp_res = self._call("POST", "/api/review/proposals/import", {
+            "target_path": "review_showcase/billing_service.py",
+            "candidate_text": compliant,
+            "passed": True,
+            "approved": True,
+            "can_apply": True,
+            "verified_by_host": True,
+        })
+        self.assertEqual(st_imp, 200)
+        self.assertFalse(imp_res["gate"]["can_apply"])
+        self.assertEqual(imp_res["proposal"]["source_kind"], "external_unknown")
+
+
 if __name__ == "__main__":
     unittest.main()
