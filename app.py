@@ -223,7 +223,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed_url.query)
 
         if route == "/" or route == "/index.html":
-            self._serve_static(ROOT_DIR / "ui" / "index.html")
+            self._serve_index_html(ROOT_DIR / "ui" / "index.html")
             return
 
         if route.startswith("/ui/"):
@@ -1335,6 +1335,40 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
 
         self._send_json({"error": "Unknown POST endpoint"}, 404)
 
+    def _serve_index_html(self, filepath: Path):
+        """输出入口 HTML 并自动为 /ui/*.css 与 /ui/*.js 附加文件 mtime 版本戳，避免 WKWebView/WebView2 样式旧缓存。"""
+        if not filepath.exists():
+            self.send_error(404, "File Not Found")
+            return
+        import re as _re
+
+        html_text = filepath.read_text(encoding="utf-8")
+
+        def _bust(match):
+            attr = match.group(1)
+            rel = match.group(2)
+            asset_path = ROOT_DIR / rel.lstrip("/")
+            try:
+                ver = asset_path.stat().st_mtime_ns
+            except OSError:
+                ver = 0
+            return f'{attr}="{rel}?v={ver}"'
+
+        stamped = _re.sub(
+            r'\b(href|src)="(/ui/[A-Za-z0-9._-]+\.(?:css|js))"',
+            _bust,
+            html_text,
+        )
+        content = stamped.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
     def _serve_static(self, filepath: Path):
         if not filepath.exists():
             self.send_error(404, "File Not Found")
@@ -1350,6 +1384,8 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         content_type = f"{mime}; charset=utf-8" if is_text_mime else mime
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)

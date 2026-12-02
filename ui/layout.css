@@ -3,6 +3,15 @@
    Designed for Human & AI · Inspired by Linear, Craft, Bear, Cursor & SwiftUI
    ============================================================================ */
 
+/* Lock viewport root cleanly for macOS WKWebView & WebView2 native pane scrolling */
+html,
+body {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
 /* ---- Topbar Controls & Refined Icon Buttons ---- */
 .icon-btn {
   display: inline-flex;
@@ -363,6 +372,7 @@ body.is-resizing-panel .right-inspector-inner {
   position: relative;
   order: 1;
   width: var(--sidebar-width);
+  height: 100%;
   min-height: 0;
   padding: 0;
   gap: 0;
@@ -602,9 +612,11 @@ body.is-resizing-panel .right-inspector-inner {
 }
 
 #left-sidebar .file-tree-container {
-  flex: 1;
+  flex: 1 1 0%;
   min-height: 0;
   max-height: none;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding-right: 2px;
 }
 
@@ -626,16 +638,18 @@ body.is-resizing-panel .right-inspector-inner {
 }
 
 .outline-scroll-area {
-  flex: 1;
+  flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding-right: 2px;
 }
 
 /* ---- Main Center Column (Open File Tabs + Scrollable Stage) ---- */
 .main-column {
   order: 2;
-  flex: 1 1 0;
+  flex: 1 1 0%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -645,10 +659,11 @@ body.is-resizing-panel .right-inspector-inner {
 }
 
 .main-column > .main-stage {
-  flex: 1 1 0;
+  flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .workspace-tabs-bar {
@@ -788,6 +803,7 @@ body.is-resizing-panel .right-inspector-inner {
   position: relative;
   order: 3;
   width: var(--right-panel-width);
+  height: 100%;
   min-height: 0;
   flex-shrink: 0;
   background: var(--sidebar-bg);
@@ -808,6 +824,7 @@ body.is-resizing-panel .right-inspector-inner {
   top: 10px;
   right: 10px;
   bottom: 10px;
+  height: auto;
   width: var(--right-panel-width);
   max-width: calc(100vw - 20px);
   border: 1px solid var(--border-strong);
@@ -820,7 +837,7 @@ body.is-resizing-panel .right-inspector-inner {
 }
 
 .workspace {
-  flex: 1 1 0;
+  flex: 1 1 0%;
   min-height: 0;
   min-width: 0;
   overflow: hidden;

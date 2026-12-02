@@ -302,9 +302,23 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
     NSURLRequest *req = [NSURLRequest requestWithURL:url
                                          cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                      timeoutInterval:15.0];
-    [self.webView loadRequest:req];
-    [self.window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
+    // 仅清理 WebKit 磁盘与内存静态资源缓存，保留 LocalStorage（主题与布局偏好）
+    NSSet<NSString *> *cacheTypes = [NSSet setWithObjects:
+                                     WKWebsiteDataTypeDiskCache,
+                                     WKWebsiteDataTypeMemoryCache,
+                                     nil];
+    __weak typeof(self) weakSelf = self;
+    [[WKWebsiteDataStore defaultDataStore] removeDataOfTypes:cacheTypes
+                                               modifiedSince:[NSDate distantPast]
+                                           completionHandler:^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [strongSelf.webView loadRequest:req];
+            [strongSelf.window makeKeyAndOrderFront:nil];
+            [NSApp activateIgnoringOtherApps:YES];
+        });
+    }];
 }
 
 - (void)loadWhenServerReadyAttempt:(NSInteger)attempt {
