@@ -1,5 +1,15 @@
 # VibeDoc · 面向中间态 Vibe Coding 的极简 TXT/MD 架构渲染编辑器
 
+## 作者与许可 · Author and license
+
+Created and maintained by **Zhenyu He (@Qinzi27)**. Copyright © 2026 Zhenyu He.
+
+VibeDoc（含 v0.5.0）按 GNU 通用公共许可证第 3 版发布。商业使用可按 GPL 条款进行。如需其他许可条款，请联系作者。
+
+VibeDoc, including v0.5.0, is licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). For alternative commercial licensing of code controlled by the author, contact the maintainer. [License](LICENSE) · [Licensing inquiries](https://github.com/Qinzi27/VibeDoc/issues/new)
+
+[下载 macOS 通用版 · Download for macOS](https://github.com/Qinzi27/VibeDoc/releases/latest)
+
 打开就是文字，不丢失任何信息。以 `.txt` 与 `.md` 为第一阶段核心载体，提供**流程图目录（Flowchart Directory）**与**`@AI:*` 语义方块渲染器（Block Renderer）**，并在底层内置软/硬双层协议验证。
 
 ---
