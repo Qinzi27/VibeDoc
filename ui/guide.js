@@ -656,9 +656,11 @@ window.VibeGuide = (function () {
       `
       : "";
 
+    const ico = (name, size) => (window.VibeIcons ? window.VibeIcons.svg(name, { size: size || 13 }) : "");
+
     return `
       <section class="guide-section">
-        <div class="guide-section-title">${txt("✨ VibeDoc 简单说明", "✨ What is VibeDoc")}</div>
+        <div class="guide-section-title">${ico("sparkles", 13)} ${txt("VibeDoc 简介", "What is VibeDoc")}</div>
         <p class="guide-lead">
           ${txt(
             "打开即纯文本、保存零丢失。帮你快速读懂任意本地代码包库，并用 @AI:* 语义块与侧栏待定事项高效协作。",
@@ -667,29 +669,29 @@ window.VibeGuide = (function () {
         </p>
         <div class="guide-mode-grid">
           <button type="button" class="guide-mode-card" data-switch-mode="blocks">
-            <strong>📦 ${txt("架构渲染器", "Renderer")}</strong>
+            <strong>${ico("blocks", 13)} ${txt("架构渲染", "Blocks")}</strong>
             <span>${txt("自动分块高亮，点击区块原位或弹窗修改", "Auto-chunked cards; click any block to edit")}</span>
           </button>
           <button type="button" class="guide-mode-card" data-switch-mode="flowchart">
-            <strong>🗺️ ${txt("流程图目录", "Flowchart")}</strong>
+            <strong>${ico("flowchart", 13)} ${txt("流程图", "Flowchart")}</strong>
             <span>${txt("一览章节、函数结构与调用依赖关系", "Visual map of sections, functions & calls")}</span>
           </button>
           <button type="button" class="guide-mode-card" data-switch-mode="raw">
-            <strong>📝 ${txt("纯文本无损", "Raw Text")}</strong>
+            <strong>${ico("source", 13)} ${txt("源码", "Source")}</strong>
             <span>${txt("直接编辑完整原始文本，不丢失任何字符", "Edit exact raw source with zero loss")}</span>
           </button>
           <button type="button" class="guide-mode-card" data-switch-mode="lab">
-            <strong>🧪 ${txt("协作 Lab", "Collab Lab")}</strong>
+            <strong>${ico("flask", 13)} ${txt("协作 Lab", "Collab Lab")}</strong>
             <span>${txt("编译受控上下文、门禁校验与 AI 改盘盯防", "Compile scoped prompts & guard locked blocks")}</span>
           </button>
         </div>
       </section>
 
       <section class="guide-section">
-        <div class="guide-section-title">${txt("📚 阅读当前使用包库的简单教程", "📚 Quick Tutorial for This Folder")}</div>
+        <div class="guide-section-title">${ico("book-open", 13)} ${txt("阅读当前项目导览", "Quick Guide for This Folder")}</div>
         <div class="guide-repo-card">
           <div class="guide-repo-head">
-            <span class="guide-repo-name">📁 ${esc(wsName)}</span>
+            <span class="guide-repo-name">${ico("folder", 13)} ${esc(wsName)}</span>
             <span class="guide-repo-badge">${esc(typeBadge)}</span>
           </div>
           <div class="guide-repo-focus">${esc(hints.focusZh && isEn() ? hints.focusEn : hints.focusZh)}</div>
@@ -725,7 +727,7 @@ window.VibeGuide = (function () {
             <div class="guide-step-head"><strong>${txt("边读边记待定事项，随时标注注释", "Log ideas in Backlog & annotate")}</strong></div>
             <div class="guide-step-desc">
               ${txt(
-                "发现需要优化的地方（例如 .cjs 可读性、新增工具），直接记进侧栏「📌 待定事项」；需要写注释或 @AI:* 标签时切到上方「💬 各语言注释法」直接复制。",
+                "发现需要优化的地方（例如 .cjs 可读性、新增工具），直接记进侧栏「待定」；需要写注释或 @AI:* 标签时切到上方「注释」速查直接复制。",
                 "Capture planned features or apps in the side Backlog panel, and grab exact comment / @AI:* syntax from the Comments tab."
               )}
             </div>
@@ -734,13 +736,28 @@ window.VibeGuide = (function () {
       </section>
 
       <section class="guide-section">
-        <div class="guide-section-title">${txt("⌨️ 常用快捷操作", "⌨️ Quick Shortcuts")}</div>
+        <div class="guide-section-title">${ico("keyboard", 13)} ${txt("常用快捷键", "Keyboard Shortcuts")}</div>
         <div class="guide-shortcut-list">
+          <div><kbd>⌘/Ctrl</kbd> + <kbd>B</kbd> <span>${txt("展开 / 收起左侧目录栏（也可拖拽边线调宽）", "Toggle left sidebar (drag edge to resize)")}</span></div>
+          <div><kbd>⌘/Ctrl</kbd> + <kbd>\\</kbd> <span>${txt("展开 / 收起右侧功能面板（支持停靠 / 浮窗）", "Toggle right inspector (docked / floating)")}</span></div>
+          <div><kbd>⌘/Ctrl</kbd> + <kbd>⇧</kbd> + <kbd>F</kbd> <span>${txt("专注阅读模式（一键隐藏 / 恢复双侧栏）", "Focus mode (hide / restore both sidebars)")}</span></div>
+          <div><kbd>⌘/Ctrl</kbd> + <kbd>1–4</kbd> <span>${txt("快速切换架构 / 流程图 / 源码 / 协作 Lab", "Switch Blocks / Flowchart / Source / Lab")}</span></div>
           <div><kbd>⌘/Ctrl</kbd> + <kbd>Enter</kbd> <span>${txt("保存当前编辑区块 / 提交待定备注", "Save active block / submit note")}</span></div>
-          <div><kbd>Esc</kbd> <span>${txt("取消当前区块编辑 / 关闭本侧边帮助", "Cancel block edit / close guide")}</span></div>
           <div><kbd>Option / Alt</kbd> + ${txt("悬停", "Hover")} <span>${txt("在 Shell 脚本中临时查看命令释义", "Peek Shell command docs")}</span></div>
-          <div>${txt("双击待定卡片", "Double-click item")} <span>${txt("行内编辑待定事项，点「◧左 / ◫双侧 / ◨右」换位置", "Edit backlog item inline; dock Left / Split / Right")}</span></div>
         </div>
+      </section>
+
+      <section class="guide-section">
+        <details class="ts-group">
+          <summary>${ico("plug", 13)} ${txt("开放扩展接口 (Developer APIs)", "Extension APIs")}</summary>
+          <div style="font-size:11.5px;color:var(--text-secondary);display:flex;flex-direction:column;gap:4px;padding-top:6px;">
+            <div>• <code>VibeThemeRegistry.register()</code></div>
+            <div>• <code>VibeI18n.extend()</code></div>
+            <div>• <code>VibeRendererRegistry.registerFormat()</code></div>
+            <div>• <code>VibeRendererRegistry.registerTagCard()</code></div>
+            <div>• <code>VibeRendererRegistry.registerFlowchart()</code></div>
+          </div>
+        </details>
       </section>
     `;
   }
@@ -761,16 +778,17 @@ window.VibeGuide = (function () {
     const noLine = txt("无（仅块注释）", "None (block only)");
     const noBlock = txt("无原生语法（每行加单行符）", "None (repeat line prefix)");
 
+    const ico = (name, size) => (window.VibeIcons ? window.VibeIcons.svg(name, { size: size || 12 }) : "");
     return `
       <article class="guide-lang-card ${isCurrent ? "guide-lang-current" : ""}" data-lang-id="${esc(lang.id)}">
         <div class="guide-lang-head">
           <div class="guide-lang-title">
-            <span>${esc(lang.icon)}</span>
+            <span class="guide-lang-ico">${ico("file-code", 13)}</span>
             <strong>${esc(name)}</strong>
             ${isCurrent ? `<span class="guide-pill-accent">${txt("当前文件", "Active")}</span>` : ""}
             ${!isCurrent && inWorkspace ? `<span class="guide-pill-soft">${txt("本库用到", "In Repo")}</span>` : ""}
           </div>
-          <button type="button" class="btn btn-xs guide-copy-lang" data-copy-lang="${esc(lang.id)}" title="${txt("复制该语言的 @AI:* 区块注释模板", "Copy @AI:* comment template")}">📋 ${txt("复制模板", "Copy")}</button>
+          <button type="button" class="btn btn-xs guide-copy-lang" data-copy-lang="${esc(lang.id)}" title="${txt("复制该语言的 @AI:* 区块注释模板", "Copy @AI:* comment template")}">${ico("copy", 12)} ${txt("复制模板", "Copy")}</button>
         </div>
 
         <div class="guide-lang-exts">
@@ -803,7 +821,7 @@ window.VibeGuide = (function () {
           <pre class="guide-code-block">${esc(buildCopySnippet(lang))}</pre>
         </div>
 
-        ${tip ? `<div class="guide-lang-tip">💡 ${esc(tip)}</div>` : ""}
+        ${tip ? `<div class="guide-lang-tip">${ico("info", 12)} <span>${esc(tip)}</span></div>` : ""}
       </article>
     `;
   }
@@ -852,16 +870,20 @@ window.VibeGuide = (function () {
     const wsLangIds = getWorkspaceLanguageIds(host.workspaceProfile);
     const wsCount = wsLangIds.size;
 
+    const ico = (name, size) => (window.VibeIcons ? window.VibeIcons.svg(name, { size: size || 12 }) : "");
     return `
       <div class="guide-comments-toolbar">
-        <input
-          id="guide-comment-search"
-          type="text"
-          class="backlog-search-input"
-          value="${esc(state.commentQuery)}"
-          placeholder="🔍 ${txt("搜语言或后缀（如 cjs, py, html, sql, rust...）", "Search language or ext (cjs, py, html, sql...)")}"
-          autocomplete="off"
-        />
+        <div class="search-input-wrap">
+          <span class="search-input-ico">${ico("search", 12)}</span>
+          <input
+            id="guide-comment-search"
+            type="text"
+            class="backlog-search-input"
+            value="${esc(state.commentQuery)}"
+            placeholder="${txt("搜语言或后缀（如 cjs, py, html, sql, rust...）", "Search language or ext (cjs, py, html, sql...)")}"
+            autocomplete="off"
+          />
+        </div>
         <div class="guide-chip-filters">
           ${
             wsCount > 0
@@ -949,15 +971,18 @@ window.VibeGuide = (function () {
       },
     ];
 
+    const ico = (name, size) => (window.VibeIcons ? window.VibeIcons.svg(name, { size: size || 12 }) : "");
+    const tagIconName = { "tag-lock": "lock", "tag-edit": "edit", "tag-constraint": "shield", "tag-context": "book-open", "tag-skip": "skip" };
     return `
       <section class="guide-section">
-        <div class="guide-section-title">${txt("🏷️ 五大 @AI:* 语义标签 + @AI:END", "🏷️ Core @AI:* Tags & @AI:END")}</div>
+        <div class="guide-section-title">${ico("tag", 13)} ${txt("五大 @AI:* 语义标签 + @AI:END", "Core @AI:* Tags & @AI:END")}</div>
         <div class="guide-tag-list">
           ${tags
             .map(
               (t) => `
             <div class="guide-tag-card ${t.cls}">
               <div class="guide-tag-head">
+                <span class="guide-tag-ico">${ico(tagIconName[t.cls] || "tag", 12)}</span>
                 <code>${t.tag}</code>
                 <span>${esc(t.title)}</span>
               </div>
@@ -972,22 +997,31 @@ window.VibeGuide = (function () {
       <section class="guide-section">
         <div class="guide-proto-head">
           <div class="guide-section-title" style="margin-bottom:0;">
-            ${txt("当前文件格式示例：", "Live syntax for: ")} ${esc(curLang.icon)} ${esc(isEn() ? curLang.nameEn : curLang.nameZh)}
+            ${ico("file-code", 13)} ${txt("当前文件格式示例：", "Live syntax for: ")} ${esc(isEn() ? curLang.nameEn : curLang.nameZh)}
           </div>
-          <button type="button" id="guide-copy-proto" class="btn btn-xs btn-primary">📋 ${txt("复制示例", "Copy")}</button>
+          <button type="button" id="guide-copy-proto" class="btn btn-xs btn-primary">${ico("copy", 12)} ${txt("复制示例", "Copy")}</button>
         </div>
         <pre id="guide-proto-pre" class="guide-code-block">${esc(sampleSnippet)}</pre>
         <div class="guide-lang-tip">
-          💡 ${txt("提示：点击任意代码块选择「弹窗编辑」，可直接通过下拉菜单一键包裹/切换 @AI:* 标签，系统会自动匹配该文件的注释符号。", "Tip: Click any block and choose Popup Edit to wrap or switch @AI:* tags automatically with the file's native comment syntax.")}
+          ${ico("info", 12)} <span>${txt("提示：点击任意代码块选择「弹窗编辑」，可直接通过下拉菜单一键包裹/切换 @AI:* 标签，系统会自动匹配该文件的注释符号。", "Tip: Click any block and choose Popup Edit to wrap or switch @AI:* tags automatically with the file's native comment syntax.")}</span>
         </div>
       </section>
     `;
   }
 
   // ---------------------------------------------------------------------------
-  // 主面板渲染与事件绑定
+  // 主面板渲染与事件绑定（统一托管于右侧检查器 VibeLayout）
   // ---------------------------------------------------------------------------
+  function isVisibleInLayout() {
+    if (window.VibeLayout) {
+      const s = window.VibeLayout.getState();
+      return Boolean(s.rightOpen && s.rightTab === "guide");
+    }
+    return state.open;
+  }
+
   function applyDrawerDom() {
+    if (window.VibeLayout) return;
     const drawer = document.getElementById("guide-drawer");
     const btn = document.getElementById("btn-toggle-guide");
     if (drawer) {
@@ -1001,7 +1035,7 @@ window.VibeGuide = (function () {
 
   function render() {
     applyDrawerDom();
-    if (!state.open) return;
+    if (!isVisibleInLayout()) return;
     const root = document.getElementById("guide-panel-root");
     if (!root) return;
 
@@ -1012,25 +1046,13 @@ window.VibeGuide = (function () {
         ? renderProtocolTab()
         : renderOverviewTab();
 
+    const ico = (name, size) => (window.VibeIcons ? window.VibeIcons.svg(name, { size: size || 12 }) : "");
     root.innerHTML = `
       <div class="guide-header">
-        <div class="guide-header-top">
-          <div class="guide-title-wrap">
-            <span class="guide-title">📖 ${txt("使用指南与注释速查", "Quick Guide & Comments")}</span>
-          </div>
-          <div class="guide-header-actions">
-            <div class="backlog-dock-group" role="group" aria-label="${txt("帮助停靠侧", "Guide dock side")}">
-              <button type="button" class="backlog-dock-btn ${state.side === "left" ? "active" : ""}" data-guide-side="left" title="${txt("停靠在左侧打开", "Open on Left side")}">◧ ${txt("左", "L")}</button>
-              <button type="button" class="backlog-dock-btn ${state.side === "right" ? "active" : ""}" data-guide-side="right" title="${txt("停靠在右侧打开", "Open on Right side")}">◨ ${txt("右", "R")}</button>
-            </div>
-            <button type="button" id="guide-btn-close" class="backlog-close-btn" title="${txt("关闭指南 (Esc)", "Close Guide (Esc)")}">✕</button>
-          </div>
-        </div>
-
         <div class="guide-tabs" role="tablist">
-          <button type="button" class="guide-tab ${state.activeTab === "overview" ? "active" : ""}" data-guide-tab="overview">🚀 ${txt("说明与当前库", "This Repo")}</button>
-          <button type="button" class="guide-tab ${state.activeTab === "comments" ? "active" : ""}" data-guide-tab="comments">💬 ${txt("各语言注释法", "Comments")}</button>
-          <button type="button" class="guide-tab ${state.activeTab === "protocol" ? "active" : ""}" data-guide-tab="protocol">🏷️ ${txt("@AI 协议", "@AI Tags")}</button>
+          <button type="button" class="guide-tab ${state.activeTab === "overview" ? "active" : ""}" data-guide-tab="overview">${ico("compass", 12)} ${txt("当前库", "This Repo")}</button>
+          <button type="button" class="guide-tab ${state.activeTab === "comments" ? "active" : ""}" data-guide-tab="comments">${ico("code", 12)} ${txt("注释速查", "Comments")}</button>
+          <button type="button" class="guide-tab ${state.activeTab === "protocol" ? "active" : ""}" data-guide-tab="protocol">${ico("tag", 12)} ${txt("@AI 协议", "@AI Tags")}</button>
         </div>
       </div>
 
@@ -1150,10 +1172,20 @@ window.VibeGuide = (function () {
   }
 
   function setOpen(nextOpen, tabOverride) {
-    state.open = typeof nextOpen === "boolean" ? nextOpen : !state.open;
     if (tabOverride && ["overview", "comments", "protocol"].includes(tabOverride)) {
       state.activeTab = tabOverride;
       localStorage.setItem(STORAGE_TAB, tabOverride);
+    }
+    const targetOpen = typeof nextOpen === "boolean" ? nextOpen : !isVisibleInLayout();
+    state.open = targetOpen;
+    if (window.VibeLayout) {
+      if (targetOpen) {
+        window.VibeLayout.openRightPanel("guide");
+        render();
+      } else {
+        window.VibeLayout.closeRightPanel();
+      }
+      return;
     }
     render();
   }
@@ -1162,43 +1194,35 @@ window.VibeGuide = (function () {
     if (state.bound) return;
     state.bound = true;
 
-    const btn = document.getElementById("btn-toggle-guide");
-    if (btn) {
-      btn.addEventListener("click", () => setOpen(!state.open));
+    if (!window.VibeLayout) {
+      const btn = document.getElementById("btn-toggle-guide");
+      if (btn) {
+        btn.addEventListener("click", () => setOpen(!state.open));
+      }
     }
 
     window.addEventListener("vibedoc:workspace-changed", () => {
-      if (state.open) render();
+      if (isVisibleInLayout()) render();
     });
 
     window.addEventListener("vibedoc:document-loaded", () => {
-      if (state.open) render();
+      if (isVisibleInLayout()) render();
     });
 
     window.addEventListener("vibedoc:lang-changed", () => {
-      if (state.open) render();
-    });
-
-    window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && state.open) {
-        // 不干扰行内代码编辑器或弹窗的 Esc 逻辑
-        const activeTag = document.activeElement && document.activeElement.tagName;
-        if (activeTag === "TEXTAREA" || activeTag === "INPUT") {
-          const inGuide = document.activeElement.closest && document.activeElement.closest("#guide-drawer");
-          if (!inGuide) return;
-        }
-        setOpen(false);
-      }
+      if (isVisibleInLayout()) render();
     });
 
     applyDrawerDom();
+    if (isVisibleInLayout()) render();
   }
 
   return {
     init,
     setOpen,
-    toggle: () => setOpen(!state.open),
+    renderEmbedded: () => render(),
+    toggle: () => setOpen(!isVisibleInLayout()),
     getLanguages: () => LANGUAGE_COMMENTS.slice(),
-    getState: () => ({ open: state.open, side: state.side, activeTab: state.activeTab }),
+    getState: () => ({ open: isVisibleInLayout(), side: "right", activeTab: state.activeTab }),
   };
 })();

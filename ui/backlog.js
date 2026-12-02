@@ -152,58 +152,63 @@ window.VibeBacklog = (function () {
   }
 
   // ---------------------------------------------------------------------------
-  // 布局同步：右侧 / 左侧 / 双侧分栏 / 折叠 / 宽度
+  // 布局同步：对接统一右侧检查器 (VibeLayout) 与顶栏/边缘计数徽标
   // ---------------------------------------------------------------------------
   function applyLayoutToDom() {
-    const workspaceEl = document.querySelector(".workspace");
-    const sidebarEl = document.getElementById("backlog-sidebar");
-    const leftSlotEl = document.getElementById("backlog-left-slot");
-    const topbarBtn = document.getElementById("btn-toggle-backlog");
+    const activeCnt = state.summary ? state.summary.active : 0;
     const countEl = document.getElementById("backlog-topbar-count");
+    const tabCountEl = document.getElementById("backlog-tab-count");
+    const edgeDotEl = document.getElementById("right-edge-backlog-dot");
 
+    [countEl, tabCountEl].forEach((el) => {
+      if (!el) return;
+      el.textContent = String(activeCnt);
+      el.classList.toggle("has-items", activeCnt > 0);
+    });
+
+    if (edgeDotEl) {
+      edgeDotEl.classList.toggle("hidden", activeCnt <= 0);
+    }
+
+    if (window.VibeLayout) {
+      const layout = window.VibeLayout.getState();
+      state.collapsed = !(layout.rightOpen && layout.rightTab === "backlog");
+      return;
+    }
+
+    // 兼容无 VibeLayout 的降级路径
+    const sidebarEl = document.getElementById("backlog-sidebar");
+    const topbarBtn = document.getElementById("btn-toggle-backlog");
     document.documentElement.style.setProperty("--backlog-width", `${state.width}px`);
-
-    if (countEl) {
-      const activeCnt = state.summary ? state.summary.active : 0;
-      countEl.textContent = String(activeCnt);
-      countEl.classList.toggle("has-items", activeCnt > 0);
-    }
-
-    if (topbarBtn) {
-      topbarBtn.classList.toggle("active", !state.collapsed);
-    }
-
-    if (sidebarEl) {
-      sidebarEl.classList.toggle("collapsed", state.collapsed);
-      sidebarEl.setAttribute("data-layout", state.layoutMode);
-    }
-
-    if (workspaceEl) {
-      const dockLeft = !state.collapsed && state.layoutMode === "left";
-      workspaceEl.classList.toggle("backlog-dock-left", dockLeft);
-      workspaceEl.classList.toggle("backlog-split-mode", !state.collapsed && state.layoutMode === "split");
-    }
-
-    if (leftSlotEl) {
-      const showLeftSlot = !state.collapsed && state.layoutMode === "split";
-      leftSlotEl.classList.toggle("hidden", !showLeftSlot);
-    }
+    if (topbarBtn) topbarBtn.classList.toggle("active", !state.collapsed);
+    if (sidebarEl) sidebarEl.classList.toggle("collapsed", state.collapsed);
   }
 
   function setLayoutMode(mode) {
     if (!["right", "left", "split"].includes(mode)) return;
-    state.layoutMode = mode;
+    state.layoutMode = "right";
     state.collapsed = false;
-    localStorage.setItem(STORAGE_LAYOUT, mode);
+    localStorage.setItem(STORAGE_LAYOUT, "right");
     localStorage.setItem(STORAGE_COLLAPSED, "0");
-    if (mode === "split") {
-      state.draft.category = "app";
+    if (window.VibeLayout) {
+      window.VibeLayout.openRightPanel("backlog");
+    } else {
+      applyLayoutToDom();
+      render();
     }
-    applyLayoutToDom();
-    render();
   }
 
   function toggleCollapsed(forceValue) {
+    if (window.VibeLayout) {
+      if (forceValue === true) {
+        window.VibeLayout.closeRightPanel();
+      } else if (forceValue === false) {
+        window.VibeLayout.openRightPanel("backlog");
+      } else {
+        window.VibeLayout.toggleRightPanel("backlog");
+      }
+      return;
+    }
     state.collapsed = typeof forceValue === "boolean" ? forceValue : !state.collapsed;
     localStorage.setItem(STORAGE_COLLAPSED, state.collapsed ? "1" : "0");
     applyLayoutToDom();
@@ -486,6 +491,10 @@ window.VibeBacklog = (function () {
     };
   }
 
+  function ico(name, size) {
+    return window.VibeIcons ? window.VibeIcons.svg(name, { size: size || 13 }) : "";
+  }
+
   function renderPriorityBadge(priority) {
     if (priority === "high") return `<span class="backlog-prio prio-high">${txt("高", "High")}</span>`;
     if (priority === "low") return `<span class="backlog-prio prio-low">${txt("低", "Low")}</span>`;
@@ -494,9 +503,9 @@ window.VibeBacklog = (function () {
 
   function renderCategoryBadge(category) {
     if (category === "app") {
-      return `<span class="backlog-cat-badge cat-app">📱 ${txt("应用", "App")}</span>`;
+      return `<span class="backlog-cat-badge cat-app">${ico("smartphone", 11)} ${txt("应用", "App")}</span>`;
     }
-    return `<span class="backlog-cat-badge cat-feature">⚙️ ${txt("功能", "Feature")}</span>`;
+    return `<span class="backlog-cat-badge cat-feature">${ico("settings", 11)} ${txt("功能", "Feature")}</span>`;
   }
 
   function renderItemEditCard(item) {
@@ -515,8 +524,8 @@ window.VibeBacklog = (function () {
         <input type="text" class="backlog-input backlog-edit-title" value="${esc(d.title)}" placeholder="${txt("事项标题...", "Item title...")}" />
         <div class="backlog-edit-row">
           <select class="backlog-select backlog-edit-category">
-            <option value="feature" ${d.category === "feature" ? "selected" : ""}>⚙️ ${txt("功能", "Feature")}</option>
-            <option value="app" ${d.category === "app" ? "selected" : ""}>📱 ${txt("应用", "App")}</option>
+            <option value="feature" ${d.category === "feature" ? "selected" : ""}>${txt("功能", "Feature")}</option>
+            <option value="app" ${d.category === "app" ? "selected" : ""}>${txt("应用", "App")}</option>
           </select>
           <select class="backlog-select backlog-edit-priority">
             <option value="high" ${d.priority === "high" ? "selected" : ""}>${txt("高优先", "High")}</option>
@@ -532,7 +541,7 @@ window.VibeBacklog = (function () {
         <textarea class="backlog-textarea backlog-edit-notes" rows="3" placeholder="${txt("补充思路、需求细节或验收要点...", "Notes, scope, or acceptance details...")}">${esc(d.notes)}</textarea>
         <div class="backlog-edit-link-row">
           <input type="text" class="backlog-input backlog-edit-linked" value="${esc(d.linked_file)}" placeholder="${txt("关联文件相对路径（可选）", "Linked relative file (optional)")}" />
-          ${curFile ? `<button type="button" class="btn btn-xs backlog-edit-attach-cur" title="${esc(curFile)}">📎 ${txt("当前", "Current")}</button>` : ""}
+          ${curFile ? `<button type="button" class="btn btn-xs backlog-edit-attach-cur" title="${esc(curFile)}">${ico("paperclip", 12)} ${txt("当前", "Current")}</button>` : ""}
         </div>
         <input type="text" class="backlog-input backlog-edit-tags" value="${esc(d.tags)}" placeholder="${txt("标签（逗号分隔，如 cjs, 可读性）", "Tags (comma-separated)")}" />
         <div class="backlog-edit-actions">
@@ -555,7 +564,7 @@ window.VibeBacklog = (function () {
       ? `<div class="backlog-card-notes" title="${esc(item.notes)}">${esc(item.notes)}</div>`
       : "";
     const linkedHtml = item.linked_file
-      ? `<button type="button" class="backlog-file-chip" data-open-file="${esc(item.linked_file)}" title="${txt("点击打开关联文件", "Click to open linked file")}">📄 ${esc(item.linked_file)}</button>`
+      ? `<button type="button" class="backlog-file-chip" data-open-file="${esc(item.linked_file)}" title="${txt("点击打开关联文件", "Click to open linked file")}">${ico("file-code", 11)} ${esc(item.linked_file)}</button>`
       : "";
     const tagsHtml =
       item.tags && item.tags.length
@@ -582,13 +591,13 @@ window.VibeBacklog = (function () {
         ${notesHtml}
         ${linkedHtml || tagsHtml ? `<div class="backlog-card-extras">${linkedHtml}${tagsHtml}</div>` : ""}
         <div class="backlog-card-actions">
-          <button type="button" class="backlog-icon-btn" data-action="edit" title="${txt("编辑详情", "Edit")}">✏️ ${isCompact ? "" : txt("编辑", "Edit")}</button>
-          <button type="button" class="backlog-icon-btn" data-action="send-lab" title="${txt("将该事项送入「🧪 协作 Lab」任务说明", "Send to Collab Lab task brief")}">🧪 ${isCompact ? "" : "Lab"}</button>
-          <button type="button" class="backlog-icon-btn" data-action="copy-prompt" title="${txt("复制为 AI 任务 Prompt", "Copy as AI Prompt")}">📋 ${isCompact ? "" : "Prompt"}</button>
+          <button type="button" class="backlog-icon-btn" data-action="edit" title="${txt("编辑详情", "Edit")}">${ico("edit", 12)} ${isCompact ? "" : `<span>${txt("编辑", "Edit")}</span>`}</button>
+          <button type="button" class="backlog-icon-btn" data-action="send-lab" title="${txt("将该事项送入协作 Lab 任务说明", "Send to Collab Lab task brief")}">${ico("flask", 12)} ${isCompact ? "" : "<span>Lab</span>"}</button>
+          <button type="button" class="backlog-icon-btn" data-action="copy-prompt" title="${txt("复制为 AI 任务 Prompt", "Copy as AI Prompt")}">${ico("copy", 12)} ${isCompact ? "" : "<span>Prompt</span>"}</button>
           <span class="backlog-actions-spacer"></span>
-          <button type="button" class="backlog-icon-btn" data-action="move-up" title="${txt("上移", "Move up")}">↑</button>
-          <button type="button" class="backlog-icon-btn" data-action="move-down" title="${txt("下移", "Move down")}">↓</button>
-          <button type="button" class="backlog-icon-btn danger" data-action="delete" title="${txt("删除", "Delete")}">✕</button>
+          <button type="button" class="backlog-icon-btn backlog-icon-only" data-action="move-up" title="${txt("上移", "Move up")}" aria-label="Move up">${ico("arrow-up", 12)}</button>
+          <button type="button" class="backlog-icon-btn backlog-icon-only" data-action="move-down" title="${txt("下移", "Move down")}" aria-label="Move down">${ico("arrow-down", 12)}</button>
+          <button type="button" class="backlog-icon-btn backlog-icon-only danger" data-action="delete" title="${txt("删除", "Delete")}" aria-label="Delete">${ico("x", 12)}</button>
         </div>
       </article>
     `;
@@ -624,54 +633,38 @@ window.VibeBacklog = (function () {
     const root = document.getElementById("backlog-panel-root");
     if (!root) return;
 
-    const isSplit = state.layoutMode === "split";
+    const isSplit = false;
     const curFile = getCurrentFile();
     const s = state.summary;
-    const panelTitle = isSplit ? txt("📱 待定应用", "📱 Pending Apps") : txt("📌 待定事项", "📌 Pending Backlog");
-    const badgeCount = isSplit ? s.active_by_category.app : s.active;
-    const addPlaceholder = isSplit
-      ? txt("为本文件夹添加待定应用（回车添加）...", "Add a planned app for this folder (Enter)...")
-      : txt("记录本文件夹未来要加的功能或应用（回车添加）...", "Add a future feature or app (press Enter)...");
+    const badgeCount = s.active;
+    const addPlaceholder = txt("记录本文件夹未来要加的功能或应用（回车添加）...", "Add a future feature or app (press Enter)...");
 
-    const categoryPickerHtml = isSplit
-      ? `<span class="backlog-cat-badge cat-app">📱 ${txt("应用", "App")}</span>`
-      : `
-        <div class="backlog-cat-toggle">
-          <button type="button" class="backlog-cat-opt ${state.draft.category === "feature" ? "active" : ""}" data-draft-cat="feature">⚙️ ${txt("功能", "Feature")}</button>
-          <button type="button" class="backlog-cat-opt ${state.draft.category === "app" ? "active" : ""}" data-draft-cat="app">📱 ${txt("应用", "App")}</button>
-        </div>
-      `;
+    const categoryPickerHtml = `
+      <div class="backlog-cat-toggle">
+        <button type="button" class="backlog-cat-opt ${state.draft.category === "feature" ? "active" : ""}" data-draft-cat="feature">${ico("settings", 11)} ${txt("功能", "Feature")}</button>
+        <button type="button" class="backlog-cat-opt ${state.draft.category === "app" ? "active" : ""}" data-draft-cat="app">${ico("smartphone", 11)} ${txt("应用", "App")}</button>
+      </div>
+    `;
 
-    const filterTabsHtml = isSplit
-      ? ""
-      : `
-        <div class="backlog-filter-tabs">
-          <button type="button" class="backlog-ftab ${state.filterCategory === "all" ? "active" : ""}" data-filter-cat="all">
-            ${txt("全部", "All")} <span class="backlog-ftab-cnt">${s.total}</span>
-          </button>
-          <button type="button" class="backlog-ftab ${state.filterCategory === "feature" ? "active" : ""}" data-filter-cat="feature">
-            ⚙️ ${txt("功能", "Feat")} <span class="backlog-ftab-cnt">${s.by_category.feature}</span>
-          </button>
-          <button type="button" class="backlog-ftab ${state.filterCategory === "app" ? "active" : ""}" data-filter-cat="app">
-            📱 ${txt("应用", "App")} <span class="backlog-ftab-cnt">${s.by_category.app}</span>
-          </button>
-        </div>
-      `;
+    const filterTabsHtml = `
+      <div class="backlog-filter-tabs">
+        <button type="button" class="backlog-ftab ${state.filterCategory === "all" ? "active" : ""}" data-filter-cat="all">
+          ${txt("全部", "All")} <span class="backlog-ftab-cnt">${s.total}</span>
+        </button>
+        <button type="button" class="backlog-ftab ${state.filterCategory === "feature" ? "active" : ""}" data-filter-cat="feature">
+          ${ico("settings", 11)} ${txt("功能", "Feat")} <span class="backlog-ftab-cnt">${s.by_category.feature}</span>
+        </button>
+        <button type="button" class="backlog-ftab ${state.filterCategory === "app" ? "active" : ""}" data-filter-cat="app">
+          ${ico("smartphone", 11)} ${txt("应用", "App")} <span class="backlog-ftab-cnt">${s.by_category.app}</span>
+        </button>
+      </div>
+    `;
 
     root.innerHTML = `
       <div class="backlog-header">
-        <div class="backlog-header-top">
-          <div class="backlog-title-wrap">
-            <span class="backlog-title">${panelTitle}</span>
-            <span class="sidebar-count-pill">${badgeCount} ${txt("待办", "open")}</span>
-          </div>
-          <div class="backlog-header-controls">
-            ${renderDockSwitcher()}
-            <button type="button" id="backlog-btn-close" class="backlog-close-btn" title="${txt("收起侧边栏", "Collapse sidebar")}">✕</button>
-          </div>
-        </div>
         <div class="backlog-folder-bar" title="${esc(state.workspacePath || "")}\n${txt("存储位置：", "Stored at: ")}${esc(state.storageDisplay)}">
-          <span class="backlog-folder-pill">📁 ${esc(state.workspaceName || txt("当前文件夹", "Workspace"))}</span>
+          <span class="backlog-folder-pill">${ico("folder", 12)} ${esc(state.workspaceName || txt("当前文件夹", "Workspace"))}</span>
+          <span class="sidebar-count-pill">${badgeCount} ${txt("待办", "open")}</span>
           <span class="backlog-storage-pill">${esc(state.storageDisplay)}</span>
         </div>
       </div>
@@ -694,14 +687,14 @@ window.VibeBacklog = (function () {
             <option value="medium" ${state.draft.priority === "medium" ? "selected" : ""}>${txt("中", "Med")}</option>
             <option value="low" ${state.draft.priority === "low" ? "selected" : ""}>${txt("低", "Low")}</option>
           </select>
-          <button type="button" id="backlog-btn-more" class="btn btn-xs ${state.composerExpanded ? "active" : ""}" title="${txt("展开备注、标签与关联文件", "Notes, tags & linked file")}">${state.composerExpanded ? "▴" : "▾"}</button>
-          <button type="submit" class="btn btn-xs btn-primary">+ ${txt("添加", "Add")}</button>
+          <button type="button" id="backlog-btn-more" class="btn btn-xs ${state.composerExpanded ? "active" : ""}" title="${txt("展开备注、标签与关联文件", "Notes, tags & linked file")}" aria-label="${txt("更多字段", "More fields")}">${ico(state.composerExpanded ? "chevron-up" : "chevron-down", 12)}</button>
+          <button type="submit" class="btn btn-xs btn-primary">${ico("plus", 12)} ${txt("添加", "Add")}</button>
         </div>
         <div id="backlog-composer-extra" class="backlog-composer-extra ${state.composerExpanded ? "" : "hidden"}">
           <textarea id="backlog-add-notes" class="backlog-textarea" rows="2" placeholder="${txt("补充备注或实现想法（⌘/Ctrl + Enter 提交）...", "Optional notes or implementation ideas...")}">${esc(state.draft.notes)}</textarea>
           <div class="backlog-edit-link-row">
             <input id="backlog-add-linked" type="text" class="backlog-input" value="${esc(state.draft.linked_file)}" placeholder="${txt("关联文件路径（可选）", "Linked file path (optional)")}" />
-            ${curFile ? `<button type="button" id="backlog-attach-current" class="btn btn-xs" title="${esc(curFile)}">📎 ${txt("当前文件", "Current")}</button>` : ""}
+            ${curFile ? `<button type="button" id="backlog-attach-current" class="btn btn-xs" title="${esc(curFile)}">${ico("paperclip", 12)} ${txt("当前文件", "Current")}</button>` : ""}
           </div>
           <input id="backlog-add-tags" type="text" class="backlog-input" value="${esc(state.draft.tags)}" placeholder="${txt("标签，逗号分隔（如 cjs, 解析器）", "Tags, comma-separated")}" />
         </div>
@@ -717,7 +710,10 @@ window.VibeBacklog = (function () {
             <option value="in_progress" ${state.filterStatus === "in_progress" ? "selected" : ""}>${txt("进行中", "Doing")} (${s.in_progress})</option>
             <option value="done" ${state.filterStatus === "done" ? "selected" : ""}>${txt("已完成", "Done")} (${s.done})</option>
           </select>
-          <input id="backlog-search-input" type="text" class="backlog-search-input" value="${esc(state.searchQuery)}" placeholder="🔍 ${txt("搜索...", "Filter...")}" autocomplete="off" />
+          <div class="search-input-wrap backlog-search-wrap">
+            <span class="search-input-ico">${ico("search", 12)}</span>
+            <input id="backlog-search-input" type="text" class="backlog-search-input" value="${esc(state.searchQuery)}" placeholder="${txt("搜索事项...", "Filter items...")}" autocomplete="off" />
+          </div>
         </div>
       </div>
 
@@ -726,8 +722,8 @@ window.VibeBacklog = (function () {
       </div>
 
       <div class="backlog-footer">
-        <button type="button" id="backlog-btn-export" class="btn btn-xs" title="${txt("将当前文件夹的待定事项复制为 Markdown 清单", "Copy folder backlog as Markdown checklist")}">📤 ${txt("复制清单", "Copy MD")}</button>
-        ${s.done > 0 ? `<button type="button" id="backlog-btn-clear-done" class="btn btn-xs" title="${txt("清理所有已完成事项", "Clear completed items")}">🧹 ${txt("清已完成", "Clear Done")} (${s.done})</button>` : ""}
+        <button type="button" id="backlog-btn-export" class="btn btn-xs" title="${txt("将当前文件夹的待定事项复制为 Markdown 清单", "Copy folder backlog as Markdown checklist")}">${ico("copy", 12)} ${txt("复制清单", "Copy MD")}</button>
+        ${s.done > 0 ? `<button type="button" id="backlog-btn-clear-done" class="btn btn-xs" title="${txt("清理所有已完成事项", "Clear completed items")}">${ico("trash", 12)} ${txt("清已完成", "Clear Done")} (${s.done})</button>` : ""}
       </div>
     `;
 
@@ -1185,12 +1181,13 @@ window.VibeBacklog = (function () {
     if (state.bound) return;
     state.bound = true;
 
-    const topbarBtn = document.getElementById("btn-toggle-backlog");
-    if (topbarBtn) {
-      topbarBtn.addEventListener("click", () => toggleCollapsed());
+    if (!window.VibeLayout) {
+      const topbarBtn = document.getElementById("btn-toggle-backlog");
+      if (topbarBtn) {
+        topbarBtn.addEventListener("click", () => toggleCollapsed());
+      }
+      initResizeHandle();
     }
-
-    initResizeHandle();
     applyLayoutToDom();
 
     window.addEventListener("vibedoc:workspace-changed", () => {
@@ -1217,9 +1214,13 @@ window.VibeBacklog = (function () {
     loadBacklog,
     setLayoutMode,
     toggleCollapsed,
+    renderEmbedded: () => {
+      applyLayoutToDom();
+      render();
+    },
     getState: () => ({
-      layoutMode: state.layoutMode,
-      collapsed: state.collapsed,
+      layoutMode: "right",
+      collapsed: window.VibeLayout ? !(window.VibeLayout.getState().rightOpen && window.VibeLayout.getState().rightTab === "backlog") : state.collapsed,
       workspaceName: state.workspaceName,
       summary: state.summary,
       items: state.items,

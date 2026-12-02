@@ -9,6 +9,32 @@
  */
 
 window.VibeCollabLab = (function () {
+  function ico(name, size) {
+    return window.VibeIcons ? window.VibeIcons.svg(name, { size: size || 13 }) : "";
+  }
+
+  function renderDiffLineRow(dl, escFn) {
+    const raw = String((dl && dl.text) || "");
+    let gutter = " ";
+    let code = raw;
+    if (dl.type === "add" && raw.startsWith("+")) {
+      gutter = "+";
+      code = raw.slice(1);
+    } else if (dl.type === "del" && raw.startsWith("-")) {
+      gutter = "−";
+      code = raw.slice(1);
+    } else if (dl.type === "ctx" && raw.startsWith(" ")) {
+      gutter = " ";
+      code = raw.slice(1);
+    } else if (dl.type === "hunk") {
+      gutter = "···";
+    }
+    const lockFlag = dl.in_lock
+      ? `<span class="lab-diff-lock-flag">${ico("lock", 10)} LOCK</span>`
+      : "";
+    return `<div class="lab-diff-line diff-${dl.type} ${dl.in_lock ? "diff-in-lock" : ""}"><span class="lab-diff-gutter" aria-hidden="true">${gutter}</span><span class="lab-diff-code">${escFn(code)}</span>${lockFlag}</div>`;
+  }
+
   const state = {
     active: false,
     compileMode: "hard",
@@ -458,6 +484,7 @@ window.VibeCollabLab = (function () {
           expected_content: prevRaw,
           expected_workspace: host.workspaceProfile && host.workspaceProfile.path,
           auto_restore_locks: false,
+          confirmed: true,
         }),
       });
       const out = await res.json();
@@ -467,7 +494,7 @@ window.VibeCollabLab = (function () {
           text:
             out.error === "document_conflict"
               ? txt("原文件已发生变化，请刷新后再审查合并。", "File changed externally; refresh before merging.")
-              : txt("服务端门禁拒绝写入，请检查违规项。", "Server guardrail blocked write."),
+              : out.error || txt("服务端统一审查门禁拒绝写入，请检查违规项或越界改动。", "Unified review gate blocked write."),
         };
         if (out.review) state.review = out.review;
         return;
@@ -728,8 +755,12 @@ window.VibeCollabLab = (function () {
           "";
         if (focusHash && state.lastSyncedFileHashes[openFile] && state.lastSyncedFileHashes[openFile] !== focusHash) {
           state.lastSyncedFileHashes[openFile] = focusHash;
-          if (window.VibeDocHost && !window.VibeDocHost.hasUnsavedDraft()) {
-            await window.VibeDocHost.reloadCurrentDocument();
+          if (window.VibeDocHost) {
+            if (!window.VibeDocHost.hasUnsavedDraft()) {
+              await window.VibeDocHost.reloadCurrentDocument();
+            } else if (window.VibeDocHost.notifyExternalChange) {
+              window.VibeDocHost.notifyExternalChange(openFile, { source: "watcher_post_hoc", newHash: focusHash });
+            }
           }
           if (state.active) {
             await refreshCompilePacket(false);
@@ -739,16 +770,16 @@ window.VibeCollabLab = (function () {
         }
       }
 
-      // 新外部编辑到达时记录入审计时间线
+      // 新外部落盘变化到达时记录入审计时间线（诚实标注来源未确认，未阻止落盘）
       if (isBackgroundTick && data.total_steps > prevSteps && data.event_feed && data.event_feed[0]) {
         const ev = data.event_feed[0];
-        if (ev.source === "external_ai") {
+        if (ev.source === "external_unknown" || ev.source === "external_ai") {
           pushAudit({
             kind: ev.verdict === "PASS" ? "pass" : ev.verdict === "WARN" ? "warn" : "block",
             file: ev.path,
             summary: txt(
-              `捕获外部 AI 编辑 v${ev.step_num} (${ev.verdict} · +${ev.step_added}/-${ev.step_removed})`,
-              `Captured external AI edit v${ev.step_num} (${ev.verdict} · +${ev.step_added}/-${ev.step_removed})`
+              `观测到外部文件变化（来源未确认，未阻止落盘）v${ev.step_num} (${ev.verdict} · +${ev.step_added}/-${ev.step_removed})`,
+              `Observed external file change (unconfirmed actor, post-hoc) v${ev.step_num} (${ev.verdict} · +${ev.step_added}/-${ev.step_removed})`
             ),
           });
         }
@@ -954,8 +985,8 @@ window.VibeCollabLab = (function () {
           .join("")
       : `<div class="lab-empty">${
           isActive
-            ? txt("🟢 正在监听整个工作区… 用 Codex / Claude Code / Cursor 修改任意文件后，将在此实时显示改动卡片与门禁状态。", "🟢 Watching workspace… Edit any file in Codex / Claude Code / Cursor to see live cards and guardrail status here.")
-            : txt("点击右上角「📡 锁定基线并开启监听」后，即可实时旁观 Codex 等外部应用如何一步步编辑你的文件。", "Click 'Lock Baseline & Start Watch' to observe Codex or any external AI editing your files step-by-step.")
+            ? txt("正在监听整个工作区… 用 Codex / Claude Code / Cursor 修改任意文件后，将在此实时显示改动卡片与门禁状态。", "Watching workspace… Edit any file in Codex / Claude Code / Cursor to see live cards and guardrail status here.")
+            : txt("点击「锁定基线并开启监听」后，即可实时旁观 Codex 等外部应用如何一步步编辑你的文件。", "Click 'Lock Baseline & Start Watch' to observe Codex or any external AI editing your files step-by-step.")
         }</div>`;
 
     let inspectorHtml = "";
@@ -984,10 +1015,7 @@ window.VibeCollabLab = (function () {
           .join("");
         const diffHtml = (activeStepObj.step_diff_lines || [])
           .slice(0, 220)
-          .map((dl) => {
-            const lockFlag = dl.in_lock ? `<span class="lab-diff-lock-flag">🔒 LOCK</span>` : "";
-            return `<div class="lab-diff-line diff-${dl.type} ${dl.in_lock ? "diff-in-lock" : ""}">${lockFlag}<span>${esc(dl.text)}</span></div>`;
-          })
+          .map((dl) => renderDiffLineRow(dl, esc))
           .join("");
         bodyViewHtml = `
           <div class="lab-step-detail-meta">
@@ -1056,7 +1084,8 @@ window.VibeCollabLab = (function () {
           <div>
             <h3 class="lab-card-title">
               <span class="lab-live-dot ${isActive ? "is-live" : ""}"></span>
-              ${txt("📡 外部 AI 实时盯盘 & 编辑轨迹回放 (Codex / Claude Code / Cursor / Antigravity)", "📡 Live External-AI Watch & Edit Replay (Codex / Claude Code / Cursor)")}
+              ${ico("radio", 14)}
+              <span>${txt("外部 AI 实时盯盘 & 编辑轨迹回放", "Live External-AI Watch & Edit Replay")}</span>
             </h3>
             <p class="lab-card-desc">${
               isActive
@@ -1065,19 +1094,19 @@ window.VibeCollabLab = (function () {
                     `Watching (since ${w.started_str}) · ${w.tracked_files_count} tracked · ${w.changed_files_count} changed · ${w.total_steps} edit step(s)`
                   )
                 : txt(
-                    "锁定全工作区基线 v0 后开启监听，把协作指令发给 Codex 等外部应用，即可实时看它动了哪些文件与语义块，并支持手术式仅还原 LOCK 或按步回退。",
-                    "Lock workspace baseline v0, send the handoff prompt to Codex or any external AI, and watch every file/block edit live with surgical LOCK restore & step revert."
+                    "锁定全工作区基线 v0 后开启监听，把协作指令发给 Codex / Claude Code / Cursor，即可实时查看每个文件与语义块改动，支持手术式还原 LOCK 或按步回退。",
+                    "Lock workspace baseline v0, send the handoff prompt to Codex / Claude Code / Cursor, and watch every edit live with surgical LOCK restore & step revert."
                   )
             }</p>
           </div>
           <div class="lab-sim-group">
             ${
               isActive
-                ? `<button id="lab-btn-watch-stop" class="btn btn-xs">${txt("⏸ 暂停监听", "⏸ Pause Watch")}</button>
-                   <button id="lab-btn-watch-start" class="btn btn-xs">${txt("📸 重设全区基线", "📸 Reset Baseline")}</button>`
-                : `<button id="lab-btn-watch-start" class="btn btn-xs btn-primary">${txt("📡 锁定基线并开启监听", "📡 Lock Baseline & Start Watch")}</button>`
+                ? `<button id="lab-btn-watch-stop" class="btn btn-xs">${ico("square", 11)} ${txt("暂停监听", "Pause Watch")}</button>
+                   <button id="lab-btn-watch-start" class="btn btn-xs">${ico("refresh-cw", 11)} ${txt("重设基线", "Reset Baseline")}</button>`
+                : `<button id="lab-btn-watch-start" class="btn btn-xs btn-primary">${ico("radio", 12)} ${txt("锁定基线并开启监听", "Lock Baseline & Watch")}</button>`
             }
-            <button id="lab-btn-copy-codex" class="btn btn-xs">${txt("📋 复制 Codex 协作指令", "📋 Copy Codex Prompt")}</button>
+            <button id="lab-btn-copy-codex" class="btn btn-xs">${ico("copy", 12)} ${txt("复制 Codex 协作指令", "Copy Codex Prompt")}</button>
           </div>
         </div>
 
@@ -1884,62 +1913,71 @@ window.VibeCollabLab = (function () {
   function renderReviewReport(rev) {
     if (!rev) return "";
     const verdictCls = rev.verdict === "PASS" ? "verdict-pass" : rev.verdict === "WARN" ? "verdict-warn" : "verdict-block";
+    const verdictIcon =
+      rev.verdict === "PASS"
+        ? ico("check-circle", 15)
+        : rev.verdict === "WARN"
+        ? ico("alert-triangle", 15)
+        : ico("x-circle", 15);
     const verdictTitle =
       rev.verdict === "PASS"
-        ? txt("✅ 门禁通过 (PASS) — 全部约束与保护区完好，可安全批准合并", "✅ PASS — All guardrails satisfied, ready to merge")
+        ? txt("门禁通过 (PASS) — 全部约束与保护区完好，可安全批准合并", "PASS — All guardrails satisfied, ready to merge")
         : rev.verdict === "WARN"
-        ? txt("⚠️ 提醒确认 (WARN) — 无红线违规，但存在范围或改动提醒", "⚠️ WARN — No hard violations, review warnings before merge")
-        : txt("🚫 门禁拦截 (BLOCK) — 检测到保护区被改、折叠未还原或红线违规", "🚫 BLOCKED — Tampered/stubbed LOCK or constraint violation detected");
+        ? txt("提醒确认 (WARN) — 无红线违规，但存在范围或改动提醒", "WARN — No hard violations, review warnings before merge")
+        : txt("门禁拦截 (BLOCK) — 检测到保护区被改、折叠未还原或红线违规", "BLOCKED — Tampered/stubbed LOCK or constraint violation detected");
 
     const lockRows = (rev.lock_details || [])
       .map((ld) => {
         const stCls = ld.status === "PRESERVED" ? "st-pass" : ld.status === "STUBBED" ? "st-warn" : "st-fail";
+        const stIco =
+          ld.status === "PRESERVED"
+            ? ico("check-circle", 11)
+            : ld.status === "STUBBED"
+            ? ico("layers", 11)
+            : ico("alert-circle", 11);
         const stText =
           ld.status === "PRESERVED"
-            ? txt("✅ 完好", "✅ PRESERVED")
+            ? txt("完好", "PRESERVED")
             : ld.status === "STUBBED"
-            ? txt("🧩 硬折叠桩 (可还原)", "🧩 STUBBED")
+            ? txt("硬折叠桩 (可还原)", "STUBBED")
             : ld.status === "TAMPERED"
-            ? txt("🚨 已篡改", "🚨 TAMPERED")
-            : txt("🚨 已丢失", "🚨 MISSING");
+            ? txt("已篡改", "TAMPERED")
+            : txt("已丢失", "MISSING");
         return `
           <div class="lab-lock-check-row">
-            <span class="lab-st-pill ${stCls}">${stText}</span>
+            <span class="lab-st-pill ${stCls}">${stIco} ${stText}</span>
             <code class="lab-own-sig">${esc(ld.signature)}</code>
-            <span class="lab-hash-cmp">#${esc(ld.original_hash)} → #${esc(ld.candidate_hash)}</span>
+            <span class="lab-hash-cmp">${esc(ld.original_hash)} → ${esc(ld.candidate_hash)}</span>
           </div>
         `;
       })
       .join("");
 
     const violationsHtml = (rev.violations || [])
-      .map((v) => `<div class="lab-alert-item alert-fail">🚫 ${esc(v)}</div>`)
+      .map((v) => `<div class="lab-alert-item alert-fail">${ico("x-circle", 13)} <span>${esc(v)}</span></div>`)
       .join("");
     const warningsHtml = (rev.warnings || [])
-      .map((w) => `<div class="lab-alert-item alert-warn">⚠️ ${esc(w)}</div>`)
+      .map((w) => `<div class="lab-alert-item alert-warn">${ico("alert-triangle", 13)} <span>${esc(w)}</span></div>`)
       .join("");
 
     const diffLinesHtml = (rev.diff_lines || [])
       .slice(0, 260)
-      .map((dl) => {
-        const lockFlag = dl.in_lock ? `<span class="lab-diff-lock-flag">🔒 LOCK</span>` : "";
-        return `<div class="lab-diff-line diff-${dl.type} ${dl.in_lock ? "diff-in-lock" : ""}">${lockFlag}<span>${esc(dl.text)}</span></div>`;
-      })
+      .map((dl) => renderDiffLineRow(dl, esc))
       .join("");
 
     return `
       <div class="lab-review-report">
         <div class="lab-verdict-bar ${verdictCls}">
-          <strong>${verdictTitle}</strong>
-          <span class="lab-diff-summary-pill">+${rev.diff_stats.added} / -${rev.diff_stats.removed}</span>
+          <div class="lab-verdict-title">${verdictIcon}<strong>${verdictTitle}</strong></div>
+          <span class="lab-diff-summary-pill"><span class="diff-stat-add">+${rev.diff_stats.added}</span> <span class="diff-stat-sep">/</span> <span class="diff-stat-del">−${rev.diff_stats.removed}</span></span>
         </div>
 
         <div class="lab-gate-chips">
-          <span class="lab-gate-chip ${rev.lock_preserved ? "st-pass" : "st-fail"}">🔒 LOCK: ${rev.lock_preserved ? "OK" : txt("未通过", "FAIL")}</span>
-          <span class="lab-gate-chip ${rev.constraint_passed ? "st-pass" : "st-fail"}">🛡️ CONSTRAINT: ${rev.constraint_passed ? "OK" : txt("违规", "FAIL")}</span>
-          <span class="lab-gate-chip ${rev.syntax_ok ? "st-pass" : "st-fail"}">⚙️ ${txt("语法", "Syntax")}: ${rev.syntax_ok ? "OK" : "ERR"}</span>
-          <span class="lab-gate-chip ${rev.edit_modified ? "st-pass" : "st-warn"}">✏️ EDIT: ${rev.edit_modified ? txt("已演进", "Edited") : txt("无改动", "Unchanged")}</span>
-          <span class="lab-gate-chip ${rev.scope_clean ? "st-pass" : "st-warn"}">🧭 Scope: ${rev.scope_clean ? txt("无越界", "Clean") : txt("有漂移", "Drift")}</span>
+          <span class="lab-gate-chip ${rev.lock_preserved ? "st-pass" : "st-fail"}">${ico("lock", 11)} LOCK: ${rev.lock_preserved ? "OK" : txt("未通过", "FAIL")}</span>
+          <span class="lab-gate-chip ${rev.constraint_passed ? "st-pass" : "st-fail"}">${ico("shield", 11)} CONSTRAINT: ${rev.constraint_passed ? "OK" : txt("违规", "FAIL")}</span>
+          <span class="lab-gate-chip ${rev.syntax_ok ? "st-pass" : "st-fail"}">${ico("code", 11)} ${txt("语法", "Syntax")}: ${rev.syntax_ok ? "OK" : "ERR"}</span>
+          <span class="lab-gate-chip ${rev.edit_modified ? "st-pass" : "st-warn"}">${ico("edit", 11)} EDIT: ${rev.edit_modified ? txt("已演进", "Edited") : txt("无改动", "Unchanged")}</span>
+          <span class="lab-gate-chip ${rev.scope_clean ? "st-pass" : "st-warn"}">${ico("compass", 11)} Scope: ${rev.scope_clean ? txt("无越界", "Clean") : txt("有漂移", "Drift")}</span>
         </div>
 
         ${lockRows ? `<div class="lab-lock-checks">${lockRows}</div>` : ""}
@@ -1948,8 +1986,12 @@ window.VibeCollabLab = (function () {
 
         <div class="lab-diff-box">
           <div class="lab-diff-head">
-            <span>${txt("📋 行级差异审阅 (Unified Diff)", "📋 Line-Level Unified Diff")}</span>
-            <span>${rev.diff_stats.touches_lock ? txt("🚨 变更触及 LOCK 保护区", "🚨 Touches LOCK region") : txt("未触及 LOCK 行范围", "LOCK ranges untouched")}</span>
+            <span class="lab-diff-head-title">${ico("git-compare", 13)} ${txt("行级差异审阅 (Unified Diff)", "Line-Level Unified Diff")}</span>
+            <span class="lab-diff-head-status ${rev.diff_stats.touches_lock ? "is-danger" : "is-safe"}">${
+              rev.diff_stats.touches_lock
+                ? `${ico("shield-alert", 12)} ${txt("变更触及 LOCK 保护区", "Touches LOCK region")}`
+                : `${ico("shield-check", 12)} ${txt("未触及 LOCK 行范围", "LOCK ranges untouched")}`
+            }</span>
           </div>
           <div class="lab-diff-body">
             ${diffLinesHtml || `<div class="lab-empty">${txt("候选稿与原文档无文本差异", "No textual differences from original file")}</div>`}
@@ -1973,22 +2015,23 @@ window.VibeCollabLab = (function () {
             <p class="lab-card-desc">${txt("粘贴 AI 返回的代码/文档，或用一键模拟器体验：自动核对 LOCK 指纹、红线规则与范围漂移，还原被折叠/篡改的锁区后再由人类最终批准落盘。", "Paste AI output (or run a simulator) to verify LOCK integrity, hard constraints, and scope drift before human-approved merge.")}</p>
           </div>
           <div class="lab-sim-group">
-            <button class="btn btn-xs" data-lab-sim="compliant">${txt("✅ 模拟合规 AI", "✅ Sim Compliant")}</button>
-            <button class="btn btn-xs" data-lab-sim="rogue">${txt("🚨 模拟越权 AI", "🚨 Sim Rogue")}</button>
-            <button class="btn btn-xs" data-lab-sim="hard_roundtrip">${txt("🔄 模拟硬编译回流", "🔄 Sim Hard Roundtrip")}</button>
+            <button class="btn btn-xs" data-lab-sim="compliant">${ico("check-circle", 12)} ${txt("模拟合规 AI", "Sim Compliant")}</button>
+            <button class="btn btn-xs" data-lab-sim="rogue">${ico("shield-alert", 12)} ${txt("模拟越权 AI", "Sim Rogue")}</button>
+            <button class="btn btn-xs" data-lab-sim="hard_roundtrip">${ico("refresh-cw", 12)} ${txt("模拟硬编译回流", "Sim Hard Roundtrip")}</button>
             <button id="lab-btn-clear-cand" class="btn btn-xs">${txt("清空", "Clear")}</button>
           </div>
         </div>
 
-        ${state.simNotice ? `<div class="lab-sim-note">💡 ${esc(state.simNotice)}</div>` : ""}
+        ${state.simNotice ? `<div class="lab-sim-note">${ico("info", 13)} <span>${esc(state.simNotice)}</span></div>` : ""}
 
         <textarea id="lab-candidate-input" class="lab-candidate-textarea" spellcheck="false" placeholder="${txt("在此粘贴 AI 生成的候选完整文档（或点击右上角「模拟 AI」按钮立即体验门禁拦截与一键还原）...", "Paste AI candidate document here, or click a Simulate button above...")}">${esc(state.candidateText)}</textarea>
 
         <div class="lab-review-actions">
-          <button id="lab-btn-review" class="btn btn-primary">${state.loadingReview ? txt("审查中…", "Reviewing…") : txt("🛡️ 运行合规门禁审查", "🛡️ Run Guardrail Review")}</button>
-          <button id="lab-btn-restore-lock" class="btn ${canRestore ? "lab-btn-highlight" : ""}" ${canRestore ? "" : "disabled"}>${txt("🔧 自动还原 LOCK 并复审", "🔧 Auto-Restore LOCK & Re-check")}</button>
-          <button id="lab-btn-apply" class="btn btn-primary lab-btn-approve" ${canApply ? "" : "disabled"}>${state.applying ? txt("合并中…", "Merging…") : txt("✅ 批准并安全写回原文件", "✅ Approve & Safe Merge")}</button>
-          <button id="lab-btn-undo" class="btn" ${canUndo ? "" : "disabled"}>${txt("↩️ 撤销上次合并", "↩️ Undo Last Merge")}</button>
+          <button id="lab-btn-review" class="btn btn-primary">${ico("shield-check", 13)} ${state.loadingReview ? txt("审查中…", "Reviewing…") : txt("运行合规门禁审查", "Run Guardrail Review")}</button>
+          <button id="lab-btn-send-review" class="btn" ${state.candidateText ? "" : "disabled"}>${ico("external-link", 13)} ${txt("送入统一变更审查", "Open in Change Review")}</button>
+          <button id="lab-btn-restore-lock" class="btn ${canRestore ? "lab-btn-highlight" : ""}" ${canRestore ? "" : "disabled"}>${ico("wrench", 13)} ${txt("自动还原 LOCK 并复审", "Auto-Restore LOCK & Re-check")}</button>
+          <button id="lab-btn-apply" class="btn ${canApply ? "lab-btn-approve-ready" : "lab-btn-approve-locked"}" ${canApply ? "" : "disabled"}>${ico("check", 13)} ${state.applying ? txt("合并中…", "Merging…") : txt("批准并安全写回原文件", "Approve & Safe Merge")}</button>
+          <button id="lab-btn-undo" class="btn" ${canUndo ? "" : "disabled"}>${ico("undo", 13)} ${txt("撤销上次合并", "Undo Last Merge")}</button>
         </div>
 
         ${renderReviewReport(rev)}
@@ -2727,7 +2770,7 @@ window.VibeCollabLab = (function () {
       return;
     }
 
-    const langBadge = pkt && pkt.language ? `${pkt.language.icon} ${pkt.language.label}` : "📄 Document";
+    const langBadge = pkt && pkt.language ? pkt.language.label : "Document";
     const bannerHtml = state.statusBanner
       ? `<div class="lab-status-banner banner-${state.statusBanner.kind}">${esc(state.statusBanner.text)}</div>`
       : "";
@@ -2745,9 +2788,9 @@ window.VibeCollabLab = (function () {
           <a href="#lab-sec-audit" class="lab-step-pill">${txt("④ 审计与基准", "4. Audit & Lab")}</a>
         `
       : `
-          <a href="#lab-sec-watch" class="lab-step-pill">${txt("📡 实时盯盘", "📡 Live Watch")}</a>
+          <a href="#lab-sec-watch" class="lab-step-pill">${ico("radio", 11)} ${txt("实时盯盘", "Live Watch")}</a>
           <span class="lab-step-arrow">·</span>
-          <a href="#lab-sec-agent" class="lab-step-pill">${txt("🤖 CLI 直连", "🤖 CLI Runner")}</a>
+          <a href="#lab-sec-agent" class="lab-step-pill">${ico("bot", 11)} ${txt("CLI 直连", "CLI Runner")}</a>
           <span class="lab-step-arrow">→</span>
           <a href="#lab-sec-ownership" class="lab-step-pill">${txt("① 权限分工", "1. Ownership")}</a>
           <span class="lab-step-arrow">→</span>
@@ -2774,7 +2817,7 @@ window.VibeCollabLab = (function () {
         <div class="lab-hero">
           <div class="lab-hero-top">
             <div>
-              <h2 class="lab-hero-title">🧪 ${txt("人机协作实验室", "Human-AI Collaboration Lab")}</h2>
+              <h2 class="lab-hero-title">${ico("flask", 17)} ${txt("人机协作实验室", "Human-AI Collaboration Lab")}</h2>
               <p class="lab-hero-sub">${
                 isMulti
                   ? txt("跨文件多模块协同编排：按模块挑选文件 → 划分契约/只读接口/修改区 → 汇总全局红线与依赖拓扑，一键导出多文件交接包", "Cross-file orchestration: select modules → assign Contract / Read-Only API / Co-Edit roles → compile unified multi-file handoff")
@@ -2783,8 +2826,8 @@ window.VibeCollabLab = (function () {
             </div>
             <div class="lab-hero-meta">
               <div class="lab-scope-switch" role="tablist">
-                <button type="button" class="lab-scope-btn ${!isMulti ? "active" : ""}" data-lab-scope="single">${txt("📄 单文件精细编排", "📄 Single-File")}</button>
-                <button type="button" class="lab-scope-btn ${isMulti ? "active" : ""}" data-lab-scope="multifile">${txt("🗂️ 跨文件多模块编排", "🗂️ Multi-File")}${mfCount ? ` <span class="lab-scope-count">${mfCount}</span>` : ""}</button>
+                <button type="button" class="lab-scope-btn ${!isMulti ? "active" : ""}" data-lab-scope="single">${ico("file-code", 12)} ${txt("单文件编排", "Single-File")}</button>
+                <button type="button" class="lab-scope-btn ${isMulti ? "active" : ""}" data-lab-scope="multifile">${ico("layers", 12)} ${txt("跨文件编排", "Multi-File")}${mfCount ? ` <span class="lab-scope-count">${mfCount}</span>` : ""}</button>
               </div>
               <span class="file-pill">${esc(langBadge)}</span>
               <span class="file-pill">${esc(host.currentFile)}</span>
@@ -3300,6 +3343,22 @@ window.VibeCollabLab = (function () {
 
     const revBtn = root.querySelector("#lab-btn-review");
     if (revBtn) revBtn.addEventListener("click", () => runReview(false));
+
+    const sendRevBtn = root.querySelector("#lab-btn-send-review");
+    if (sendRevBtn) {
+      sendRevBtn.addEventListener("click", () => {
+        const host = getHostState();
+        if (host && host.currentFile && state.candidateText && window.VibeReview && window.VibeReview.openCreateFromCandidate) {
+          window.VibeReview.openCreateFromCandidate({
+            targetPath: host.currentFile,
+            candidateText: state.candidateText,
+            reason: state.taskBrief || txt("来自协作 Lab 候选稿", "Candidate from Collab Lab"),
+            sourceKind: state.simNotice ? "demo_simulator" : "agent_sandbox",
+            isDemo: Boolean(state.simNotice),
+          });
+        }
+      });
+    }
 
     const restoreBtn = root.querySelector("#lab-btn-restore-lock");
     if (restoreBtn) restoreBtn.addEventListener("click", () => runReview(true));

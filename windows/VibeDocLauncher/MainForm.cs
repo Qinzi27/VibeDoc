@@ -46,7 +46,7 @@ namespace VibeDocLauncher
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1280, 820);
             MinimumSize = new Size(860, 560);
-            BackColor = Color.FromArgb(249, 246, 240);
+            BackColor = Color.FromArgb(247, 247, 245);
             AutoScaleMode = AutoScaleMode.Dpi;
             KeyPreview = true;
 
@@ -70,16 +70,16 @@ namespace VibeDocLauncher
             _loadingPanel = new Panel
             {
                 Dock = DockStyle.Fill,
-                BackColor = Color.FromArgb(249, 246, 240)
+                BackColor = Color.FromArgb(247, 247, 245)
             };
 
             _statusLabel = new Label
             {
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Regular),
-                ForeColor = Color.FromArgb(74, 65, 58),
-                Text = "VibeDoc\r\n正在启动本地服务 · Starting local workspace…"
+                Font = new Font("Segoe UI", 11f, FontStyle.Regular),
+                ForeColor = Color.FromArgb(41, 42, 48),
+                Text = "VibeDoc\r\n正在启动本地工作区 · Designed for Human & AI"
             };
 
             _loadingPanel.Controls.Add(_statusLabel);
@@ -381,7 +381,7 @@ namespace VibeDocLauncher
                 _webView = new WebView2
                 {
                     Dock = DockStyle.Fill,
-                    DefaultBackgroundColor = Color.FromArgb(249, 246, 240)
+                    DefaultBackgroundColor = Color.FromArgb(247, 247, 245)
                 };
                 Controls.Add(_webView);
                 _webView.BringToFront();

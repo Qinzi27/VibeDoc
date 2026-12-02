@@ -1,0 +1,344 @@
+/* ============================================================================
+   VibeDoc Design System Tokens & Foundations (ui/tokens.css)
+   "Designed for Human & AI."
+   Single source of truth for colors, typography, spacing, radii, shadows,
+   motion, z-index, accessibility focus rings, and dark/light defaults.
+   ============================================================================ */
+
+:root {
+  /* ---- Typography ---- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Inter",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-serif: "Iowan Old Style", "Source Serif 4", Georgia, "Songti SC", "Noto Serif SC", serif;
+  --font-mono: "JetBrains Mono", "SF Mono", SFMono-Regular, ui-monospace, Menlo, Monaco,
+    Consolas, "Liberation Mono", monospace;
+  --font-heading: var(--font-display);
+  --font-reading: var(--font-sans);
+
+  --font-size-base: 14px;
+  --text-2xs: 10.5px;
+  --text-xs: 11.5px;
+  --text-sm: 12.5px;
+  --text-md: 14.5px;
+  --text-lg: 17px;
+  --text-xl: 21px;
+  --text-2xl: 26px;
+
+  --leading-tight: 1.3;
+  --leading-snug: 1.45;
+  --leading-normal: 1.6;
+  --leading-relaxed: 1.72;
+
+  /* ---- Spacing Scale (4 / 8 / 12 / 16 / 24 / 32 px) ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* ---- Radii ---- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+
+  /* ---- Motion ---- */
+  --dur-fast: 120ms;
+  --dur-base: 175ms;
+  --dur-modal: 210ms;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-decel: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* ---- Z-Index Scale ---- */
+  --z-sticky: 10;
+  --z-resize: 25;
+  --z-edge: 40;
+  --z-floating: 70;
+  --z-topbar: 80;
+  --z-popover: 120;
+  --z-modal: 200;
+  --z-tooltip: 9999;
+
+  /* ---- Default Light Surfaces (VibeDoc Light — prevents FOUC) ---- */
+  --bg-app: #f7f7f5;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --sidebar-bg: #f1f2f0;
+  --topbar-bg: #f7f7f5;
+  --statusbar-bg: #f1f2f0;
+  --bg-muted: #eaeae7;
+  --bg-hover: rgba(41, 42, 48, 0.05);
+  --bg-active: rgba(120, 104, 189, 0.09);
+  --bg-code: #f4f4f2;
+  --border-color: #e2e3e6;
+  --border-subtle: #ebecee;
+  --border-strong: #cdd0d7;
+
+  /* ---- Default Light Typography Colors ---- */
+  --text-main: #292a30;
+  --text-secondary: #565a64;
+  --text-muted: #737780;
+
+  /* ---- Brand Accent (VibeDoc Violet-Indigo) ---- */
+  --accent-primary: #7868bd;
+  --accent-solid: #6c5cb3;
+  --accent-hover: #5e4ea6;
+  --accent-soft: rgba(120, 104, 189, 0.11);
+  --accent-border: rgba(120, 104, 189, 0.32);
+  --text-on-accent: #ffffff;
+  --focus-ring: 0 0 0 2.5px rgba(120, 104, 189, 0.28);
+
+  /* ---- Elevation ---- */
+  --shadow-xs: 0 1px 1px rgba(20, 22, 28, 0.04);
+  --shadow-sm: 0 1px 2px rgba(20, 22, 28, 0.05), 0 0 0 0.5px rgba(20, 22, 28, 0.04);
+  --shadow-md: 0 4px 14px rgba(20, 22, 28, 0.07), 0 1px 3px rgba(20, 22, 28, 0.04);
+  --shadow-lg: 0 18px 46px rgba(20, 22, 28, 0.14), 0 0 0 0.5px rgba(20, 22, 28, 0.06);
+  --shadow-card: 0 3px 12px rgba(20, 22, 28, 0.06);
+  --overlay-bg: rgba(23, 24, 28, 0.38);
+
+  /* ---- Semantic Protocol Tokens (@AI:*) ---- */
+  /* LOCK: Amber */
+  --lock-bg: rgba(217, 119, 6, 0.055);
+  --lock-border: #d97706;
+  --lock-badge: #b45309;
+  --lock-tint: rgba(217, 119, 6, 0.13);
+
+  /* EDIT: Low-saturation Sage/Emerald Green */
+  --edit-bg: rgba(27, 138, 90, 0.055);
+  --edit-border: #1e9260;
+  --edit-badge: #16794f;
+  --edit-tint: rgba(27, 138, 90, 0.13);
+
+  /* SKIP: Neutral Slate Gray */
+  --skip-bg: rgba(115, 119, 128, 0.055);
+  --skip-border: #989da6;
+  --skip-badge: #5f646e;
+  --skip-tint: rgba(115, 119, 128, 0.13);
+
+  /* CONSTRAINT: Brand Violet Purple */
+  --constraint-bg: rgba(120, 104, 189, 0.065);
+  --constraint-border: #7868bd;
+  --constraint-badge: #604fa8;
+  --constraint-tint: rgba(120, 104, 189, 0.14);
+
+  /* CONTEXT: Clear Architectural Blue */
+  --context-bg: rgba(45, 111, 212, 0.055);
+  --context-border: #3b7be0;
+  --context-badge: #2563c7;
+  --context-tint: rgba(45, 111, 212, 0.12);
+
+  /* ---- Semantic Status & Diff Tokens ---- */
+  --status-pass: #16794f;
+  --status-pass-bg: rgba(22, 121, 79, 0.09);
+  --status-pass-border: rgba(22, 121, 79, 0.28);
+  --status-warn: #b45309;
+  --status-warn-bg: rgba(217, 119, 6, 0.09);
+  --status-warn-border: rgba(217, 119, 6, 0.3);
+  --status-fail: #c83349;
+  --status-fail-bg: rgba(200, 51, 73, 0.08);
+  --status-fail-border: rgba(200, 51, 73, 0.28);
+
+  --diff-add-bg: rgba(22, 148, 92, 0.10);
+  --diff-add-gutter: rgba(22, 148, 92, 0.18);
+  --diff-add-text: #146c43;
+  --diff-del-bg: rgba(200, 51, 73, 0.09);
+  --diff-del-gutter: rgba(200, 51, 73, 0.17);
+  --diff-del-text: #b42336;
+  --diff-hunk-bg: rgba(120, 104, 189, 0.07);
+  --diff-hunk-text: #5f50a6;
+
+  /* ---- Code & Language Tokens ---- */
+  --lang-py: #3572a5;
+  --lang-js: #b87914;
+  --lang-js-kw: #9b6510;
+  --lang-ts: #2d6fd4;
+  --lang-jsx: #0e809a;
+  --lang-html: #cf4e2c;
+  --lang-css: #7868bd;
+  --lang-sh: #1b8a5a;
+  --lang-go: #0891b2;
+  --lang-rust: #c24b31;
+  --lang-c: #52606d;
+  --lang-cpp: #be3b66;
+  --lang-java: #a56a1d;
+  --lang-cs: #227a45;
+  --lang-swift: #d85235;
+  --lang-kotlin: #7855db;
+  --lang-r: #2f6ab8;
+  --lang-sql: #b87314;
+  --lang-julia: #8b56a8;
+  --lang-lua: #3b74d6;
+  --lang-ruby: #bd3532;
+
+  --code-kw: #6b4fb8;
+  --code-fn: #2662b8;
+  --code-str: #1a7a4f;
+  --code-num: #b45d14;
+  --code-type: #147470;
+  --code-tag: #bd4c28;
+  --code-attr: #7855bd;
+  --code-prop: #2563b8;
+  --code-comment: #7b808c;
+  --mark-bg: rgba(217, 119, 6, 0.16);
+  --important-color: #7868bd;
+  --important-bg: rgba(120, 104, 189, 0.08);
+
+  /* ---- Workspace Shell Geometry ---- */
+  --topbar-height: 44px;
+  --statusbar-height: 26px;
+  --sidebar-width: 268px;
+  --right-panel-width: 344px;
+  --backlog-width: 344px;
+  --canvas-max-width: 960px;
+}
+
+/* Dark-mode safe token defaults for ALL dark themes (including slate-dark & custom dark themes) */
+html[data-vibe-mode="dark"] {
+  --bg-elevated: #2b2d35;
+  --statusbar-bg: #17181c;
+  --bg-hover: rgba(232, 233, 237, 0.06);
+  --bg-active: rgba(147, 133, 213, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --accent-solid: #7564c0;
+  --accent-border: rgba(147, 133, 213, 0.36);
+  --focus-ring: 0 0 0 2.5px rgba(147, 133, 213, 0.34);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.32), 0 0 0 0.5px rgba(255, 255, 255, 0.05);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.38), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.56), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.34);
+
+  --lock-tint: rgba(245, 158, 11, 0.16);
+  --edit-tint: rgba(52, 199, 132, 0.16);
+  --skip-tint: rgba(146, 153, 164, 0.15);
+  --constraint-tint: rgba(147, 133, 213, 0.18);
+  --context-tint: rgba(96, 165, 250, 0.16);
+
+  --status-pass: #54c68e;
+  --status-pass-bg: rgba(84, 198, 142, 0.12);
+  --status-pass-border: rgba(84, 198, 142, 0.3);
+  --status-warn: #ebb04d;
+  --status-warn-bg: rgba(235, 176, 77, 0.12);
+  --status-warn-border: rgba(235, 176, 77, 0.32);
+  --status-fail: #f06d7d;
+  --status-fail-bg: rgba(240, 109, 125, 0.12);
+  --status-fail-border: rgba(240, 109, 125, 0.32);
+
+  --diff-add-bg: rgba(61, 182, 126, 0.13);
+  --diff-add-gutter: rgba(61, 182, 126, 0.24);
+  --diff-add-text: #7ee0ae;
+  --diff-del-bg: rgba(240, 109, 125, 0.13);
+  --diff-del-gutter: rgba(240, 109, 125, 0.24);
+  --diff-del-text: #f79aa5;
+  --diff-hunk-bg: rgba(147, 133, 213, 0.12);
+  --diff-hunk-text: #bfb4ee;
+
+  --lang-py: #76aad8;
+  --lang-js: #e2b052;
+  --lang-js-kw: #ecc06c;
+  --lang-ts: #6ea4f5;
+  --lang-jsx: #52c6dd;
+  --lang-html: #eb7c5e;
+  --lang-css: #b0a3e6;
+  --lang-sh: #54c68e;
+  --lang-go: #53c7df;
+  --lang-rust: #e58068;
+  --lang-c: #9ca8b8;
+  --lang-cpp: #e6789c;
+  --lang-java: #dfa656;
+  --lang-cs: #64c486;
+  --lang-swift: #ef8367;
+  --lang-kotlin: #b499f5;
+  --lang-r: #72a5eb;
+  --lang-sql: #e2b052;
+  --lang-julia: #c397db;
+  --lang-lua: #7aa8f5;
+  --lang-ruby: #ea7874;
+
+  --code-kw: #b5a6eb;
+  --code-fn: #78aef5;
+  --code-str: #6fd19f;
+  --code-num: #ebb062;
+  --code-type: #62cfc7;
+  --code-tag: #eb8563;
+  --code-attr: #baa6ed;
+  --code-prop: #7eb2f7;
+  --code-comment: #7d8592;
+  --mark-bg: rgba(235, 176, 77, 0.24);
+  --important-color: #b0a3e6;
+  --important-bg: rgba(147, 133, 213, 0.12);
+}
+
+/* ---- Crisp Icon Alignment ---- */
+.vibe-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  vertical-align: middle;
+  line-height: 1;
+}
+
+.vibe-ico svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* ---- Native-like Font Rendering & Selection ---- */
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-main);
+}
+
+/* ---- Refined Native Scrollbars ---- */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 26%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-muted) 46%, transparent);
+}
+
+/* ---- Universal Accessible Focus Ring ---- */
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[tabindex="0"]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---- Respect System Reduced Motion ---- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

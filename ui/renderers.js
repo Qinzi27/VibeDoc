@@ -1707,7 +1707,7 @@ window.VibeRendererRegistry = (function () {
     if (out.length === 1 && out[0].includes("md-frontmatter-card")) {
       return out[0];
     }
-    return `<div class="segment-md vibe-editable-module py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑此章节模块 (L${seg.start_line}-${seg.end_line})"><span class="module-edit-pill">✏️ 快速编辑 L${seg.start_line}-${seg.end_line}</span>${out.join("")}</div>`;
+    return `<div class="segment-md vibe-editable-module py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑此章节模块 (L${seg.start_line}-${seg.end_line})"><span class="module-edit-pill">${window.VibeIcons ? window.VibeIcons.svg("edit", { size: 11 }) : ""} L${seg.start_line}-${seg.end_line}</span>${out.join("")}</div>`;
   });
 
   // ---------------------------------------------------------------------------
@@ -1813,7 +1813,7 @@ window.VibeRendererRegistry = (function () {
         blocksHtml.push(`
           <div class="py-header-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑 Python 头文件 (L${seg.start_line}-${seg.end_line})">
             <div class="py-header-top">
-              <span class="ai-badge ai-badge-py">🐍 HEADER</span>
+              <span class="ai-badge ai-badge-py">${window.VibeIcons ? window.VibeIcons.svg("file-code", { size: 11 }) : ""} HEADER</span>
               <span class="py-header-doc">${docTitle}</span>
               ${encodingMeta ? `<span class="py-encoding-pill">${escapeHtml(encodingMeta)}</span>` : ""}
               <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
@@ -1838,13 +1838,15 @@ window.VibeRendererRegistry = (function () {
     if (restLines.length > 0) {
       const sig = seg.signature || restLines.find((l) => l.trim() && !l.trim().startsWith("#")) || "Python Module";
       const purpose = seg.purpose_comment || "";
-      let badgeHtml = `<span class="sh-stage-badge py-badge-def">🐍 MODULE</span>`;
+      const codeIco = window.VibeIcons ? window.VibeIcons.svg("code", { size: 11 }) : "";
+      const playIco = window.VibeIcons ? window.VibeIcons.svg("play", { size: 11 }) : "";
+      let badgeHtml = `<span class="sh-stage-badge py-badge-def">${codeIco} MODULE</span>`;
       if (/\bclass\s+[a-zA-Z_]\w*/.test(sig)) {
-        badgeHtml = `<span class="sh-stage-badge py-badge-class">🐍 CLASS</span>`;
+        badgeHtml = `<span class="sh-stage-badge py-badge-class">${codeIco} CLASS</span>`;
       } else if (/\bdef\s+[a-zA-Z_]\w*/.test(sig)) {
-        badgeHtml = `<span class="sh-stage-badge py-badge-def">🐍 DEF</span>`;
+        badgeHtml = `<span class="sh-stage-badge py-badge-def">${codeIco} DEF</span>`;
       } else if (/^if\s+__name__/.test(sig.trim())) {
-        badgeHtml = `<span class="sh-stage-badge py-badge-main">🚀 MAIN</span>`;
+        badgeHtml = `<span class="sh-stage-badge py-badge-main">${playIco} MAIN</span>`;
       }
 
       blocksHtml.push(`
@@ -1893,6 +1895,7 @@ window.VibeRendererRegistry = (function () {
     [".yaml", { id: "yaml", tag: "YAML", icon: "⚙️", commentLine: "#", commentBlock: null }],
     [".yml", { id: "yaml", tag: "YAML", icon: "⚙️", commentLine: "#", commentBlock: null }],
     [".toml", { id: "toml", tag: "TOML", icon: "⚙️", commentLine: "#", commentBlock: null }],
+    [".csv", { id: "csv", tag: "CSV", icon: "📊", commentLine: "#", commentBlock: null }],
   ]);
 
   function getLanguageMeta(filename) {
@@ -2043,7 +2046,7 @@ window.VibeRendererRegistry = (function () {
         blocksHtml.push(`
           <div class="py-header-card ${accentKey}-header-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑 ${meta.tag} 头文件 (L${seg.start_line}-${seg.end_line})">
             <div class="py-header-top">
-              <span class="ai-badge ai-badge-${accentKey}">${meta.icon} HEADER</span>
+              <span class="ai-badge ai-badge-${accentKey}">${window.VibeIcons ? window.VibeIcons.svg("file-code", { size: 11 }) : ""} HEADER</span>
               <span class="py-header-doc">${docTitle}</span>
               ${moduleMode ? `<span class="py-encoding-pill">${escapeHtml(moduleMode)}</span>` : ""}
               <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
@@ -2093,7 +2096,7 @@ window.VibeRendererRegistry = (function () {
       blocksHtml.push(`
         <div class="sh-stage-card ${accentKey}-module-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑此 ${meta.tag} 模块 (L${seg.start_line}-${seg.end_line})">
           <div class="sh-stage-header ${accentKey}-module-header">
-            <span class="sh-stage-badge ${accentKey}-badge-mod">${meta.icon} ${kindLabel}</span>
+            <span class="sh-stage-badge ${accentKey}-badge-mod">${window.VibeIcons ? window.VibeIcons.svg("code", { size: 11 }) : ""} ${kindLabel}</span>
             <code class="sh-func-sig">${escapeHtml(sig)}</code>
             ${purpose && purpose !== sig ? `<span class="sh-stage-title">${escapeHtml(purpose.slice(0, 72))}</span>` : ""}
             <span class="ai-line-tag" style="margin-left:auto;">L${seg.start_line}-${seg.end_line}</span>
@@ -2616,7 +2619,24 @@ window.VibeRendererRegistry = (function () {
     });
   }
 
-  registerFormat([".csv", ".tex"], function renderCodeFallback(rawText, seg) {
+  registerFormat([".csv"], function renderCsvTableSegment(rawText, seg) {
+    if (!rawText || !rawText.trim()) return "";
+    const lines = rawText.trim().split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length === 0) return "";
+    const rows = lines.slice(0, 100).map((ln) => ln.split(",").map((cell) => cell.trim()));
+    const header = rows[0] || [];
+    const body = rows.slice(1);
+    const thHtml = header.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
+    const trHtml = body
+      .map((r) => `<tr>${r.map((c) => `<td><code>${escapeHtml(c)}</code></td>`).join("")}</tr>`)
+      .join("");
+    const trunc = lines.length > 100 ? `<div class="panel-desc" style="margin-top:8px;">仅预览前 100 行（共 ${lines.length} 行，只读表视图）</div>` : "";
+    return `<div class="segment-py-wrap csv-table-card" data-seg-id="${seg.id}">
+      <div class="csv-table-wrap"><table class="md-table"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>${trunc}
+    </div>`;
+  });
+
+  registerFormat([".tex"], function renderCodeFallback(rawText, seg) {
     if (!rawText || !rawText.trim()) return "";
     return `<pre class="md-code-block py-interactive-block" data-seg-id="${seg.id}"><code>${escapeHtml(rawText.trim())}</code></pre>`;
   });
@@ -2639,6 +2659,31 @@ window.VibeRendererRegistry = (function () {
     HTML: "🌐",
     CSS: "🎨",
   };
+
+  const TAG_ICON_NAMES = {
+    LOCK: "lock",
+    EDIT: "edit",
+    SKIP: "skip",
+    CONSTRAINT: "shield",
+    CONTEXT: "book-open",
+    PY: "code",
+    JS: "code",
+    TS: "code",
+    TSX: "code",
+    JSX: "code",
+    SH: "terminal",
+    HTML: "globe",
+    CSS: "palette",
+    SECTION: "layers",
+  };
+
+  function renderTagBadgeIcon(tag, size) {
+    const key = TAG_ICON_NAMES[String(tag || "").toUpperCase()] || "tag";
+    if (window.VibeIcons && typeof window.VibeIcons.svg === "function") {
+      return window.VibeIcons.svg(key, { size: size || 11 });
+    }
+    return "";
+  }
 
   function getCommentPrefixForFile(filename, seg) {
     const meta = getLanguageMeta(filename);
@@ -2669,7 +2714,7 @@ window.VibeRendererRegistry = (function () {
     }
   }
 
-  // 1. @AI:LOCK 专属渲染器：微型 LOCK 标记 + 函数名 + 作用注释（紧凑两行结构）
+  // 1. @AI:LOCK 专属渲染器：琥珀色语义标签 + 锁图标 + 函数签名 + 折叠计数 + 作用注释
   registerTagCard("LOCK", function renderLockCard(seg, filename) {
     registerShellAiFuncIfAny(seg, filename);
     const i18n = window.VibeI18n;
@@ -2683,7 +2728,7 @@ window.VibeRendererRegistry = (function () {
     return `
       <div class="ai-card ai-card-lock ${isMd ? "ai-card-md-subtle" : ""}" data-seg-id="${seg.id}" role="button" tabindex="0" title="@AI:LOCK · L${seg.start_line}-${seg.end_line}">
         <div class="ai-compact-row">
-          <span class="ai-badge ai-badge-lock">${TAG_ICONS.LOCK} LOCK</span>
+          <span class="ai-badge ai-badge-lock">${renderTagBadgeIcon("LOCK", 11)} LOCK</span>
           <code class="ai-signature-code">${sig}</code>
           ${hiddenCount > 0 ? `<span class="ai-fold-pill">${foldedText}</span>` : ""}
           <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
@@ -2693,7 +2738,7 @@ window.VibeRendererRegistry = (function () {
     `;
   });
 
-  // 2. @AI:EDIT 专属渲染器：微型 EDIT 标记 + 焦点代码 (支持对 Shell/Python/JS 代码体高亮与悬浮函数提示)
+  // 2. @AI:EDIT 专属渲染器：低饱和绿语义标签 + 编辑图标 + 焦点展开代码
   registerTagCard("EDIT", function renderEditCard(seg, filename) {
     registerShellAiFuncIfAny(seg, filename);
     const sig = escapeHtml(seg.signature || "");
@@ -2714,7 +2759,7 @@ window.VibeRendererRegistry = (function () {
     return `
       <div class="ai-card ai-card-edit ${isMd ? "ai-card-md-subtle" : ""}" data-seg-id="${seg.id}" role="button" tabindex="0" title="@AI:EDIT · L${seg.start_line}-${seg.end_line}">
         <div class="ai-compact-row">
-          <span class="ai-badge ai-badge-edit">${TAG_ICONS.EDIT} EDIT</span>
+          <span class="ai-badge ai-badge-edit">${renderTagBadgeIcon("EDIT", 11)} EDIT</span>
           ${sig ? `<code class="ai-signature-code">${sig}</code>` : ""}
           <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
         </div>
@@ -2724,7 +2769,7 @@ window.VibeRendererRegistry = (function () {
     `;
   });
 
-  // 3. @AI:SKIP 专属渲染器：微型 SKIP 标记 + 单行弱化备注
+  // 3. @AI:SKIP 专属渲染器：中性灰语义标签 + 跳过图标 + 单行弱化备注
   registerTagCard("SKIP", function renderSkipCard(seg, filename) {
     const summary = escapeHtml(seg.signature || seg.purpose_comment || "(SKIP)");
     const isMd = /\.md$/i.test(filename || "") && !seg.in_code_fence;
@@ -2732,7 +2777,7 @@ window.VibeRendererRegistry = (function () {
     return `
       <div class="ai-card ai-card-skip ${isMd ? "ai-card-md-subtle" : ""}" data-seg-id="${seg.id}" role="button" tabindex="0" title="@AI:SKIP · L${seg.start_line}-${seg.end_line}">
         <div class="ai-compact-row">
-          <span class="ai-badge ai-badge-skip">${TAG_ICONS.SKIP} SKIP</span>
+          <span class="ai-badge ai-badge-skip">${renderTagBadgeIcon("SKIP", 11)} SKIP</span>
           <span class="ai-skip-preview">${summary}</span>
           <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
         </div>
@@ -2740,11 +2785,11 @@ window.VibeRendererRegistry = (function () {
     `;
   });
 
-  // 4. @AI:CONSTRAINT 与 @AI:CONTEXT：在 .md 中采用无边框极简行内微标，在 .txt 中保持紧凑规则条
+  // 4. @AI:CONSTRAINT（紫+盾牌）与 @AI:CONTEXT（蓝+上下文）
   function renderRuleOrContextCard(seg, filename) {
     const tag = seg.tag || "CONTEXT";
     const lower = tag.toLowerCase();
-    const icon = TAG_ICONS[tag] || "🏷️";
+    const iconHtml = renderTagBadgeIcon(tag, 11);
     const sig = escapeHtml(seg.signature || "");
     const purpose = escapeHtml(seg.purpose_comment || "");
     const isMd = /\.md$/i.test(filename || "") && !seg.in_code_fence;
@@ -2752,7 +2797,7 @@ window.VibeRendererRegistry = (function () {
     return `
       <div class="ai-card ai-card-${lower} ${isMd ? "ai-card-md-subtle" : ""}" data-seg-id="${seg.id}" role="button" tabindex="0" title="@AI:${tag} · L${seg.start_line}-${seg.end_line}">
         <div class="ai-compact-row">
-          <span class="ai-badge ai-badge-${lower}">${icon} ${tag}</span>
+          <span class="ai-badge ai-badge-${lower}">${iconHtml} ${tag}</span>
           <span class="ai-rule-text">${sig}${purpose ? ` <span class="ai-purpose-inline">· ${purpose}</span>` : ""}</span>
           <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
         </div>
@@ -3363,28 +3408,29 @@ window.VibeRendererRegistry = (function () {
     });
 
     const secBadgeText = i18n ? i18n.t("section_badge") : "章节";
+    const linkIco = window.VibeIcons ? window.VibeIcons.svg("link", { size: 11 }) : "";
 
     const nodeHtmlList = flowchart.nodes.map((node, idx) => {
       const isHeading = node.node_type === "heading";
       const tag = (node.tag || "SECTION").toUpperCase();
       const lowerTag = tag.toLowerCase();
-      const icon = TAG_ICONS[tag] || (isHeading ? "📑" : "🏷️");
+      const iconHtml = renderTagBadgeIcon(isHeading && !TAG_ICON_NAMES[tag] ? "SECTION" : tag, 11);
       const badgeLabel = isHeading ? (tag === "SH" ? "STAGE" : secBadgeText) : tag;
       const calls = callEdgesByFrom[node.id] || [];
       const callBadges = calls
-        .map((c) => `<span class="flow-call-badge" data-ref-path="${escapeHtml(c.to || c.label || "")}" title="Click to open or inspect dependency">🔗 ${escapeHtml(c.label)}</span>`)
+        .map((c) => `<span class="flow-call-badge" data-ref-path="${escapeHtml(c.to || c.label || "")}" title="Click to open or inspect dependency">${linkIco} ${escapeHtml(c.label)}</span>`)
         .join("");
 
       const connector =
         idx < flowchart.nodes.length - 1
-          ? `<div class="flow-connector"><span class="flow-arrow">&darr;</span></div>`
+          ? `<div class="flow-connector" aria-hidden="true"><span class="flow-connector-rail"></span><span class="flow-connector-tip"></span></div>`
           : "";
 
       return `
         <div class="flow-step-wrap">
-          <div class="flow-node flow-node-${lowerTag}" data-seg-id="${node.seg_id}" data-node-type="${node.node_type}" title="L${node.start_line}">
+          <div class="flow-node flow-node-${lowerTag}" data-node-id="${escapeHtml(node.id)}" data-seg-id="${node.seg_id}" data-node-type="${node.node_type}" tabindex="0" title="L${node.start_line}">
             <div class="flow-node-top">
-              <span class="flow-node-badge ai-badge-${lowerTag}">${icon} ${badgeLabel}</span>
+              <span class="flow-node-badge ai-badge-${lowerTag}">${iconHtml} ${badgeLabel}</span>
               <span class="flow-node-line">L${node.start_line}</span>
             </div>
             <div class="flow-node-title">${escapeHtml(node.title)}</div>

@@ -1,7 +1,8 @@
 /**
  * VibeDoc 主题注册与多语言国际化接口 (Theme & I18n Registry API)
- * 1. VibeThemeRegistry: 极简 CSS 变量主题系统，支持安装/切换不同主题
- * 2. VibeI18n: 中/英双语切换与自定义词条扩展接口
+ * 1. VibeI18n: 中/英双语切换与自定义词条扩展接口
+ * 2. VibeThemeRegistry v2: CSS 变量驱动的主题系统，内置 VibeDoc 晴空浅色/曜石深色默认主题，
+ *    完整保留历史内置主题与自定义主题 JSON 兼容性。
  */
 
 window.VibeI18n = (function () {
@@ -9,13 +10,13 @@ window.VibeI18n = (function () {
 
   const dictionaries = {
     zh: {
-      tab_blocks: "📦 架构渲染器",
-      tab_flowchart: "🗺️ 流程图目录",
-      tab_raw: "📝 纯文本无损",
-      tab_lab: "🧪 协作 Lab",
+      tab_blocks: "架构渲染",
+      tab_flowchart: "流程图",
+      tab_raw: "源码",
+      tab_review: "变更审查",
+      tab_lab: "协作 Lab",
       label_theme: "主题:",
       label_lang: "语言:",
-      // 行内编辑与弹窗编辑共用模式选择词条。 / Inline and popup editing share these mode labels.
       label_edit_mode: "编辑:",
       edit_mode_inline: "行内编辑",
       edit_mode_modal: "弹窗编辑",
@@ -31,35 +32,36 @@ window.VibeI18n = (function () {
       inline_locked: "此区块已锁定，解锁后可编辑",
       inline_unlock: "临时解锁",
       inline_conflict: "文件已发生变化，请保留当前修改并重新打开后重试。",
-      btn_theme_api: "🎨 主题接口",
-      sidebar_docs: "核心文档列表",
-      btn_new_file: "+ 新建文档",
-      sidebar_flowchart: "🗺️ 流程图目录 (点击定位/编辑)",
+      btn_theme_api: "主题工作室",
+      sidebar_docs: "项目目录树",
+      btn_new_file: "新建文档",
+      sidebar_flowchart: "文档大纲",
       sidebar_ext_title: "开放扩展接口：",
-      flowchart_stage_title: "🗺️ 文档架构流程图目录",
-      flowchart_stage_desc: "自动提取章节与 @AI:* 语义块，识别函数调用关系，点击任意节点按所选编辑方式查看或修改",
-      raw_stage_title: "纯文本无损源码 (打开即文字，不丢信息)",
-      btn_save_raw: "💾 保存纯文本修改",
+      flowchart_stage_title: "文档架构流程图",
+      flowchart_stage_desc: "自动提取章节、@AI:* 语义块与函数调用链路，点击节点即可定位或编辑",
+      raw_stage_title: "纯文本无损源码",
+      raw_stage_desc: "打开即文字，直接写回原始文本文件",
+      btn_save_raw: "保存修改",
       folded_lines: "已折叠 {n} 行",
       py_imports: "依赖导入",
       py_header_default: "Python 模块头文件",
       section_badge: "章节",
       flow_empty: "当前文档暂无结构节点",
-      btn_close: "✕ 关闭",
-      modal_tag_label: "标签类型 (@AI:* 协议切换):",
-      modal_sig_label: "识别出的函数签名 / 核心标识:",
-      modal_lock_notice: "🔒 当前方块处于 <strong>@AI:LOCK 保护状态</strong>（默认只读，防止误改）",
+      btn_close: "关闭",
+      modal_tag_label: "标签类型 (@AI:* 协议切换)",
+      modal_sig_label: "识别出的函数签名 / 核心标识",
+      modal_lock_notice: "当前区块处于 <strong>@AI:LOCK 保护状态</strong>（默认只读，防止误改）",
       modal_unlock_label: "人工临时解锁修改",
-      modal_editor_label: "完整代码块内容（包含折叠隐藏的实现细节，修改后将精准写回原文件对应行）：",
+      modal_editor_label: "完整代码块内容（包含折叠隐藏的实现细节，修改后精准写回对应行）",
       btn_cancel: "取消",
-      btn_save_modal: "💾 保存写回原文档",
-      hash_prefix: "区块完整性指纹 SHA-256:",
-      tag_opt_NONE: "📄 普通模块 — 无 @AI 标签 (直接快速编辑并无损写回)",
-      tag_opt_LOCK: "@AI:LOCK — 保护区域 (不允许修改)",
-      tag_opt_EDIT: "@AI:EDIT — 修改目标 (优先检查并修改)",
-      tag_opt_SKIP: "@AI:SKIP — 无关注释 (可以忽略其内容)",
-      tag_opt_CONSTRAINT: "@AI:CONSTRAINT — 关键约束 (必须阅读并遵守)",
-      tag_opt_CONTEXT: "@AI:CONTEXT — 背景说明 (需要时阅读)",
+      btn_save_modal: "保存写回原文档",
+      hash_prefix: "完整性指纹 SHA-256:",
+      tag_opt_NONE: "普通模块 — 无 @AI 标签（直接编辑并无损写回）",
+      tag_opt_LOCK: "@AI:LOCK — 保护区域（不允许修改）",
+      tag_opt_EDIT: "@AI:EDIT — 修改目标（优先检查并修改）",
+      tag_opt_SKIP: "@AI:SKIP — 无关注释（可忽略内容）",
+      tag_opt_CONSTRAINT: "@AI:CONSTRAINT — 关键约束（必须阅读并遵守）",
+      tag_opt_CONTEXT: "@AI:CONTEXT — 背景说明（按需阅读）",
       tag_meaning_LOCK: "保护区域",
       tag_behavior_LOCK: "不允许修改",
       tag_meaning_EDIT: "修改目标",
@@ -70,34 +72,101 @@ window.VibeI18n = (function () {
       tag_behavior_CONSTRAINT: "必须阅读并遵守",
       tag_meaning_CONTEXT: "背景说明",
       tag_behavior_CONTEXT: "需要时阅读",
+      theme_vibedoc_light: "VibeDoc 晴空浅色",
+      theme_vibedoc_dark: "VibeDoc 曜石深色",
       theme_macos_native: "MacBook 原生清透",
       theme_paper_light: "极简纸白",
       theme_slate_dark: "Mac 暗夜深空",
       theme_warm_sepia: "羊皮纸暖色",
-      btn_open_folder: "📂 选择目录",
+      theme_claude: "Claude 暖白",
+      theme_claude_dark: "Claude 夜读",
+      btn_open_folder: "打开",
       btn_load_path: "读取",
-      btn_reset_workspace: "↺ 默认",
-      path_input_placeholder: "输入或粘贴项目路径 (回车读取)",
-      tree_search_placeholder: "🔍 过滤文件名或目录...",
-      btn_collapse_all: "收起目录",
-      btn_expand_all: "展开目录",
+      btn_reset_workspace: "默认",
+      path_input_placeholder: "输入或粘贴项目路径（回车读取）",
+      tree_search_placeholder: "过滤文件名、模块或用途...",
+      btn_collapse_all: "收起",
+      btn_expand_all: "展开",
       sidebar_project_title: "当前项目",
-      sidebar_docs: "项目目录树",
       filter_all: "全部",
-      btn_tooltip_off: "💡 函数释义: 关",
-      btn_tooltip_on: "💡 函数释义: 开",
-      btn_backlog_label: "📌 待定事项",
-      btn_guide_label: "📖 使用指南",
-      modal_quick_edit_title: "✏️ 模块快速编辑",
+      btn_tooltip_off: "已关闭",
+      btn_tooltip_on: "已开启",
+      btn_backlog_label: "待定事项",
+      btn_guide_label: "使用指南",
+      btn_backlog_short: "待定",
+      btn_guide_short: "指南",
+      btn_theme_short: "主题",
+      left_tab_files: "文件",
+      left_tab_outline: "大纲",
+      prefs_title: "偏好与工作区",
+      label_edit_mode_clean: "区块编辑方式",
+      prefs_hover_title: "函数 / 命令悬浮释义",
+      prefs_hover_sub: "关闭时可按住 Option / Alt 临时查看",
+      label_lang_clean: "界面语言",
+      label_theme_clean: "外观主题",
+      prefs_customize_theme: "定制配色",
+      sc_left: "左侧栏",
+      sc_right: "右侧栏",
+      sc_focus: "专注",
+      sc_views: "视图",
+      modal_quick_edit_title: "模块快速编辑",
+      status_saved: "已保存",
+      status_unsaved: "未保存修改",
+      status_saving: "保存中…",
+      flow_fit: "重置",
+      flow_compact: "紧凑",
+      flow_detailed: "详览",
+      tip_toggle_color_mode: "切换浅色 / 深色外观",
+      cmd_trigger_title: "快速跳转与命令面板 (⌘K / Ctrl+K)",
+      cmd_placeholder: "搜索文件、大纲区块、视图、主题或操作…",
+      cmd_empty: "未找到匹配的文件或命令",
+      cmd_group_files: "项目文件",
+      cmd_group_outline: "当前文档区块",
+      cmd_group_views: "工作区视图",
+      cmd_group_actions: "快捷操作",
+      cmd_group_themes: "切换外观主题",
+      cmd_hint_nav: "↑↓ 选择 · ↵ 执行 · Esc 关闭",
+      sc_cmd: "命令",
+      upd_section_title: "软件更新",
+      upd_auto_check: "自动检查更新",
+      upd_auto_check_sub: "启动后按周期静默检查 GitHub Releases",
+      upd_auto_download: "自动下载更新",
+      upd_auto_download_sub: "发现新版本时在后台自动下载安装包并校验",
+      upd_include_pre: "包含预发布版本（Beta / RC）",
+      upd_btn_check: "检查更新",
+      upd_btn_details: "更新详情…",
+      upd_modal_title: "软件更新",
+      upd_current_ver: "当前版本",
+      upd_latest_ver: "最新版本",
+      upd_status_idle: "点击检查最新发行版本",
+      upd_status_checking: "正在检查更新…",
+      upd_status_up_to_date: "当前已是最新版本",
+      upd_status_available: "发现新版本 v{v}",
+      upd_status_downloading: "正在后台下载 v{v}…",
+      upd_status_downloaded: "v{v} 已下载就绪",
+      upd_status_error: "更新检查或下载失败",
+      upd_btn_download: "立即下载安装包",
+      upd_btn_cancel: "取消下载",
+      upd_btn_install: "打开安装包",
+      upd_btn_reveal: "在文件夹中显示",
+      upd_btn_release_page: "查看 Release 说明",
+      upd_btn_skip: "跳过此版本",
+      upd_sha_verified: "SHA-256 校验通过",
+      upd_sha_unverified: "已计算 SHA-256",
+      upd_notes_title: "更新日志",
+      upd_notes_empty: "暂无更新说明，可前往 GitHub Release 页面查看详情。",
+      upd_pill_available: "新版本 v{v}",
+      upd_pill_downloading: "下载中 {p}%",
+      upd_pill_ready: "更新就绪 v{v}",
     },
     en: {
-      tab_blocks: "📦 Renderer",
-      tab_flowchart: "🗺️ Flowchart",
-      tab_raw: "📝 Raw Text",
-      tab_lab: "🧪 Collab Lab",
+      tab_blocks: "Blocks",
+      tab_flowchart: "Flowchart",
+      tab_raw: "Source",
+      tab_review: "Review",
+      tab_lab: "Collab Lab",
       label_theme: "Theme:",
       label_lang: "Lang:",
-      // 行内编辑与弹窗编辑共用模式选择词条。 / Inline and popup editing share these mode labels.
       label_edit_mode: "Edit:",
       edit_mode_inline: "Inline",
       edit_mode_modal: "Popup",
@@ -113,30 +182,31 @@ window.VibeI18n = (function () {
       inline_locked: "This block is locked. Unlock it to edit.",
       inline_unlock: "Temporarily unlock",
       inline_conflict: "The file has changed. Keep your edits and reopen it before trying again.",
-      btn_theme_api: "🎨 Theme API",
+      btn_theme_api: "Theme Studio",
       sidebar_docs: "Project Tree",
-      btn_new_file: "+ New File",
-      sidebar_flowchart: "🗺️ Flowchart Outline (Locate / Edit)",
+      btn_new_file: "New File",
+      sidebar_flowchart: "Document Outline",
       sidebar_ext_title: "Extension APIs:",
-      flowchart_stage_title: "🗺️ Architecture Flowchart Directory",
-      flowchart_stage_desc: "Auto-extracts sections, @AI:* blocks, and function call edges. Click any node to inspect or edit using the selected editing mode.",
-      raw_stage_title: "Lossless Plain Text Source (Zero Information Loss)",
-      btn_save_raw: "💾 Save Raw Text",
+      flowchart_stage_title: "Architecture Flowchart",
+      flowchart_stage_desc: "Auto-extracts sections, @AI:* semantic blocks, and call chains. Click any node to locate or edit.",
+      raw_stage_title: "Lossless Plain Text Source",
+      raw_stage_desc: "Plain text on disk with zero information loss",
+      btn_save_raw: "Save Changes",
       folded_lines: "{n} lines folded",
       py_imports: "Imports",
       py_header_default: "Python Module Header",
       section_badge: "SEC",
       flow_empty: "No structural nodes in document",
-      btn_close: "✕ Close",
-      modal_tag_label: "Tag Type (@AI:* Protocol):",
-      modal_sig_label: "Extracted Signature / Identifier:",
-      modal_lock_notice: "🔒 Protected by <strong>@AI:LOCK</strong> (Read-only by default to prevent accidental edits)",
+      btn_close: "Close",
+      modal_tag_label: "Tag Type (@AI:* Protocol)",
+      modal_sig_label: "Extracted Signature / Identifier",
+      modal_lock_notice: "Protected by <strong>@AI:LOCK</strong> (read-only by default to prevent accidental edits)",
       modal_unlock_label: "Unlock to Edit",
-      modal_editor_label: "Full Block Content (Includes folded implementation; saves losslessly back to file):",
+      modal_editor_label: "Full Block Content (includes folded implementation; saves losslessly back to file)",
       btn_cancel: "Cancel",
-      btn_save_modal: "💾 Save to File",
-      hash_prefix: "Block Integrity SHA-256:",
-      tag_opt_NONE: "📄 Standard Module — No @AI Tag (Quick Edit & Lossless Save)",
+      btn_save_modal: "Save to File",
+      hash_prefix: "Integrity SHA-256:",
+      tag_opt_NONE: "Standard Module — No @AI Tag (Quick Edit & Lossless Save)",
       tag_opt_LOCK: "@AI:LOCK — Protected Region (Do Not Modify)",
       tag_opt_EDIT: "@AI:EDIT — Edit Target (Priority Modification)",
       tag_opt_SKIP: "@AI:SKIP — Ignored Note (Skip Content)",
@@ -152,24 +222,92 @@ window.VibeI18n = (function () {
       tag_behavior_CONSTRAINT: "Must read & obey",
       tag_meaning_CONTEXT: "Context",
       tag_behavior_CONTEXT: "Read when needed",
+      theme_vibedoc_light: "VibeDoc Light",
+      theme_vibedoc_dark: "VibeDoc Dark",
       theme_macos_native: "MacBook Native",
       theme_paper_light: "Paper Light",
       theme_slate_dark: "Space Gray Dark",
       theme_warm_sepia: "Warm Sepia",
-      btn_open_folder: "📂 Browse",
+      theme_claude: "Claude Ivory",
+      theme_claude_dark: "Claude Night",
+      btn_open_folder: "Open",
       btn_load_path: "Load",
-      btn_reset_workspace: "↺ Default",
+      btn_reset_workspace: "Default",
       path_input_placeholder: "Enter or paste folder path...",
-      tree_search_placeholder: "🔍 Filter files or folders...",
-      btn_collapse_all: "Collapse All",
-      btn_expand_all: "Expand All",
+      tree_search_placeholder: "Filter files, modules, or roles...",
+      btn_collapse_all: "Collapse",
+      btn_expand_all: "Expand",
       sidebar_project_title: "Project",
       filter_all: "All",
-      btn_tooltip_off: "💡 Hover Tips: OFF",
-      btn_tooltip_on: "💡 Hover Tips: ON",
-      btn_backlog_label: "📌 Backlog",
-      btn_guide_label: "📖 Quick Guide",
-      modal_quick_edit_title: "✏️ Module Quick Edit",
+      btn_tooltip_off: "Off",
+      btn_tooltip_on: "On",
+      btn_backlog_label: "Backlog",
+      btn_guide_label: "Quick Guide",
+      btn_backlog_short: "Backlog",
+      btn_guide_short: "Guide",
+      btn_theme_short: "Theme",
+      left_tab_files: "Files",
+      left_tab_outline: "Outline",
+      prefs_title: "Workspace Preferences",
+      label_edit_mode_clean: "Block Editing",
+      prefs_hover_title: "Hover Explanations",
+      prefs_hover_sub: "Hold Option / Alt to peek when off",
+      label_lang_clean: "Language",
+      label_theme_clean: "Appearance",
+      prefs_customize_theme: "Customize",
+      sc_left: "Left",
+      sc_right: "Right",
+      sc_focus: "Focus",
+      sc_views: "Views",
+      modal_quick_edit_title: "Module Quick Edit",
+      status_saved: "Saved",
+      status_unsaved: "Unsaved changes",
+      status_saving: "Saving…",
+      flow_fit: "Reset",
+      flow_compact: "Compact",
+      flow_detailed: "Detailed",
+      tip_toggle_color_mode: "Toggle Light / Dark appearance",
+      cmd_trigger_title: "Quick Open & Command Palette (⌘K / Ctrl+K)",
+      cmd_placeholder: "Search files, blocks, views, themes, or actions…",
+      cmd_empty: "No matching files or commands",
+      cmd_group_files: "Project Files",
+      cmd_group_outline: "Document Blocks",
+      cmd_group_views: "Workspace Views",
+      cmd_group_actions: "Quick Actions",
+      cmd_group_themes: "Switch Theme",
+      cmd_hint_nav: "↑↓ Navigate · ↵ Run · Esc Close",
+      sc_cmd: "Palette",
+      upd_section_title: "Software Updates",
+      upd_auto_check: "Check automatically",
+      upd_auto_check_sub: "Silently check GitHub Releases on launch",
+      upd_auto_download: "Auto-download updates",
+      upd_auto_download_sub: "Download & verify installer in background",
+      upd_include_pre: "Include pre-releases (Beta / RC)",
+      upd_btn_check: "Check Now",
+      upd_btn_details: "Details…",
+      upd_modal_title: "Software Update",
+      upd_current_ver: "Installed",
+      upd_latest_ver: "Latest",
+      upd_status_idle: "Click to check for new releases",
+      upd_status_checking: "Checking for updates…",
+      upd_status_up_to_date: "VibeDoc is up to date",
+      upd_status_available: "Update v{v} available",
+      upd_status_downloading: "Downloading v{v}…",
+      upd_status_downloaded: "v{v} ready to install",
+      upd_status_error: "Update check or download failed",
+      upd_btn_download: "Download Installer",
+      upd_btn_cancel: "Cancel Download",
+      upd_btn_install: "Open Installer",
+      upd_btn_reveal: "Show in Folder",
+      upd_btn_release_page: "Release Notes",
+      upd_btn_skip: "Skip Version",
+      upd_sha_verified: "SHA-256 Verified",
+      upd_sha_unverified: "SHA-256 Computed",
+      upd_notes_title: "Release Notes",
+      upd_notes_empty: "No release notes included. View details on GitHub Releases.",
+      upd_pill_available: "Update v{v}",
+      upd_pill_downloading: "Updating {p}%",
+      upd_pill_ready: "Install v{v}",
     },
   };
 
@@ -204,36 +342,12 @@ window.VibeI18n = (function () {
 
 /**
  * VibeThemeRegistry v2 —— 可客制化主题接口
- *
- * 主题配置 (ThemeConfig):
- * {
- *   name / nameKey   : 显示名（nameKey 走 VibeI18n 词条）
- *   description      : 描述
- *   mode             : "light" | "dark"   —— 写入 <html data-vibe-mode> 与 color-scheme
- *   extends          : 父主题 id           —— 继承父主题的 variables / fonts / css，只写差异即可
- *   variables        : { "--token": value } —— 任意 CSS 变量（颜色、字体、圆角、阴影、布局尺寸……）
- *   fonts            : [url]               —— 额外加载的字体样式表（离线时自动回退到字体栈）
- *   css              : string              —— 附加 CSS，可改结构样式（只在该主题激活时注入）
- * }
- *
- * API:
- *   register(id, cfg)          注册（内置/插件）主题
- *   apply(id)                  应用主题（会清除上一个主题设置的变量，避免残留）
- *   saveCustom(id, cfg)        注册并持久化到 localStorage（刷新后仍在）
- *   remove(id)                 删除自定义主题
- *   exportTheme(id)            导出为 JSON 字符串（已展开继承链）
- *   importTheme(json)          从 JSON 导入并保存
- *   preview(vars, css)         在当前主题上实时叠加预览（不保存）
- *   clearPreview()             撤销预览
- *   resolve(id)                取得展开继承后的完整主题
- *   list() / getCurrent() / getDefaultId() / getSavedId()
- *
- * 事件: vibedoc:theme-changed (detail=主题) / vibedoc:themes-updated (主题列表变化)
+ * 兼容所有历史内置主题与 localStorage 自定义主题格式。
  */
 window.VibeThemeRegistry = (function () {
   const STORAGE_THEME = "vibedoc_theme";
   const STORAGE_CUSTOM = "vibedoc_custom_themes";
-  const DEFAULT_THEME = "claude";
+  const DEFAULT_THEME = "vibedoc-light";
 
   const themes = new Map();
   let currentThemeId = null;
@@ -241,7 +355,7 @@ window.VibeThemeRegistry = (function () {
 
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式等忽略 */ } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
   };
 
   function normalizeVars(vars) {
@@ -345,6 +459,24 @@ window.VibeThemeRegistry = (function () {
     store.set(STORAGE_THEME, id);
     window.dispatchEvent(new CustomEvent("vibedoc:theme-changed", { detail: resolved }));
     return true;
+  }
+
+  function toggleMode() {
+    const cur = resolve(currentThemeId || DEFAULT_THEME);
+    const isDark = cur && cur.mode === "dark";
+    const pairs = {
+      "vibedoc-light": "vibedoc-dark",
+      "vibedoc-dark": "vibedoc-light",
+      "claude": "claude-dark",
+      "claude-dark": "claude",
+      "macos-native": "slate-dark",
+      "paper-light": "slate-dark",
+      "warm-sepia": "claude-dark",
+      "slate-dark": "macos-native",
+    };
+    const next = pairs[currentThemeId] || (isDark ? "vibedoc-light" : "vibedoc-dark");
+    apply(next);
+    return next;
   }
 
   /** 实时预览：在当前主题之上叠加变量/CSS/模式，不保存 */
@@ -451,71 +583,226 @@ window.VibeThemeRegistry = (function () {
     return saved && themes.has(saved) ? saved : DEFAULT_THEME;
   }
 
-  // 1. MacBook 原生清透主题
+  // ---------------------------------------------------------------------------
+  // 1. VibeDoc 晴空浅色（默认品牌主题 — Designed for Human & AI）
+  // ---------------------------------------------------------------------------
+  register("vibedoc-light", {
+    nameKey: "theme_vibedoc_light",
+    name: "VibeDoc 晴空浅色",
+    description: "Refined neutral light canvas with calm violet-indigo accent and semantic protocol clarity.",
+    mode: "light",
+    variables: {
+      "--font-sans": '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+      "--font-heading": '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif',
+      "--font-reading": '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+      "--font-mono": '"JetBrains Mono", "SF Mono", SFMono-Regular, ui-monospace, Menlo, Monaco, Consolas, monospace',
+      "--font-size-base": "14px",
+      "--radius-xs": "4px",
+      "--radius-sm": "6px",
+      "--radius-md": "8px",
+      "--radius-lg": "12px",
+      "--bg-app": "#f7f7f5",
+      "--bg-surface": "#ffffff",
+      "--bg-elevated": "#ffffff",
+      "--sidebar-bg": "#f1f2f0",
+      "--topbar-bg": "#f7f7f5",
+      "--statusbar-bg": "#f1f2f0",
+      "--bg-muted": "#eaeae7",
+      "--bg-code": "#f4f4f2",
+      "--border-color": "#e2e3e6",
+      "--border-subtle": "#ebecee",
+      "--border-strong": "#cdd0d7",
+      "--text-main": "#292a30",
+      "--text-secondary": "#565a64",
+      "--text-muted": "#737780",
+      "--accent-primary": "#7868bd",
+      "--accent-solid": "#6c5cb3",
+      "--accent-hover": "#5e4ea6",
+      "--accent-soft": "rgba(120, 104, 189, 0.11)",
+      "--accent-border": "rgba(120, 104, 189, 0.32)",
+      "--text-on-accent": "#ffffff",
+      "--shadow-sm": "0 1px 2px rgba(20, 22, 28, 0.05), 0 0 0 0.5px rgba(20, 22, 28, 0.04)",
+      "--shadow-md": "0 4px 14px rgba(20, 22, 28, 0.07), 0 1px 3px rgba(20, 22, 28, 0.04)",
+      "--shadow-lg": "0 18px 46px rgba(20, 22, 28, 0.14), 0 0 0 0.5px rgba(20, 22, 28, 0.06)",
+      "--overlay-bg": "rgba(23, 24, 28, 0.36)",
+      // @AI:* Semantic Tokens (LOCK Amber / EDIT Green / SKIP Gray / CONSTRAINT Purple / CONTEXT Blue)
+      "--lock-bg": "rgba(217, 119, 6, 0.055)",
+      "--lock-border": "#d97706",
+      "--lock-badge": "#b45309",
+      "--lock-tint": "rgba(217, 119, 6, 0.13)",
+      "--edit-bg": "rgba(27, 138, 90, 0.055)",
+      "--edit-border": "#1e9260",
+      "--edit-badge": "#16794f",
+      "--edit-tint": "rgba(27, 138, 90, 0.13)",
+      "--skip-bg": "rgba(115, 119, 128, 0.055)",
+      "--skip-border": "#989da6",
+      "--skip-badge": "#5f646e",
+      "--skip-tint": "rgba(115, 119, 128, 0.13)",
+      "--constraint-bg": "rgba(120, 104, 189, 0.065)",
+      "--constraint-border": "#7868bd",
+      "--constraint-badge": "#604fa8",
+      "--constraint-tint": "rgba(120, 104, 189, 0.14)",
+      "--context-bg": "rgba(45, 111, 212, 0.055)",
+      "--context-border": "#3b7be0",
+      "--context-badge": "#2563c7",
+      "--context-tint": "rgba(45, 111, 212, 0.12)",
+      "--status-pass": "#16794f",
+      "--status-fail": "#c83349",
+      "--status-warn": "#b45309",
+      "--important-color": "#7868bd",
+      "--important-bg": "rgba(120, 104, 189, 0.08)",
+    },
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2. VibeDoc 曜石深色（品牌深色主题 — Linear / Cursor 级克制深色）
+  // ---------------------------------------------------------------------------
+  register("vibedoc-dark", {
+    nameKey: "theme_vibedoc_dark",
+    name: "VibeDoc 曜石深色",
+    description: "Low-glare obsidian workspace with calibrated contrast and luminous violet accent.",
+    extends: "vibedoc-light",
+    mode: "dark",
+    variables: {
+      "--bg-app": "#17181c",
+      "--bg-surface": "#25262c",
+      "--bg-elevated": "#2b2d35",
+      "--sidebar-bg": "#1c1e23",
+      "--topbar-bg": "#17181c",
+      "--statusbar-bg": "#17181c",
+      "--bg-muted": "#2c2e36",
+      "--bg-code": "#1a1b20",
+      "--border-color": "#34363d",
+      "--border-subtle": "#292b32",
+      "--border-strong": "#464954",
+      "--text-main": "#e8e9ed",
+      "--text-secondary": "#b4b9c4",
+      "--text-muted": "#9299a4",
+      "--accent-primary": "#9385d5",
+      "--accent-solid": "#7564c0",
+      "--accent-hover": "#a699e0",
+      "--accent-soft": "rgba(147, 133, 213, 0.16)",
+      "--accent-border": "rgba(147, 133, 213, 0.36)",
+      "--text-on-accent": "#ffffff",
+      "--shadow-sm": "0 1px 3px rgba(0, 0, 0, 0.32), 0 0 0 0.5px rgba(255, 255, 255, 0.05)",
+      "--shadow-md": "0 6px 20px rgba(0, 0, 0, 0.38), 0 0 0 0.5px rgba(255, 255, 255, 0.06)",
+      "--shadow-lg": "0 22px 54px rgba(0, 0, 0, 0.56), 0 0 0 0.5px rgba(255, 255, 255, 0.08)",
+      "--overlay-bg": "rgba(10, 11, 14, 0.62)",
+      "--lock-bg": "rgba(245, 158, 11, 0.075)",
+      "--lock-border": "#e5a032",
+      "--lock-badge": "#f0b44c",
+      "--lock-tint": "rgba(245, 158, 11, 0.16)",
+      "--edit-bg": "rgba(61, 182, 126, 0.075)",
+      "--edit-border": "#3db67e",
+      "--edit-badge": "#5cd099",
+      "--edit-tint": "rgba(61, 182, 126, 0.16)",
+      "--skip-bg": "rgba(146, 153, 164, 0.07)",
+      "--skip-border": "#6e7480",
+      "--skip-badge": "#a8afb9",
+      "--skip-tint": "rgba(146, 153, 164, 0.15)",
+      "--constraint-bg": "rgba(147, 133, 213, 0.09)",
+      "--constraint-border": "#9385d5",
+      "--constraint-badge": "#b3a6ea",
+      "--constraint-tint": "rgba(147, 133, 213, 0.18)",
+      "--context-bg": "rgba(94, 155, 240, 0.08)",
+      "--context-border": "#5e9bf0",
+      "--context-badge": "#82b6f7",
+      "--context-tint": "rgba(94, 155, 240, 0.16)",
+      "--status-pass": "#54c68e",
+      "--status-fail": "#f06d7d",
+      "--status-warn": "#ebb04d",
+      "--important-color": "#b0a3e6",
+      "--important-bg": "rgba(147, 133, 213, 0.12)",
+    },
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3. MacBook 原生清透主题（保留兼容）
+  // ---------------------------------------------------------------------------
   register("macos-native", {
     nameKey: "theme_macos_native",
     name: "MacBook 原生清透",
+    mode: "light",
     variables: {
       "--bg-app": "#f5f5f7",
       "--bg-surface": "#ffffff",
+      "--sidebar-bg": "#f0f0f3",
+      "--topbar-bg": "#f5f5f7",
+      "--statusbar-bg": "#f0f0f3",
       "--bg-muted": "#ebebf0",
       "--bg-code": "#f5f5f7",
       "--text-main": "#1d1d1f",
       "--text-secondary": "#515154",
       "--text-muted": "#86868b",
-      "--border-color": "#d2d2d7",
+      "--border-color": "#d8d8de",
+      "--border-strong": "#c4c4cc",
       "--accent-primary": "#0071e3",
-      "--lock-bg": "#fff7f8",
-      "--lock-border": "#e11d48",
-      "--lock-badge": "#be123c",
-      "--edit-bg": "#f4f9ff",
-      "--edit-border": "#0071e3",
-      "--edit-badge": "#0066cc",
+      "--accent-solid": "#0071e3",
+      "--accent-hover": "#0060c2",
+      "--accent-soft": "rgba(0, 113, 227, 0.11)",
+      "--lock-bg": "rgba(217, 119, 6, 0.06)",
+      "--lock-border": "#d97706",
+      "--lock-badge": "#b45309",
+      "--edit-bg": "rgba(36, 138, 61, 0.06)",
+      "--edit-border": "#248a3d",
+      "--edit-badge": "#1e7e34",
       "--skip-bg": "#f5f5f7",
       "--skip-border": "#a1a1a6",
       "--skip-badge": "#6e6e73",
-      "--constraint-bg": "#faf6ff",
+      "--constraint-bg": "rgba(137, 68, 171, 0.06)",
       "--constraint-border": "#8944ab",
       "--constraint-badge": "#7a389b",
-      "--context-bg": "#f3fbf6",
-      "--context-border": "#248a3d",
-      "--context-badge": "#1e7e34",
+      "--context-bg": "rgba(0, 113, 227, 0.055)",
+      "--context-border": "#0071e3",
+      "--context-badge": "#0066cc",
     },
   });
 
-  // 2. 极简纸白主题
+  // ---------------------------------------------------------------------------
+  // 4. 极简纸白主题（保留兼容）
+  // ---------------------------------------------------------------------------
   register("paper-light", {
     nameKey: "theme_paper_light",
     name: "极简纸白",
+    mode: "light",
     variables: {
       "--bg-app": "#f7f7f5",
       "--bg-surface": "#ffffff",
+      "--sidebar-bg": "#f2f2ee",
+      "--topbar-bg": "#f7f7f5",
+      "--statusbar-bg": "#f2f2ee",
       "--bg-muted": "#f0f0ec",
       "--bg-code": "#f4f5f7",
       "--text-main": "#1f2328",
       "--text-secondary": "#57606a",
       "--text-muted": "#8c959f",
       "--border-color": "#e1e4e8",
+      "--border-strong": "#cdd2d8",
       "--accent-primary": "#2563eb",
-      "--lock-bg": "#fff8f6",
-      "--lock-border": "#e11d48",
-      "--lock-badge": "#be123c",
-      "--edit-bg": "#f0f7ff",
-      "--edit-border": "#2563eb",
-      "--edit-badge": "#1d4ed8",
+      "--accent-solid": "#2563eb",
+      "--accent-hover": "#1d4ed8",
+      "--accent-soft": "rgba(37, 99, 235, 0.10)",
+      "--lock-bg": "rgba(217, 119, 6, 0.06)",
+      "--lock-border": "#d97706",
+      "--lock-badge": "#b45309",
+      "--edit-bg": "rgba(22, 163, 74, 0.06)",
+      "--edit-border": "#16a34a",
+      "--edit-badge": "#15803d",
       "--skip-bg": "#f6f8fa",
       "--skip-border": "#9ca3af",
       "--skip-badge": "#6b7280",
-      "--constraint-bg": "#faf5ff",
+      "--constraint-bg": "rgba(147, 51, 234, 0.06)",
       "--constraint-border": "#9333ea",
       "--constraint-badge": "#7e22ce",
-      "--context-bg": "#f0fdf4",
-      "--context-border": "#16a34a",
-      "--context-badge": "#15803d",
+      "--context-bg": "rgba(37, 99, 235, 0.055)",
+      "--context-border": "#2563eb",
+      "--context-badge": "#1d4ed8",
     },
   });
 
-  // 3. Mac 暗夜深空主题
+  // ---------------------------------------------------------------------------
+  // 5. Mac 暗夜深空主题（补全深色变量，修复对比度）
+  // ---------------------------------------------------------------------------
   register("slate-dark", {
     nameKey: "theme_slate_dark",
     name: "Mac 暗夜深空",
@@ -526,178 +813,157 @@ window.VibeThemeRegistry = (function () {
       "--shadow-lg": "0 16px 40px rgba(0, 0, 0, 0.5)",
       "--overlay-bg": "rgba(0, 0, 0, 0.6)",
       "--bg-app": "#1c1c1e",
-      "--bg-surface": "#2c2c2e",
-      "--bg-muted": "#3a3a3c",
+      "--bg-surface": "#28282b",
+      "--sidebar-bg": "#212124",
+      "--topbar-bg": "#1c1c1e",
+      "--statusbar-bg": "#1c1c1e",
+      "--bg-muted": "#343438",
       "--bg-code": "#161618",
       "--text-main": "#f5f5f7",
-      "--text-secondary": "#a1a1a6",
-      "--text-muted": "#6e6e73",
-      "--border-color": "#38383a",
+      "--text-secondary": "#b2b2b8",
+      "--text-muted": "#8e8e93",
+      "--border-color": "#38383c",
+      "--border-strong": "#4c4c52",
       "--accent-primary": "#0a84ff",
-      "--lock-bg": "rgba(225, 29, 72, 0.12)",
-      "--lock-border": "#f43f5e",
-      "--lock-badge": "#e11d48",
-      "--edit-bg": "rgba(10, 132, 255, 0.12)",
-      "--edit-border": "#0a84ff",
-      "--edit-badge": "#0071e3",
-      "--skip-bg": "rgba(142, 142, 147, 0.08)",
-      "--skip-border": "#636366",
-      "--skip-badge": "#636366",
-      "--constraint-bg": "rgba(191, 90, 242, 0.12)",
+      "--accent-solid": "#0a84ff",
+      "--accent-hover": "#409cff",
+      "--accent-soft": "rgba(10, 132, 255, 0.16)",
+      "--lock-bg": "rgba(255, 159, 10, 0.09)",
+      "--lock-border": "#ff9f0a",
+      "--lock-badge": "#ffb340",
+      "--edit-bg": "rgba(48, 209, 88, 0.09)",
+      "--edit-border": "#30d158",
+      "--edit-badge": "#5ce07d",
+      "--skip-bg": "rgba(142, 142, 147, 0.09)",
+      "--skip-border": "#6e6e73",
+      "--skip-badge": "#aeaeb2",
+      "--constraint-bg": "rgba(191, 90, 242, 0.1)",
       "--constraint-border": "#bf5af2",
-      "--constraint-badge": "#9333ea",
-      "--context-bg": "rgba(48, 209, 88, 0.12)",
-      "--context-border": "#30d158",
-      "--context-badge": "#16a34a",
+      "--constraint-badge": "#d48cf7",
+      "--context-bg": "rgba(10, 132, 255, 0.1)",
+      "--context-border": "#0a84ff",
+      "--context-badge": "#5ac8fa",
+      "--status-pass": "#30d158",
+      "--status-fail": "#ff453a",
+      "--status-warn": "#ff9f0a",
     },
   });
 
-  // 4. 羊皮纸暖色主题
+  // ---------------------------------------------------------------------------
+  // 6. 羊皮纸暖色主题（保留兼容）
+  // ---------------------------------------------------------------------------
   register("warm-sepia", {
     nameKey: "theme_warm_sepia",
     name: "羊皮纸暖色",
+    mode: "light",
     variables: {
       "--bg-app": "#f4ecd8",
       "--bg-surface": "#fbf6e9",
+      "--sidebar-bg": "#efe5ce",
+      "--topbar-bg": "#f4ecd8",
+      "--statusbar-bg": "#efe5ce",
       "--bg-muted": "#ece2c8",
       "--bg-code": "#f0e6cc",
       "--text-main": "#2c241b",
       "--text-secondary": "#5c4f3d",
       "--text-muted": "#8a7963",
       "--border-color": "#dcd0b4",
+      "--border-strong": "#c8b998",
       "--accent-primary": "#b45309",
-      "--lock-bg": "#faeee9",
+      "--accent-solid": "#b45309",
+      "--accent-hover": "#92400e",
+      "--accent-soft": "rgba(180, 83, 9, 0.11)",
+      "--lock-bg": "rgba(194, 65, 12, 0.07)",
       "--lock-border": "#c2410c",
       "--lock-badge": "#9a3412",
-      "--edit-bg": "#eef4f8",
-      "--edit-border": "#0369a1",
-      "--edit-badge": "#075985",
+      "--edit-bg": "rgba(21, 128, 61, 0.07)",
+      "--edit-border": "#15803d",
+      "--edit-badge": "#166534",
       "--skip-bg": "#f2ead7",
       "--skip-border": "#a1947c",
-      "--skip-badge": "#786c58",
-      "--constraint-bg": "#f5ecf8",
+      "--skip-badge": "#6e624e",
+      "--constraint-bg": "rgba(126, 34, 206, 0.07)",
       "--constraint-border": "#7e22ce",
       "--constraint-badge": "#6b21a8",
-      "--context-bg": "#ecf5ec",
-      "--context-border": "#15803d",
-      "--context-badge": "#166534",
+      "--context-bg": "rgba(3, 105, 161, 0.07)",
+      "--context-border": "#0369a1",
+      "--context-badge": "#075985",
     },
   });
 
-
   // ---------------------------------------------------------------------------
-  // 5. Claude 风格主题（浅色）：暖白纸面 · 陶土橙强调 · 衬线阅读排版
+  // 7. Claude 暖白主题（保留兼容，修复覆盖冲突）
   // ---------------------------------------------------------------------------
   register("claude", {
     nameKey: "theme_claude",
     name: "Claude 暖白",
     description: "Warm ivory paper, terracotta accent, serif reading typography.",
     mode: "light",
-    fonts: [
-      "https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&display=swap",
-    ],
     variables: {
-      // 排版
       "--font-sans": 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
       "--font-serif": '"Tiempos Text", "Source Serif 4", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif SC", serif',
       "--font-heading": "var(--font-serif)",
       "--font-reading": "var(--font-serif)",
       "--font-mono": '"JetBrains Mono", "SF Mono", SFMono-Regular, Menlo, Consolas, monospace',
       "--font-size-base": "14px",
-      // 形状
-      "--radius-xs": "6px",
-      "--radius-sm": "8px",
-      "--radius-md": "12px",
-      "--radius-lg": "16px",
-      // 表面
+      "--radius-xs": "4px",
+      "--radius-sm": "6px",
+      "--radius-md": "10px",
+      "--radius-lg": "14px",
       "--bg-app": "#faf9f5",
       "--bg-surface": "#ffffff",
       "--sidebar-bg": "#f5f4ed",
       "--topbar-bg": "#faf9f5",
+      "--statusbar-bg": "#f5f4ed",
       "--bg-muted": "#f0eee6",
       "--bg-code": "#f5f4ed",
       "--border-color": "#e8e6dc",
       "--border-strong": "#d6d3c7",
-      // 文字
       "--text-main": "#141413",
       "--text-secondary": "#3d3d3a",
-      "--text-muted": "#83827d",
-      // 强调
+      "--text-muted": "#7d7b74",
       "--accent-primary": "#c96442",
+      "--accent-solid": "#c96442",
       "--accent-hover": "#b4583a",
       "--accent-soft": "rgba(201, 100, 66, 0.12)",
       "--text-on-accent": "#ffffff",
-      // 光影
       "--shadow-sm": "0 1px 2px rgba(20, 20, 19, 0.04), 0 0 0 0.5px rgba(20, 20, 19, 0.04)",
       "--shadow-md": "0 4px 16px rgba(20, 20, 19, 0.06)",
       "--shadow-lg": "0 24px 60px rgba(20, 20, 19, 0.16), 0 0 0 0.5px rgba(20, 20, 19, 0.08)",
       "--overlay-bg": "rgba(31, 30, 29, 0.28)",
-      // @AI:* 语义色 —— 低饱和大地色系
-      "--lock-bg": "#faf0ed",
-      "--lock-border": "#b04a3f",
-      "--lock-badge": "#a33f35",
-      "--edit-bg": "#fcf4ef",
-      "--edit-border": "#c96442",
-      "--edit-badge": "#c15f3c",
+      "--lock-bg": "rgba(184, 115, 38, 0.07)",
+      "--lock-border": "#c27a2c",
+      "--lock-badge": "#9e5f1a",
+      "--edit-bg": "rgba(92, 124, 76, 0.07)",
+      "--edit-border": "#6f8f5e",
+      "--edit-badge": "#527044",
       "--skip-bg": "#f5f4ed",
       "--skip-border": "#b7b5a9",
-      "--skip-badge": "#8d8b82",
-      "--constraint-bg": "#f6f2f8",
+      "--skip-badge": "#7a786e",
+      "--constraint-bg": "rgba(138, 106, 168, 0.07)",
       "--constraint-border": "#8a6aa8",
       "--constraint-badge": "#77589a",
-      "--context-bg": "#f1f5ec",
-      "--context-border": "#6f8f5e",
-      "--context-badge": "#5c7c4c",
-      // 其他
+      "--context-bg": "rgba(74, 111, 143, 0.07)",
+      "--context-border": "#5882a8",
+      "--context-badge": "#436b8f",
       "--lang-py": "#4a6f8f",
       "--lang-js": "#c08a2e",
       "--lang-js-kw": "#a9761f",
       "--status-pass": "#5c7c4c",
-      "--status-fail": "#a33f35",
+      "--status-fail": "#b04a3f",
       "--mark-bg": "rgba(217, 119, 87, 0.18)",
       "--important-color": "#77589a",
       "--important-bg": "rgba(138, 106, 168, 0.08)",
     },
     css: `
-.topbar { border-bottom-color: transparent; box-shadow: 0 1px 0 var(--border-color); }
-.brand-title { font-family: var(--font-heading); font-weight: 500; font-size: 18px; letter-spacing: -0.01em; }
-.file-pill { border-radius: 999px; padding: 2px 10px; background: transparent; }
-.mode-tabs { border-radius: 999px; padding: 3px; background: var(--bg-muted); border-color: transparent; }
-.mode-tab { border-radius: 999px; padding: 4px 14px; font-size: 12.5px; transition: background .15s ease, color .15s ease; }
-.mode-tab:hover { color: var(--text-main); }
-.mode-tab.active { background: var(--bg-surface); box-shadow: var(--shadow-sm), 0 0 0 0.5px var(--border-strong); }
-.btn, .select-control { border-radius: var(--radius-sm); border-color: var(--border-color); }
-.sidebar { border-right-color: var(--border-color); padding: 14px 12px; }
-.sidebar-section-title { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 500; color: var(--text-muted); }
-.file-item, .outline-item { border-radius: var(--radius-sm); }
-.file-item.active { background: var(--bg-surface); box-shadow: var(--shadow-sm), 0 0 0 0.5px var(--border-color); font-weight: 500; }
-.main-stage { padding: 20px 24px; }
-#view-blocks { padding: 32px 44px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
-.md-heading { font-weight: 500; letter-spacing: -0.012em; color: var(--text-main); }
-.md-h1 { font-size: 28px; border-bottom: none; padding-bottom: 4px; margin: 6px 0 10px; }
-.md-h2 { font-size: 20px; margin-top: 18px; }
-.md-h3 { font-size: 16.5px; margin-top: 14px; font-weight: 600; }
-.md-para, .md-list, .md-ol-body { font-size: 15.5px; line-height: 1.72; color: var(--text-main); }
-.md-quote { border-left: 2px solid var(--border-strong); font-style: italic; }
-.md-code-block { border-radius: var(--radius-md); padding: 12px 14px; }
-.md-table th { font-family: var(--font-sans); font-weight: 500; }
-.inline-code { color: var(--accent-hover); background: var(--accent-soft); }
-.ai-card { border-radius: var(--radius-sm); border-left-width: 3px; }
-.ai-badge, .flow-node-badge { border-radius: 4px; padding: 1px 6px; letter-spacing: 0.3px; }
-.txt-banner-card { background: var(--bg-surface); border-bottom: 1px solid var(--border-color); border-left: 3px solid var(--accent-primary); }
-.txt-banner-title { font-family: var(--font-heading); font-weight: 500; font-size: 18px; }
-.panel-box { border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
-.modal-backdrop { backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
-.modal-window { border-radius: var(--radius-lg); }
-.modal-header { background: var(--bg-surface); }
-.modal-header strong { font-family: var(--font-heading); font-weight: 500; font-size: 16px; }
-.flow-node { border-radius: var(--radius-sm); }
-.project-type-badge { background: var(--accent-soft); color: var(--accent-hover); border-color: transparent; }
+.brand-title { font-family: var(--font-heading); font-weight: 600; }
+.md-heading { font-family: var(--font-heading); font-weight: 500; }
+.md-para, .md-list, .md-ol-body { font-family: var(--font-reading); }
 `,
   });
 
   // ---------------------------------------------------------------------------
-  // 6. Claude 风格主题（深色）：继承浅色结构，只覆盖色彩
+  // 8. Claude 夜读主题（保留兼容）
   // ---------------------------------------------------------------------------
   register("claude-dark", {
     nameKey: "theme_claude_dark",
@@ -709,6 +975,7 @@ window.VibeThemeRegistry = (function () {
       "--bg-surface": "#30302e",
       "--sidebar-bg": "#1f1e1d",
       "--topbar-bg": "#262624",
+      "--statusbar-bg": "#1f1e1d",
       "--bg-muted": "#3a3a37",
       "--bg-code": "#1f1e1d",
       "--border-color": "#3f3e3a",
@@ -717,6 +984,7 @@ window.VibeThemeRegistry = (function () {
       "--text-secondary": "#c2c0b6",
       "--text-muted": "#9c9a92",
       "--accent-primary": "#d97757",
+      "--accent-solid": "#c96442",
       "--accent-hover": "#e58b6d",
       "--accent-soft": "rgba(217, 119, 87, 0.16)",
       "--text-on-accent": "#ffffff",
@@ -724,26 +992,26 @@ window.VibeThemeRegistry = (function () {
       "--shadow-md": "0 6px 20px rgba(0, 0, 0, 0.35)",
       "--shadow-lg": "0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.06)",
       "--overlay-bg": "rgba(10, 10, 9, 0.55)",
-      "--lock-bg": "rgba(214, 104, 92, 0.12)",
-      "--lock-border": "#d6685c",
-      "--lock-badge": "#b9554a",
-      "--edit-bg": "rgba(217, 119, 87, 0.12)",
-      "--edit-border": "#d97757",
-      "--edit-badge": "#c96442",
-      "--skip-bg": "rgba(156, 154, 146, 0.08)",
+      "--lock-bg": "rgba(219, 154, 72, 0.10)",
+      "--lock-border": "#db9a48",
+      "--lock-badge": "#e6b065",
+      "--edit-bg": "rgba(140, 176, 120, 0.11)",
+      "--edit-border": "#8cb078",
+      "--edit-badge": "#a5c792",
+      "--skip-bg": "rgba(156, 154, 146, 0.09)",
       "--skip-border": "#6b6a64",
-      "--skip-badge": "#6b6a64",
-      "--constraint-bg": "rgba(169, 140, 200, 0.12)",
+      "--skip-badge": "#b0aea6",
+      "--constraint-bg": "rgba(169, 140, 200, 0.11)",
       "--constraint-border": "#a98cc8",
-      "--constraint-badge": "#8a6aa8",
-      "--context-bg": "rgba(140, 176, 120, 0.12)",
-      "--context-border": "#8cb078",
-      "--context-badge": "#6f8f5e",
+      "--constraint-badge": "#c3a9df",
+      "--context-bg": "rgba(127, 163, 196, 0.11)",
+      "--context-border": "#7fa3c4",
+      "--context-badge": "#9dbdd9",
       "--lang-py": "#7fa3c4",
       "--lang-js": "#d9a94e",
       "--lang-js-kw": "#e0b25c",
       "--status-pass": "#8cb078",
-      "--status-fail": "#d6685c",
+      "--status-fail": "#e07a6f",
       "--mark-bg": "rgba(217, 119, 87, 0.28)",
       "--important-color": "#b79ad3",
       "--important-bg": "rgba(169, 140, 200, 0.1)",
@@ -755,6 +1023,7 @@ window.VibeThemeRegistry = (function () {
   return {
     register,
     apply,
+    toggleMode,
     resolve,
     preview,
     clearPreview,
@@ -769,18 +1038,6 @@ window.VibeThemeRegistry = (function () {
     getSavedId,
   };
 })();
-
-// 主题相关新增词条
-window.VibeI18n.extend("zh", {
-  theme_claude: "Claude 暖白",
-  theme_claude_dark: "Claude 夜读",
-  btn_theme_api: "🎨 主题工作室",
-});
-window.VibeI18n.extend("en", {
-  theme_claude: "Claude Ivory",
-  theme_claude_dark: "Claude Night",
-  btn_theme_api: "🎨 Theme Studio",
-});
 
 // 尽早应用已保存主题，避免首屏闪烁（main.js 初始化时会再次同步）
 window.VibeThemeRegistry.apply(window.VibeThemeRegistry.getSavedId());

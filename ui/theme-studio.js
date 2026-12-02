@@ -178,22 +178,33 @@
       </div>`;
   }
 
+  function isEmbeddedMode() {
+    return Boolean(document.getElementById("theme-studio-panel-root"));
+  }
+
   function render() {
     const reg = R();
     const customs = reg.list().filter((t) => t.custom);
     const radius = parseInt(state.values["--radius-sm"], 10) || 6;
     const fsize = parseFloat(state.values["--font-size-base"]) || 14;
+    const embedded = isEmbeddedMode();
 
-    panel.innerHTML = `
+    const headerHtml = embedded
+      ? ""
+      : `
       <div class="ts-header">
         <div>
           <div class="ts-title">${L("主题工作室", "Theme Studio")}</div>
           <div class="ts-sub">${L("所有改动实时预览，保存后写入本地", "Live preview · saved locally")}</div>
         </div>
         <button class="btn ts-close" data-act="close">✕</button>
-      </div>
+      </div>`;
+
+    panel.innerHTML = `
+      ${headerHtml}
 
       <div class="ts-body">
+        ${embedded ? `<div class="ts-sub" style="margin-bottom:8px;">${L("所有改动实时预览（不遮挡画布），保存后写入本地", "Live preview alongside canvas · saved locally")}</div>` : ""}
         <div class="ts-gallery">
           ${reg.list().map((t) => `
             <button class="ts-theme-chip ${t.id === (state.editingId || state.baseId) ? "active" : ""}" data-pick="${esc(t.id)}" title="${esc(t.displayName)}">
@@ -396,7 +407,7 @@
       render();
       toast(L("已保存：", "Saved: ") + name);
     } catch (e) {
-      toast("⚠️ " + e.message);
+      toast(L("保存失败：", "Save failed: ") + e.message);
     }
   }
 
@@ -449,12 +460,18 @@
         render();
         toast(L("已导入：", "Imported: ") + th.name);
       } catch (e) {
-        toast("⚠️ JSON: " + e.message);
+        toast("JSON: " + e.message);
       }
     },
   };
 
   function ensureDom() {
+    const hostRoot = document.getElementById("theme-studio-panel-root");
+    if (hostRoot) {
+      panel = hostRoot;
+      backdrop = null;
+      return;
+    }
     if (panel) return;
     backdrop = document.createElement("div");
     backdrop.className = "ts-backdrop";
@@ -469,26 +486,64 @@
     });
   }
 
+  function mountInline() {
+    ensureDom();
+    loadFrom(R().getCurrentId() || R().getSavedId());
+    render();
+  }
+
+  function unmountInline() {
+    if (R() && R().clearPreview) {
+      R().clearPreview();
+    }
+  }
+
   function open() {
+    if (isEmbeddedMode() && window.VibeLayout) {
+      window.VibeLayout.openRightPanel("theme");
+      return;
+    }
     ensureDom();
     loadFrom(R().getCurrentId() || R().getSavedId());
     render();
     requestAnimationFrame(() => {
       panel.classList.add("open");
-      backdrop.classList.add("open");
+      if (backdrop) backdrop.classList.add("open");
     });
   }
 
   function close() {
+    if (isEmbeddedMode() && window.VibeLayout) {
+      window.VibeLayout.closeRightPanel();
+      return;
+    }
     if (!panel) return;
     R().clearPreview(); // 未保存的预览会被丢弃
     panel.classList.remove("open");
-    backdrop.classList.remove("open");
+    if (backdrop) backdrop.classList.remove("open");
   }
 
   window.addEventListener("vibedoc:lang-changed", () => {
+    if (isEmbeddedMode() && window.VibeLayout) {
+      const s = window.VibeLayout.getState();
+      if (s.rightOpen && s.rightTab === "theme") render();
+      return;
+    }
     if (panel && panel.classList.contains("open")) render();
   });
 
-  window.VibeThemeStudio = { open, close };
+  window.addEventListener("vibedoc:theme-changed", () => {
+    if (isEmbeddedMode() && window.VibeLayout) {
+      const s = window.VibeLayout.getState();
+      if (s.rightOpen && s.rightTab === "theme" && state) {
+        const cur = R().getCurrentId();
+        if (cur && cur !== state.editingId && cur !== state.baseId) {
+          loadFrom(cur);
+          render();
+        }
+      }
+    }
+  });
+
+  window.VibeThemeStudio = { open, close, mountInline, unmountInline };
 })();
