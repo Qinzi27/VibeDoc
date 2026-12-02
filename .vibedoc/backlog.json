@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "workspace_name": "agitated-tesla",
+  "updated_at": 1796101045,
+  "items": [
+    {
+      "id": "bl_55f0944f",
+      "title": "提高 cjs 文件的可读能力",
+      "category": "feature",
+      "status": "todo",
+      "priority": "high",
+      "notes": "增强 CommonJS (.cjs) 文件在架构渲染器与流程图中的解析分块、require / module.exports 依赖识别及阅读体验。",
+      "linked_file": "core/languages.py",
+      "tags": [
+        "cjs",
+        "可读性"
+      ],
+      "created_at": 1796101045,
+      "updated_at": 1796101045
+    }
+  ]
+}

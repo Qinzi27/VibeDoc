@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Secret Journeys of Ocean Giants — Full-Screen Animated Course</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+      background: #030b16;
+      color: #f1f5f9;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .shell { width: 100%; max-width: 1180px; }
+    .top {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 12px; margin-bottom: 16px;
+    }
+    .top h1 { font-size: 1.35rem; font-weight: 700; }
+    .btns { display: flex; gap: 10px; }
+    button {
+      background: #0f2438; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.3);
+      padding: 8px 16px; border-radius: 10px; font-weight: 600; cursor: pointer;
+      transition: all 0.18s;
+    }
+    button.active, button:hover {
+      background: #2dd4bf; color: #04121c; border-color: #2dd4bf;
+    }
+    .frame {
+      background: #000; border-radius: 16px; overflow: hidden;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    video { width: 100%; display: block; aspect-ratio: 16 / 9; }
+    .note {
+      margin-top: 12px; text-align: center; font-size: 0.85rem; color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="top">
+      <h1>🌊 海洋的秘密旅程：移动生态学与 MegaMove（全屏动画课程）</h1>
+      <div class="btns">
+        <button id="b-zh" class="active" onclick="pick('ZH')">🇨🇳 中文讲解动画</button>
+        <button id="b-en" onclick="pick('EN')">🇦🇺 English Animated Course</button>
+      </div>
+    </div>
+    <div class="frame">
+      <video id="v" controls playsinline preload="metadata" src="MegaMove_Animated_Course_ZH.mp4"></video>
+    </div>
+    <p class="note">Full-bleed 1920×1080 @ 30fps animated biology course • Zero slides, pure visual storytelling</p>
+  </div>
+  <script>
+    const v = document.getElementById('v');
+    function pick(lang) {
+      document.getElementById('b-zh').classList.toggle('active', lang === 'ZH');
+      document.getElementById('b-en').classList.toggle('active', lang === 'EN');
+      v.src = `MegaMove_Animated_Course_${lang}.mp4`;
+      v.play().catch(() => {});
+    }
+  </script>
+</body>
+</html>
