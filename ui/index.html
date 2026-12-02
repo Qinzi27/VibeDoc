@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VibeDoc · 极简 TXT/MD/PY 架构渲染编辑器</title>
+  <title>VibeDoc · 多语言架构渲染编辑器</title>
   <link rel="icon" type="image/png" href="/ui/icon.png" />
   <link rel="stylesheet" href="/ui/style.css" />
 </head>
@@ -22,6 +22,7 @@
         <button class="mode-tab active" data-mode="blocks" data-i18n="tab_blocks">📦 架构渲染器</button>
         <button class="mode-tab" data-mode="flowchart" data-i18n="tab_flowchart">🗺️ 流程图目录</button>
         <button class="mode-tab" data-mode="raw" data-i18n="tab_raw">📝 纯文本无损</button>
+        <button class="mode-tab" data-mode="lab" data-i18n="tab_lab">🧪 协作 Lab</button>
       </div>
     </div>
 
@@ -35,6 +36,13 @@
         </select>
       </div>
       <button id="btn-toggle-tooltip" class="btn btn-toggle" data-i18n="btn_tooltip_off" title="点击开启/关闭函数与命令悬浮窗释义（关闭时也可按住 Option/Alt 键悬停临时查看）">💡 函数释义: 关</button>
+      <button id="btn-toggle-backlog" class="btn btn-toggle active" title="展开/收起文件夹待定事项列表（支持停靠左侧、右侧或双侧分栏）">
+        <span data-i18n="btn_backlog_label">📌 待定事项</span>
+        <span id="backlog-topbar-count" class="backlog-topbar-badge">0</span>
+      </button>
+      <button id="btn-toggle-guide" class="btn btn-toggle" title="在旁边打开简单说明、当前包库阅读教程与不同语言注释方法速查">
+        <span data-i18n="btn_guide_label">📖 使用指南</span>
+      </button>
 
       <label for="lang-select" style="font-size:12px;color:var(--text-secondary);" data-i18n="label_lang">语言:</label>
       <select id="lang-select" class="select-control" title="Switch Language / 切换中英文">
@@ -67,6 +75,9 @@
         </div>
         <div id="project-profile-card" class="project-profile-card"></div>
       </div>
+
+      <!-- 双侧分栏模式下的左侧「待定功能」面板槽位 -->
+      <div id="backlog-left-slot" class="backlog-left-slot hidden"></div>
 
       <div class="sidebar-tree-section">
         <div class="sidebar-header-row">
@@ -128,7 +139,23 @@
           <textarea id="raw-textarea" class="raw-editor-textarea" spellcheck="false"></textarea>
         </div>
       </div>
+
+      <!-- 模式 3: 人机协作实验室视图 (Human-AI Collaboration Lab) -->
+      <div id="view-lab" class="canvas-container" style="display:none;">
+        <div id="lab-stage-root"></div>
+      </div>
     </main>
+
+    <!-- 文件夹待定事项侧边栏（默认右侧，支持一键切换左侧 / 左右双侧分栏与拖拽调宽） -->
+    <aside id="backlog-sidebar" class="backlog-sidebar" aria-label="Folder Pending Backlog">
+      <div id="backlog-resize-handle" class="backlog-resize-handle" title="拖拽调整宽度 / Drag to resize"></div>
+      <div id="backlog-panel-root" class="backlog-panel-root"></div>
+    </aside>
+
+    <!-- 侧边快捷帮助与包库阅读教程抽屉（不遮挡正文，随时可在旁边对照阅读） -->
+    <aside id="guide-drawer" class="guide-drawer hidden" aria-label="VibeDoc Quick Guide and Comment Reference">
+      <div id="guide-panel-root" class="guide-panel-root"></div>
+    </aside>
   </div>
 
   <!-- 点击方块弹出的窗口化修改器 (Windowed Block Inspector & Editor Modal) -->
@@ -193,6 +220,9 @@
   <script src="/ui/themes.js"></script>
   <script src="/ui/theme-studio.js"></script>
   <script src="/ui/renderers.js"></script>
+  <script src="/ui/lab.js"></script>
+  <script src="/ui/backlog.js"></script>
+  <script src="/ui/guide.js"></script>
   <script src="/ui/main.js"></script>
 </body>
 </html>

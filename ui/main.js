@@ -102,6 +102,13 @@
 
   function canLeaveDocument() {
     if (rawSaving || workspaceLoading) return false;
+    if (window.VibeCollabLab && window.VibeCollabLab.hasPendingSandboxChanges && window.VibeCollabLab.hasPendingSandboxChanges()) {
+      const msg =
+        window.VibeI18n && window.VibeI18n.getLang() === "en"
+          ? "Lab sandbox has unapplied boundary changes. Discard them and continue?"
+          : "协作 Lab 沙盒中有尚未写回的权限边界变更，放弃并继续？";
+      if (!window.confirm(msg)) return false;
+    }
     return finishBlockEdit() && discardRawDraft();
   }
 
@@ -350,21 +357,12 @@
     const isSkillMd = upperName === "SKILL.MD";
     const isReadme = upperName === "README.MD";
     const extLabel = (name.split(".").pop() || "TXT").toUpperCase();
+    const langMeta = window.VibeRendererRegistry.getLanguageMeta ? window.VibeRendererRegistry.getLanguageMeta(f) : null;
     const icon = isSkillMd
       ? "🧩"
       : isReadme
       ? "📘"
-      : f.endsWith(".py")
-      ? "🐍"
-      : f.endsWith(".js") || f.endsWith(".mjs") || f.endsWith(".cjs") || f.endsWith(".ts")
-      ? "⚡"
-      : f.endsWith(".md") || f.endsWith(".mdx") || f.endsWith(".mdc")
-      ? "📝"
-      : f.endsWith(".json") || f.endsWith(".yaml") || f.endsWith(".yml") || f.endsWith(".toml")
-      ? "⚙️"
-      : f.endsWith(".sh")
-      ? "🐚"
-      : "📄";
+      : (langMeta && langMeta.icon) || "📄";
 
     const rightBadge = isSkillMd
       ? `<span class="tree-skill-tag">SKILL</span>`
@@ -504,6 +502,7 @@
     initDefaultTreeExpansion();
     renderWorkspaceHeader();
     renderFileList();
+    window.dispatchEvent(new CustomEvent("vibedoc:workspace-changed", { detail: { workspace: workspaceProfile } }));
     return data;
   }
 
@@ -540,6 +539,7 @@
       }
       renderWorkspaceHeader();
       renderFileList();
+      window.dispatchEvent(new CustomEvent("vibedoc:workspace-changed", { detail: { workspace: workspaceProfile } }));
       workspaceLoading = false;
       if (nextFile) {
         await openDocument(nextFile);
@@ -611,6 +611,7 @@
           initDefaultTreeExpansion();
           renderWorkspaceHeader();
           renderFileList();
+          window.dispatchEvent(new CustomEvent("vibedoc:workspace-changed", { detail: { workspace: workspaceProfile } }));
           workspaceLoading = false;
           if (nextFile) await openDocument(nextFile);
           else clearDocumentView();
@@ -738,6 +739,7 @@
       renderBlockCanvas();
       renderOutline();
       renderFileList();
+      window.dispatchEvent(new CustomEvent("vibedoc:document-loaded", { detail: { path: filepath } }));
 
       if (targetAnchorOrLine) {
         scrollToAnchorOrLine(targetAnchorOrLine);
@@ -1270,6 +1272,7 @@
       updateStatsPill();
       renderBlockCanvas();
       renderOutline();
+      window.dispatchEvent(new CustomEvent("vibedoc:document-loaded", { detail: { path: currentFile } }));
       stage.scrollTop = scrollTop;
     } catch (error) {
       draft.errorKey = "inline_save_error";
@@ -1301,7 +1304,9 @@
     modalLineRange.textContent = `L${seg.start_line}-${seg.end_line}`;
     modalTagSelect.value = tag;
     modalSigPreview.textContent = seg.signature || `Module L${seg.start_line}-${seg.end_line}`;
-    modalPurposePreview.textContent = seg.purpose_comment ? `# ${seg.purpose_comment}` : "";
+    const langMeta = window.VibeRendererRegistry.getLanguageMeta ? window.VibeRendererRegistry.getLanguageMeta(currentFile) : null;
+    const purposePrefix = (langMeta && (langMeta.commentLine || (langMeta.commentBlock && langMeta.commentBlock[0]))) || "#";
+    modalPurposePreview.textContent = seg.purpose_comment ? `${purposePrefix} ${seg.purpose_comment}` : "";
     modalRawEditor.value = draft.value;
     const hashLabel = i18n ? i18n.t("hash_prefix") : "区块完整性指纹 SHA-256:";
     modalHashInfo.textContent = `${hashLabel} #${seg.block_hash || "-"}`;
@@ -1340,14 +1345,9 @@
       lines[0] = lines[0].replace(/@AI:(LOCK|EDIT|SKIP|CONSTRAINT|CONTEXT)/i, `@AI:${newTag}`);
       modalRawEditor.value = lines.join("\n");
     } else {
-      const fn = (currentFile || "").toLowerCase();
-      if (/\.(md|markdown|mdx|mdc)$/.test(fn)) {
-        modalRawEditor.value = [`<!-- @AI:${newTag} -->`, ...lines, "<!-- @AI:END -->"].join("\n");
-      } else if (/\.(js|mjs|cjs|ts)$/.test(fn)) {
-        modalRawEditor.value = [`// @AI:${newTag}`, ...lines].join("\n");
-      } else {
-        modalRawEditor.value = [`# @AI:${newTag}`, ...lines].join("\n");
-      }
+      modalRawEditor.value = window.VibeRendererRegistry.wrapAiTagForFile
+        ? window.VibeRendererRegistry.wrapAiTagForFile(currentFile, newTag, lines)
+        : [`# @AI:${newTag}`, ...lines].join("\n");
     }
 
     const isLock = newTag === "LOCK";
@@ -1431,9 +1431,58 @@
   });
 
   // ---------------------------------------------------------------------------
-  // 6. 顶部视图模式切换 (架构渲染器 / 流程图目录 / 纯文本无损)
+  // 6. 顶部视图模式切换 (架构渲染器 / 流程图目录 / 纯文本无损 / 协作 Lab) 与宿主接口
   // ---------------------------------------------------------------------------
   const viewFlowchartEl = document.getElementById("view-flowchart");
+  const viewLabEl = document.getElementById("view-lab");
+
+  window.VibeDocHost = {
+    getState() {
+      return { currentFile, currentDocData, currentRawText, workspaceProfile, workspaceFiles };
+    },
+    hasUnsavedDraft() {
+      captureBlockDraft();
+      const dirtyBlock = Boolean(activeBlockDraft && activeBlockDraft.value !== activeBlockDraft.segment.raw_text);
+      const dirtyRaw = rawTextarea.value !== currentRawText;
+      return dirtyBlock || dirtyRaw;
+    },
+    applyExternalDocumentUpdate(parsed, rawText) {
+      currentDocData = parsed;
+      currentRawText = rawText;
+      rawTextarea.value = currentRawText;
+      updateStatsPill();
+      renderBlockCanvas();
+      renderOutline();
+      renderFileList();
+    },
+    async openFile(filepath) {
+      if (filepath && filepath !== currentFile) {
+        await openDocument(filepath);
+      }
+    },
+    async reloadCurrentDocument() {
+      if (currentFile && !this.hasUnsavedDraft()) {
+        await openDocument(currentFile);
+      }
+    },
+    jumpToSegment(segId) {
+      const blocksTab = document.querySelector('.mode-tab[data-mode="blocks"]');
+      if (blocksTab) blocksTab.click();
+      const targetDom = viewBlocksEl.querySelector(`[data-seg-id="${segId}"]`);
+      if (targetDom) targetDom.scrollIntoView({ behavior: "smooth", block: "center" });
+    },
+    async sendTaskToLab(taskBrief, linkedFile) {
+      if (linkedFile && linkedFile !== currentFile) {
+        await openDocument(linkedFile);
+      }
+      if (window.VibeCollabLab && window.VibeCollabLab.setTaskBrief) {
+        window.VibeCollabLab.setTaskBrief(taskBrief || "");
+      }
+      const labTab = document.querySelector('.mode-tab[data-mode="lab"]');
+      if (labTab) labTab.click();
+    },
+  };
+
   document.querySelectorAll(".mode-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (rawSaving || workspaceLoading) return;
@@ -1445,8 +1494,17 @@
       viewBlocksEl.style.display = mode === "blocks" ? "flex" : "none";
       if (viewFlowchartEl) viewFlowchartEl.style.display = mode === "flowchart" ? "flex" : "none";
       viewRawEl.style.display = mode === "raw" ? "flex" : "none";
+      if (viewLabEl) viewLabEl.style.display = mode === "lab" ? "flex" : "none";
+      if (window.VibeCollabLab) {
+        if (mode === "lab") window.VibeCollabLab.onActivate();
+        else window.VibeCollabLab.onDeactivate();
+      }
     });
   });
+
+  if (window.VibeCollabLab) window.VibeCollabLab.init();
+  if (window.VibeBacklog) window.VibeBacklog.init();
+  if (window.VibeGuide) window.VibeGuide.init();
 
   // 浏览器刷新或关闭时提醒尚未保存的块/全文草稿。
   // Warn before browser reload or close when a block or full-document draft remains unsaved.

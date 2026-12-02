@@ -19,25 +19,15 @@ import re
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 
-SUPPORTED_EXTS = {
-    ".txt",
-    ".md",
-    ".markdown",
-    ".mdx",
-    ".mdc",
-    ".py",
-    ".js",
-    ".mjs",
-    ".cjs",
-    ".ts",
-    ".json",
-    ".yaml",
-    ".yml",
-    ".toml",
-    ".sh",
-    ".bash",
-    ".zsh",
-}
+from core.languages import (
+    LANGUAGE_SPECS,
+    get_code_extensions,
+    get_doc_extensions,
+    get_language_by_filename,
+    get_supported_extensions,
+)
+
+SUPPORTED_EXTS = get_supported_extensions()
 
 IGNORED_DIRS = {
     ".git",
@@ -50,9 +40,18 @@ IGNORED_DIRS = {
     "env",
     "dist",
     "build",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".gradle",
+    ".cache",
+    "Pods",
+    "DerivedData",
+    "coverage",
     ".idea",
     ".vscode",
     ".system_generated",
+    ".vibedoc",
     "VibeDoc.app",
     ".pytest_cache",
     ".mypy_cache",
@@ -103,25 +102,6 @@ def scan_workspace_files(workspace_dir: Path, app_root_dir: Path, max_depth: int
     workspace_dir = workspace_dir.resolve()
     app_root_dir = app_root_dir.resolve()
 
-    # 若当前处于默认 VibeDoc 自身根目录，保持精简示例视图（仅展示根目录文档与 examples/）
-    if workspace_dir == app_root_dir:
-        results: List[str] = []
-        for folder in [workspace_dir / "examples", workspace_dir]:
-            if not folder.exists():
-                continue
-            for p in sorted(folder.iterdir()):
-                if (
-                    p.is_file()
-                    and p.suffix.lower() in SUPPORTED_EXTS
-                    and not p.name.startswith(".")
-                    and p.name != "app.py"
-                ):
-                    rel = str(p.relative_to(workspace_dir)).replace("\\", "/")
-                    if rel not in results:
-                        results.append(rel)
-        return results
-
-    # 外部任意项目文件夹（如 skills 项目、Python/JS 仓库）：递归扫描完整目录结构
     collected: List[str] = []
 
     HIGH_PRIORITY_DIRS = {
@@ -154,6 +134,9 @@ def scan_workspace_files(workspace_dir: Path, app_root_dir: Path, max_depth: int
             return (2, LOW_PRIORITY_DIRS[low], low)
         return (1, 50, low)
 
+    doc_exts = get_doc_extensions()
+    code_exts = get_code_extensions()
+
     def _file_sort_key(f: Path):
         low = f.name.lower()
         ext = f.suffix.lower()
@@ -161,9 +144,9 @@ def scan_workspace_files(workspace_dir: Path, app_root_dir: Path, max_depth: int
             return (0, low)
         if low == "readme.md":
             return (1, low)
-        if ext in (".md", ".markdown", ".mdx", ".mdc", ".txt"):
+        if ext in doc_exts:
             return (2, low)
-        if ext in (".py", ".js", ".mjs", ".cjs", ".ts", ".sh"):
+        if ext in code_exts:
             return (3, low)
         return (4, low)
 
@@ -189,11 +172,30 @@ def scan_workspace_files(workspace_dir: Path, app_root_dir: Path, max_depth: int
 
         for f in sorted(files_in_dir, key=_file_sort_key):
             rel = str(f.relative_to(workspace_dir)).replace("\\", "/")
-            collected.append(rel)
+            if rel not in collected:
+                collected.append(rel)
 
         for d in sorted(dirs_in_dir, key=_dir_sort_key):
             _walk(d, depth + 1)
 
+    # 若当前处于默认 VibeDoc 自身根目录，保持精简示例视图（仅展示 examples/ 及其子项目与根目录文档）
+    if workspace_dir == app_root_dir:
+        examples_dir = workspace_dir / "examples"
+        if examples_dir.exists():
+            _walk(examples_dir, 1)
+        for p in sorted(workspace_dir.iterdir(), key=_file_sort_key):
+            if (
+                p.is_file()
+                and p.suffix.lower() in SUPPORTED_EXTS
+                and not p.name.startswith(".")
+                and p.name != "app.py"
+            ):
+                rel = str(p.relative_to(workspace_dir)).replace("\\", "/")
+                if rel not in collected:
+                    collected.append(rel)
+        return collected
+
+    # 外部任意项目文件夹（如 skills 项目、Python/JS 仓库）：递归扫描完整目录结构
     _walk(workspace_dir, 0)
     return collected
 
@@ -258,8 +260,8 @@ def detect_project_profile(workspace_dir: Path, rel_files: List[str], app_root_d
         type_icon = "✨"
         badge_zh = "VibeDoc 示例项目"
         badge_en = "VibeDoc Workspace"
-        summary_zh = "内置多格式架构渲染示例 (.txt / .md / .py / .js)"
-        summary_en = "Built-in multi-format architecture examples"
+        summary_zh = "内置多语言架构渲染示例 (.txt / .md / Web / 系统与脚本语言)"
+        summary_en = "Built-in multi-language architecture examples"
     elif has_root_skill and not has_sub_skills:
         proj_type = "ai_skill_single"
         type_icon = "🧩"
@@ -282,27 +284,90 @@ def detect_project_profile(workspace_dir: Path, rel_files: List[str], app_root_d
         badge_en = "AI Plugin Bundle"
         summary_zh = "包含插件清单与扩展组件的项目"
         summary_en = "AI Plugin bundle with skills, hooks, or MCP configs"
-    elif has_package_json or ext_counts.get(".js", 0) + ext_counts.get(".mjs", 0) + ext_counts.get(".ts", 0) > ext_counts.get(".py", 0):
-        proj_type = "js_node_project"
-        type_icon = "⚡"
-        badge_zh = "JavaScript / Node 项目"
-        badge_en = "JS / Node Project"
-        summary_zh = "前端或 Node.js 模块工程"
-        summary_en = "JavaScript / ES Module project"
-    elif has_pyproject or ext_counts.get(".py", 0) > 0:
-        proj_type = "python_project"
-        type_icon = "🐍"
-        badge_zh = "Python 项目"
-        badge_en = "Python Project"
-        summary_zh = "Python 源码与脚本工程"
-        summary_en = "Python module and script project"
     else:
-        proj_type = "markdown_docs"
-        type_icon = "📚"
-        badge_zh = "架构与文档项目"
-        badge_en = "Markdown & Docs Repo"
-        summary_zh = "纯文本与 Markdown 规范文档集合"
-        summary_en = "Plain text and Markdown documentation repository"
+        # 通用多语言项目识别：优先依据项目标记文件（tsconfig / Cargo.toml / go.mod 等），再依据主语言文件占比
+        lang_counts: Dict[str, int] = {}
+        for rel in rel_files:
+            spec = get_language_by_filename(rel)
+            if spec and spec.category in ("code", "markup", "style"):
+                lang_counts[spec.id] = lang_counts.get(spec.id, 0) + 1
+
+        matched_spec = None
+        for spec in LANGUAGE_SPECS:
+            if not spec.project_markers or not spec.project_type:
+                continue
+            if spec.id in ("python", "javascript"):
+                continue
+            for marker in spec.project_markers:
+                if marker.startswith("*."):
+                    suffix = marker[1:].lower()
+                    if any(r.lower().endswith(suffix) for r in rel_files) or any(
+                        p.name.lower().endswith(suffix) for p in workspace_dir.iterdir() if p.is_file()
+                    ):
+                        matched_spec = spec
+                        break
+                elif marker in rel_files or (workspace_dir / marker).exists():
+                    matched_spec = spec
+                    break
+            if matched_spec:
+                break
+
+        ts_count = lang_counts.get("typescript", 0) + lang_counts.get("tsx", 0)
+        js_count = lang_counts.get("javascript", 0) + lang_counts.get("jsx", 0)
+        py_count = lang_counts.get("python", 0)
+
+        if matched_spec is not None:
+            proj_type = matched_spec.project_type
+            type_icon = matched_spec.icon
+            badge_zh = matched_spec.project_badge_zh
+            badge_en = matched_spec.project_badge_en
+            summary_zh = matched_spec.project_summary_zh
+            summary_en = matched_spec.project_summary_en
+        elif ts_count > 0 and ts_count >= py_count and ts_count >= js_count:
+            proj_type = "ts_project"
+            type_icon = "🔷"
+            badge_zh = "TypeScript 项目"
+            badge_en = "TypeScript Project"
+            summary_zh = "TypeScript 类型化前端或 Node 工程"
+            summary_en = "Typed TypeScript application or library"
+        elif has_package_json or (js_count + ts_count) > py_count:
+            proj_type = "js_node_project"
+            type_icon = "⚡"
+            badge_zh = "JavaScript / Node 项目"
+            badge_en = "JS / Node Project"
+            summary_zh = "前端或 Node.js 模块工程"
+            summary_en = "JavaScript / ES Module project"
+        elif has_pyproject or py_count > 0:
+            proj_type = "python_project"
+            type_icon = "🐍"
+            badge_zh = "Python 项目"
+            badge_en = "Python Project"
+            summary_zh = "Python 源码与脚本工程"
+            summary_en = "Python module and script project"
+        elif lang_counts:
+            dominant_id = max(lang_counts.items(), key=lambda kv: kv[1])[0]
+            dom_spec = next((s for s in LANGUAGE_SPECS if s.id == dominant_id), None)
+            if dom_spec and dom_spec.project_type:
+                proj_type = dom_spec.project_type
+                type_icon = dom_spec.icon
+                badge_zh = dom_spec.project_badge_zh
+                badge_en = dom_spec.project_badge_en
+                summary_zh = dom_spec.project_summary_zh
+                summary_en = dom_spec.project_summary_en
+            else:
+                proj_type = "markdown_docs"
+                type_icon = "📚"
+                badge_zh = "架构与文档项目"
+                badge_en = "Markdown & Docs Repo"
+                summary_zh = "纯文本与 Markdown 规范文档集合"
+                summary_en = "Plain text and Markdown documentation repository"
+        else:
+            proj_type = "markdown_docs"
+            type_icon = "📚"
+            badge_zh = "架构与文档项目"
+            badge_en = "Markdown & Docs Repo"
+            summary_zh = "纯文本与 Markdown 规范文档集合"
+            summary_en = "Plain text and Markdown documentation repository"
 
     home_str = str(Path.home())
     full_str = str(workspace_dir)

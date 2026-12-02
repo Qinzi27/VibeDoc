@@ -20,12 +20,19 @@ from pathlib import Path
 import importlib
 from urllib.parse import urlparse, parse_qs
 
+import core.agent_runner
+import core.backlog
+import core.collab
+import core.languages
 import core.parser
 import core.project
+import core.watcher
 from core.parser import parse_document, update_segment_in_document
 
 ROOT_DIR = Path(__file__).resolve().parent
 STATE_FILE = Path("/tmp/vibedoc_active_workspace.txt")
+WATCH_MANAGER = core.watcher.CollabWatchManager()
+AGENT_RUNNER = core.agent_runner.AgentRunnerManager()
 
 
 def _load_saved_workspace() -> Path:
@@ -74,6 +81,7 @@ def safe_resolve_ui_path(rel_path: str) -> Path:
 
 
 def get_workspace_payload(preferred_file: str = "") -> dict:
+    importlib.reload(core.languages)
     importlib.reload(core.project)
     ws_dir = get_active_workspace()
     files = core.project.scan_workspace_files(ws_dir, ROOT_DIR)
@@ -168,6 +176,29 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._send_json(get_workspace_payload())
             return
 
+        if route == "/api/asset":
+            rel_path = qs.get("path", [""])[0].strip()
+            doc_path = qs.get("doc", [""])[0].strip()
+            if not rel_path:
+                self.send_error(400, "Missing asset path")
+                return
+            ws_dir = get_active_workspace()
+            candidates = []
+            if doc_path and "/" in doc_path:
+                doc_dir = doc_path.rsplit("/", 1)[0]
+                candidates.append(f"{doc_dir}/{rel_path}")
+            candidates.append(rel_path)
+            for cand in candidates:
+                try:
+                    target = safe_resolve_workspace_path(cand)
+                    if target.exists() and target.is_file():
+                        self._serve_static(target)
+                        return
+                except ValueError:
+                    continue
+            self.send_error(404, f"Asset not found: {rel_path}")
+            return
+
         if route == "/api/document":
             rel_path = qs.get("path", ["README.md"])[0]
             try:
@@ -178,6 +209,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if not target.exists() or not target.is_file():
                 self._send_json({"error": f"File not found: {rel_path}"}, 404)
                 return
+            importlib.reload(core.languages)
             importlib.reload(core.parser)
             raw_text = target.read_text(encoding="utf-8", errors="replace")
             parsed = core.parser.parse_document(raw_text, filename=rel_path)
@@ -186,6 +218,32 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 "raw_text": raw_text,
                 "parsed": parsed,
             })
+            return
+
+        if route == "/api/lab/watch/status":
+            focus_file = qs.get("file", [""])[0].strip()
+            payload = WATCH_MANAGER.poll(get_active_workspace(), ROOT_DIR, focus_file=focus_file or None)
+            self._send_json(payload)
+            return
+
+        if route == "/api/lab/agent/presets":
+            self._send_json({"ok": True, "presets": core.agent_runner.detect_agent_presets()})
+            return
+
+        if route == "/api/lab/agent/status":
+            run_id = qs.get("run_id", [""])[0].strip() or None
+            self._send_json(AGENT_RUNNER.get_status(run_id=run_id))
+            return
+
+        if route == "/api/backlog":
+            importlib.reload(core.backlog)
+            self._send_json(core.backlog.load_backlog(get_active_workspace()))
+            return
+
+        if route == "/api/backlog/export":
+            importlib.reload(core.backlog)
+            lang = qs.get("lang", ["zh"])[0].strip() or "zh"
+            self._send_json(core.backlog.export_backlog_markdown(get_active_workspace(), lang=lang))
             return
 
         self._send_json({"error": "Not found"}, 404)
@@ -313,6 +371,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             # 保存前解析候选全文，使响应能直接恢复区块渲染。
             # Parse the candidate document before saving so the response can restore block rendering directly.
             updated_text = update_segment_in_document(orig_text, start_line, end_line, new_raw_text)
+            importlib.reload(core.languages)
             importlib.reload(core.parser)
             parsed = core.parser.parse_document(updated_text, filename=rel_path)
             try:
@@ -338,6 +397,437 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             self._send_json({"ok": True, "path": rel_path})
+            return
+
+        # =====================================================================
+        # 人机协作实验室 API (/api/lab/*)
+        # =====================================================================
+        if route == "/api/lab/compile":
+            rel_path = str(data.get("path", "")).strip()
+            mode = str(data.get("mode", "hard")).strip()
+            task = str(data.get("task", ""))
+            options = data.get("options") if isinstance(data.get("options"), dict) else {}
+            handoff_options = data.get("handoff_options") if isinstance(data.get("handoff_options"), dict) else None
+            content = data.get("content")
+            disk_text = None
+            if rel_path:
+                try:
+                    target = safe_resolve_workspace_path(rel_path)
+                    if target.exists() and target.is_file():
+                        disk_text = target.read_text(encoding="utf-8", errors="replace")
+                except (ValueError, OSError) as err:
+                    if content is None:
+                        self._send_json({"ok": False, "error": str(err)}, 400)
+                        return
+            if content is None:
+                if disk_text is None:
+                    self._send_json({"ok": False, "error": f"File not found: {rel_path}"}, 404)
+                    return
+                content = disk_text
+            importlib.reload(core.languages)
+            importlib.reload(core.parser)
+            importlib.reload(core.collab)
+            payload = core.collab.compile_collab_packet(
+                str(content),
+                filename=rel_path or "document.txt",
+                mode=mode,
+                task=task,
+                options=options,
+                disk_text=disk_text,
+                handoff_options=handoff_options,
+            )
+            self._send_json(payload)
+            return
+
+        if route == "/api/lab/sandbox/mutate":
+            rel_path = str(data.get("path", "")).strip()
+            action = str(data.get("action", "")).strip()
+            if not rel_path or not action:
+                self._send_json({"ok": False, "error": "Missing path or action"}, 400)
+                return
+            try:
+                target = safe_resolve_workspace_path(rel_path)
+                disk_text = target.read_text(encoding="utf-8", errors="replace")
+            except (ValueError, OSError) as err:
+                self._send_json({"ok": False, "error": str(err)}, 400)
+                return
+            sandbox_text = data["content"] if isinstance(data.get("content"), str) else disk_text
+            mode = str(data.get("mode", "hard")).strip()
+            task = str(data.get("task", ""))
+            options = data.get("options") if isinstance(data.get("options"), dict) else {}
+            handoff_options = data.get("handoff_options") if isinstance(data.get("handoff_options"), dict) else None
+            payload_args = data.get("payload") if isinstance(data.get("payload"), dict) else {}
+            importlib.reload(core.languages)
+            importlib.reload(core.parser)
+            importlib.reload(core.collab)
+            try:
+                mutation = core.collab.mutate_boundary_sandbox(
+                    sandbox_text, rel_path, action=action, payload=payload_args
+                )
+            except (KeyError, TypeError, ValueError) as err:
+                self._send_json({"ok": False, "error": str(err)}, 400)
+                return
+            packet = core.collab.compile_collab_packet(
+                mutation["new_content"],
+                filename=rel_path,
+                mode=mode,
+                task=task,
+                options=options,
+                disk_text=disk_text,
+                handoff_options=handoff_options,
+            )
+            self._send_json({
+                "ok": True,
+                "new_content": mutation["new_content"],
+                "changed": mutation["changed"],
+                "note_zh": mutation["note_zh"],
+                "note_en": mutation["note_en"],
+                "packet": packet,
+            })
+            return
+
+        if route == "/api/lab/sandbox/apply":
+            rel_path = str(data.get("path", "")).strip()
+            new_content = data.get("new_content")
+            confirmed = data.get("confirmed") is True
+            if not rel_path or not isinstance(new_content, str):
+                self._send_json({"ok": False, "error": "Invalid sandbox apply payload"}, 400)
+                return
+            if not confirmed:
+                self._send_json({"ok": False, "error": "confirmation_required"}, 400)
+                return
+            if "expected_workspace" in data and data["expected_workspace"] != str(get_active_workspace()):
+                self._send_json({"ok": False, "error": "document_conflict"}, 409)
+                return
+            try:
+                target = safe_resolve_workspace_path(rel_path)
+                orig_text = target.read_text(encoding="utf-8", errors="replace")
+            except (ValueError, OSError) as err:
+                self._send_json({"ok": False, "error": str(err)}, 400)
+                return
+            if "expected_content" in data and data["expected_content"] != orig_text:
+                self._send_json({"ok": False, "error": "document_conflict"}, 409)
+                return
+            importlib.reload(core.languages)
+            importlib.reload(core.parser)
+            importlib.reload(core.collab)
+            diff_report = core.collab.compute_boundary_diff(orig_text, new_content, filename=rel_path)
+            parsed = core.parser.parse_document(new_content, filename=rel_path)
+            try:
+                target.write_text(new_content, encoding="utf-8")
+            except OSError as err:
+                self._send_json({"ok": False, "error": f"Cannot save file: {err}"}, 500)
+                return
+            mode = str(data.get("mode", "hard")).strip()
+            task = str(data.get("task", ""))
+            options = data.get("options") if isinstance(data.get("options"), dict) else {}
+            handoff_options = data.get("handoff_options") if isinstance(data.get("handoff_options"), dict) else None
+            packet = core.collab.compile_collab_packet(
+                new_content,
+                filename=rel_path,
+                mode=mode,
+                task=task,
+                options=options,
+                disk_text=new_content,
+                handoff_options=handoff_options,
+            )
+            import hashlib as _hl, time as _t
+            receipt = {
+                "timestamp": int(_t.time()),
+                "path": rel_path,
+                "before_hash": _hl.sha256(orig_text.encode("utf-8")).hexdigest()[:16],
+                "after_hash": _hl.sha256(new_content.encode("utf-8")).hexdigest()[:16],
+                "added": diff_report["added"],
+                "removed": diff_report["removed"],
+                "preserved": diff_report["code_integrity"]["preserved"],
+            }
+            self._send_json({
+                "ok": True,
+                "path": rel_path,
+                "raw_text": new_content,
+                "parsed": parsed,
+                "packet": packet,
+                "receipt": receipt,
+            })
+            return
+
+        if route == "/api/lab/review":
+            rel_path = str(data.get("path", "")).strip()
+            candidate_text = data.get("candidate_text")
+            if not isinstance(candidate_text, str):
+                self._send_json({"ok": False, "error": "Missing candidate_text"}, 400)
+                return
+            original_text = data.get("original_text")
+            if original_text is None:
+                try:
+                    target = safe_resolve_workspace_path(rel_path)
+                    original_text = target.read_text(encoding="utf-8", errors="replace")
+                except (ValueError, OSError) as err:
+                    self._send_json({"ok": False, "error": str(err)}, 400)
+                    return
+            auto_restore = bool(data.get("auto_restore_locks", False))
+            importlib.reload(core.languages)
+            importlib.reload(core.parser)
+            importlib.reload(core.collab)
+            report = core.collab.review_ai_proposal(
+                str(original_text),
+                candidate_text,
+                filename=rel_path or "document.txt",
+                auto_restore_locks=auto_restore,
+            )
+            self._send_json(report)
+            return
+
+        if route == "/api/lab/simulate":
+            rel_path = str(data.get("path", "")).strip()
+            scenario = str(data.get("scenario", "compliant")).strip()
+            original_text = data.get("original_text")
+            if original_text is None:
+                try:
+                    target = safe_resolve_workspace_path(rel_path)
+                    original_text = target.read_text(encoding="utf-8", errors="replace")
+                except (ValueError, OSError) as err:
+                    self._send_json({"ok": False, "error": str(err)}, 400)
+                    return
+            importlib.reload(core.languages)
+            importlib.reload(core.parser)
+            importlib.reload(core.collab)
+            result = core.collab.simulate_ai_proposal(
+                str(original_text), filename=rel_path or "document.txt", scenario=scenario
+            )
+            self._send_json(result)
+            return
+
+        if route == "/api/lab/apply":
+            rel_path = str(data.get("path", "")).strip()
+            candidate_text = data.get("candidate_text")
+            auto_restore = bool(data.get("auto_restore_locks", False))
+            if not rel_path or not isinstance(candidate_text, str):
+                self._send_json({"ok": False, "error": "Invalid apply parameters"}, 400)
+                return
+            if "expected_workspace" in data and data["expected_workspace"] != str(get_active_workspace()):
+                self._send_json({"ok": False, "error": "document_conflict"}, 409)
+                return
+            try:
+                target = safe_resolve_workspace_path(rel_path)
+                orig_text = target.read_text(encoding="utf-8", errors="replace")
+            except (ValueError, OSError) as err:
+                self._send_json({"ok": False, "error": str(err)}, 400)
+                return
+            if "expected_content" in data and data["expected_content"] != orig_text:
+                self._send_json({"ok": False, "error": "document_conflict"}, 409)
+                return
+            importlib.reload(core.languages)
+            importlib.reload(core.parser)
+            importlib.reload(core.collab)
+            review = core.collab.review_ai_proposal(
+                orig_text, candidate_text, filename=rel_path, auto_restore_locks=auto_restore
+            )
+            if not review["passed"]:
+                self._send_json({"ok": False, "error": "guardrail_blocked", "review": review}, 422)
+                return
+            final_text = review["final_text"]
+            target.write_text(final_text, encoding="utf-8")
+            parsed = core.parser.parse_document(final_text, filename=rel_path)
+            import hashlib as _hl, time as _t
+            receipt = {
+                "timestamp": int(_t.time()),
+                "path": rel_path,
+                "before_hash": _hl.sha256(orig_text.encode("utf-8")).hexdigest()[:16],
+                "after_hash": _hl.sha256(final_text.encode("utf-8")).hexdigest()[:16],
+                "auto_restored_locks": review["auto_restored_locks"],
+                "diff_stats": review["diff_stats"],
+            }
+            self._send_json({
+                "ok": True,
+                "path": rel_path,
+                "raw_text": final_text,
+                "parsed": parsed,
+                "review": review,
+                "receipt": receipt,
+            })
+            return
+
+        if route == "/api/lab/add_constraint":
+            rel_path = str(data.get("path", "")).strip()
+            rule_text = str(data.get("rule_text", "")).strip()
+            if not rel_path or not rule_text:
+                self._send_json({"ok": False, "error": "Missing path or rule_text"}, 400)
+                return
+            try:
+                target = safe_resolve_workspace_path(rel_path)
+                orig_text = target.read_text(encoding="utf-8", errors="replace")
+            except (ValueError, OSError) as err:
+                self._send_json({"ok": False, "error": str(err)}, 400)
+                return
+            if "expected_content" in data and data["expected_content"] != orig_text:
+                self._send_json({"ok": False, "error": "document_conflict"}, 409)
+                return
+            importlib.reload(core.languages)
+            importlib.reload(core.parser)
+            importlib.reload(core.collab)
+            updated = core.collab.insert_constraint_block(orig_text, rel_path, rule_text)
+            target.write_text(updated, encoding="utf-8")
+            parsed = core.parser.parse_document(updated, filename=rel_path)
+            self._send_json({"ok": True, "path": rel_path, "raw_text": updated, "parsed": parsed})
+            return
+
+        if route == "/api/lab/benchmarks":
+            importlib.reload(core.collab)
+            self._send_json(core.collab.run_lab_benchmarks())
+            return
+
+        # =====================================================================
+        # 外部 AI 实时盯盘与轨迹回放 API (/api/lab/watch/*)
+        # =====================================================================
+        if route == "/api/lab/watch/start":
+            focus_file = str(data.get("focus_file", "")).strip()
+            label = str(data.get("label", "External AI (Codex / Agent)")).strip()
+            payload = WATCH_MANAGER.start_session(
+                get_active_workspace(), ROOT_DIR, focus_file=focus_file, label=label
+            )
+            self._send_json(payload)
+            return
+
+        if route == "/api/lab/watch/stop":
+            focus_file = str(data.get("focus_file", "")).strip()
+            payload = WATCH_MANAGER.stop_session(focus_file=focus_file or None)
+            self._send_json(payload)
+            return
+
+        if route == "/api/lab/watch/restore_locks":
+            rel_path = str(data.get("path", "")).strip()
+            if not rel_path:
+                self._send_json({"ok": False, "error": "Missing path"}, 400)
+                return
+            out = WATCH_MANAGER.restore_locks_for_file(get_active_workspace(), rel_path)
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/lab/watch/revert":
+            rel_path = str(data.get("path", "")).strip()
+            step_num = int(data.get("step_num", 0))
+            if not rel_path:
+                self._send_json({"ok": False, "error": "Missing path"}, 400)
+                return
+            out = WATCH_MANAGER.revert_file_to_step(get_active_workspace(), rel_path, step_num=step_num)
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/lab/watch/rebaseline":
+            rel_path = str(data.get("path", "")).strip()
+            if not rel_path:
+                self._send_json({"ok": False, "error": "Missing path"}, 400)
+                return
+            out = WATCH_MANAGER.rebaseline_file(get_active_workspace(), rel_path)
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/lab/watch/codex_prompt":
+            rel_path = str(data.get("path", "")).strip()
+            task = str(data.get("task", ""))
+            content = data.get("content")
+            if content is None:
+                try:
+                    target = safe_resolve_workspace_path(rel_path)
+                    content = target.read_text(encoding="utf-8", errors="replace")
+                except (ValueError, OSError) as err:
+                    self._send_json({"ok": False, "error": str(err)}, 400)
+                    return
+            prompt = core.watcher.build_external_agent_prompt(
+                str(content), rel_path or "document.txt", workspace_path=str(get_active_workspace()), task=task
+            )
+            self._send_json({"ok": True, "prompt": prompt})
+            return
+
+        # =====================================================================
+        # 方案 B：外部 CLI Agent 直连运行器与流式过程观测 (/api/lab/agent/*)
+        # =====================================================================
+        if route == "/api/lab/agent/start":
+            rel_path = str(data.get("path", "")).strip()
+            preset_id = str(data.get("preset_id", "builtin_demo")).strip()
+            mode = str(data.get("mode", "sandbox")).strip()
+            task = str(data.get("task", ""))
+            custom_cmd = str(data.get("custom_cmd", ""))
+            timeout_sec = int(data.get("timeout_sec", 180))
+            if not rel_path:
+                self._send_json({"ok": False, "error": "Missing target file path"}, 400)
+                return
+            # 若选择工作区直改模式且尚未开启实时盯盘，自动锁定基线并开启方案 A 监听保护
+            if mode.lower() == "workspace":
+                cur_watch = WATCH_MANAGER.poll(get_active_workspace(), ROOT_DIR, focus_file=rel_path)
+                if not cur_watch.get("active"):
+                    WATCH_MANAGER.start_session(
+                        get_active_workspace(), ROOT_DIR, focus_file=rel_path, label=f"CLI Agent ({preset_id})"
+                    )
+            out = AGENT_RUNNER.start_run(
+                workspace_dir=get_active_workspace(),
+                rel_path=rel_path,
+                preset_id=preset_id,
+                mode=mode,
+                task=task,
+                custom_cmd=custom_cmd,
+                timeout_sec=timeout_sec,
+            )
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/lab/agent/cancel":
+            run_id = str(data.get("run_id", "")).strip() or None
+            out = AGENT_RUNNER.cancel_run(run_id=run_id)
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        # =====================================================================
+        # 文件夹待定事项列表 API (/api/backlog/*)
+        # =====================================================================
+        if route == "/api/backlog/add":
+            importlib.reload(core.backlog)
+            out = core.backlog.add_item(
+                get_active_workspace(),
+                title=data.get("title", ""),
+                category=data.get("category", "feature"),
+                priority=data.get("priority", "medium"),
+                status=data.get("status", "todo"),
+                notes=data.get("notes", ""),
+                linked_file=data.get("linked_file", ""),
+                tags=data.get("tags", []),
+            )
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/backlog/update":
+            importlib.reload(core.backlog)
+            item_id = str(data.get("id", "")).strip()
+            patch = {k: v for k, v in data.items() if k != "id"}
+            out = core.backlog.update_item(get_active_workspace(), item_id, patch)
+            status = 200 if out.get("ok") else (404 if "not found" in str(out.get("error", "")).lower() else 400)
+            self._send_json(out, status)
+            return
+
+        if route == "/api/backlog/delete":
+            importlib.reload(core.backlog)
+            item_id = str(data.get("id", "")).strip()
+            out = core.backlog.delete_item(get_active_workspace(), item_id)
+            status = 200 if out.get("ok") else (404 if "not found" in str(out.get("error", "")).lower() else 400)
+            self._send_json(out, status)
+            return
+
+        if route == "/api/backlog/reorder":
+            importlib.reload(core.backlog)
+            out = core.backlog.reorder_items(
+                get_active_workspace(),
+                ordered_ids=data.get("ordered_ids"),
+                item_id=data.get("id"),
+                direction=data.get("direction"),
+            )
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/backlog/clear_done":
+            importlib.reload(core.backlog)
+            out = core.backlog.clear_done_items(get_active_workspace())
+            self._send_json(out, 200 if out.get("ok") else 400)
             return
 
         self._send_json({"error": "Unknown POST endpoint"}, 404)
@@ -372,7 +862,7 @@ def launch_desktop_window(url: str):
 
     try:
         import webview  # type: ignore
-        webview.create_window("VibeDoc · TXT/MD/PY 架构渲染编辑器", url, width=1160, height=760)
+        webview.create_window("VibeDoc · 多语言架构渲染编辑器", url, width=1240, height=800)
         webview.start()
         return
     except ImportError:

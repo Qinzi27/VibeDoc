@@ -13,7 +13,9 @@
 import hashlib
 import re
 from dataclasses import dataclass, asdict
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, Tuple
+
+from core.languages import LanguageSpec, get_language_by_filename
 
 AI_TAGS: Dict[str, Dict[str, str]] = {
     "LOCK": {
@@ -57,33 +59,144 @@ AI_TAGS: Dict[str, Dict[str, str]] = {
 # 支持:
 #   # @AI:LOCK [可选说明]
 #   // @AI:LOCK [可选说明]
+#   /* @AI:LOCK [可选说明] */
 #   <!-- @AI:LOCK [可选说明] -->
+#   -- @AI:LOCK [可选说明]
+#   % @AI:LOCK [可选说明]
 #   @AI:LOCK [可选说明]
 TAG_LINE_RE = re.compile(
-    r"^\s*(?:#|//|<!--|--|%)?\s*@AI:(LOCK|EDIT|SKIP|CONSTRAINT|CONTEXT)\b\s*(?:[:-]?\s*(.*?))?(?:-->)?\s*$",
+    r"^\s*(?:#|//|/\*+|<!--|--|%)?\s*@AI:(LOCK|EDIT|SKIP|CONSTRAINT|CONTEXT)\b\s*(?:[:-]?\s*(.*?))?(?:\*+/|-->)?\s*$",
     re.IGNORECASE,
 )
 
-# 匹配显式结束标签: # @AI:END 或 <!-- @AI:END -->
+# 匹配显式结束标签: # @AI:END / // @AI:END / /* @AI:END */ / <!-- @AI:END --> / -- @AI:END
 END_TAG_RE = re.compile(
-    r"^\s*(?:#|//|<!--|--|%)?\s*@AI:END\b.*$",
+    r"^\s*(?:#|//|/\*+|<!--|--|%)?\s*@AI:END\b.*$",
     re.IGNORECASE,
 )
 
-# 匹配函数/类/结构签名行 (Python, JS/TS/ESM, Shell/Bash/Zsh, Go, Rust, C/C++)
+# 匹配函数/类/接口/结构签名行 (Python, JS/TS/TSX/JSX, Shell, Go, Rust, C/C++, Java/C#/Swift/Kotlin, R, SQL, Julia, Lua, Ruby)
 SIGNATURE_RE = re.compile(
     r"^\s*(?:"
     r"(?:async\s+)?def\s+[a-zA-Z_]\w*\s*\(.*?\)\s*(?:->\s*[^:]+)?\s*:|"
     r"class\s+[a-zA-Z_]\w*(?:\s*\(.*?\))?\s*:|"
-    r"(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*[a-zA-Z_$]\w*\s*\(.*?\)\s*\{?|"
-    r"(?:export\s+(?:default\s+)?)?class\s+[a-zA-Z_$]\w*(?:\s+extends\s+[a-zA-Z0-9_$.]+)?\s*\{?|"
-    r"(?:export\s+)?(?:const|let|var)\s+[a-zA-Z_$]\w*\s*=\s*(?:async\s*)?(?:\(.*?\)|[a-zA-Z_$]\w*)\s*=>\s*\{?|"
+    r"(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function\s*\*?\s*[a-zA-Z_$]\w*\s*(?:<[^>]*>)?\s*\(.*|"
+    r"(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?class\s+[a-zA-Z_$]\w*.*|"
+    r"(?:export\s+(?:default\s+)?)?(?:declare\s+)?interface\s+[a-zA-Z_$]\w*.*|"
+    r"(?:export\s+(?:default\s+)?)?(?:declare\s+)?type\s+[a-zA-Z_$]\w*(?:<[^>]*>)?\s*=.*|"
+    r"(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:const\s+)?enum\s+[a-zA-Z_$]\w*.*|"
+    r"(?:export\s+)?(?:const|let|var)\s+[a-zA-Z_$]\w*(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\(.*?\)|[a-zA-Z_$]\w*)(?:\s*:\s*[^=]+)?\s*=>.*|"
     r"function\s+[a-zA-Z_][a-zA-Z0-9_-]*\s*(?:\(\s*\))?\s*\{|"
     r"[a-zA-Z_][a-zA-Z0-9_-]*\s*\(\s*\)\s*\{|"
-    r"func\s+[a-zA-Z_]\w*\s*\(.*?\)|"
-    r"(?:pub\s+)?fn\s+[a-zA-Z_]\w*\s*\(.*?\)"
-    r")"
+    r"(?:(?:public|private|fileprivate|internal|open|final|indirect|nonisolated|static|class|override|mutating|nonmutating|convenience|required|async)\s+)*func\s+(?:\([^)]*\)\s*)?[a-zA-Z_]\w*.*|"
+    r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?(?:extern\s+\"[^\"]+\"\s+)?(?:fn|struct|enum|trait|impl|mod)\s+[a-zA-Z_<].*|"
+    r"macro_rules!\s+[a-zA-Z_]\w*.*|"
+    r"type\s+[a-zA-Z_]\w*(?:\[[^\]]*\])?\s+(?:struct|interface|func|[a-zA-Z_*\[].*)|"
+    r"(?:(?:public|protected|private|internal|open|abstract|final|static|sealed|non-sealed|partial|readonly|ref|unsafe|data|enum|annotation|value|inline|suspend|override|operator|infix|tailrec|companion|virtual|async|extern)\s+)*(?:class|interface|struct|enum|record|protocol|extension|actor|object|namespace|fun)\s+[a-zA-Z_]\w*.*|"
+    r"(?:typedef\s+)?(?:struct|enum|union|namespace|concept)\s+[a-zA-Z_]\w*.*|"
+    r"[a-zA-Z_.][a-zA-Z0-9_.]*\s*(?:<-|=)\s*function\s*\(.*|"
+    r"(?:local\s+)?function\s+[a-zA-Z_][a-zA-Z0-9_.:]*\s*\(.*|"
+    r"(?:local\s+)?[a-zA-Z_][a-zA-Z0-9_.]*\s*=\s*function\s*\(.*|"
+    r"(?:mutable\s+struct|abstract\s+type|primitive\s+type|baremodule|module|macro)\s+[a-zA-Z_]\w*.*|"
+    r"def\s+(?:self\.)?[a-zA-Z_]\w*[!?=]?.*|"
+    r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+|MATERIALIZED\s+)?(?:TABLE|VIEW|FUNCTION|PROCEDURE|TRIGGER|INDEX|TYPE|SCHEMA)\b.*"
+    r")",
+    re.IGNORECASE,
 )
+
+# 匹配 C/C++/Java/C# 风格的函数/方法声明行（如 `int main(int argc, char **argv) {` 或 `public User findById(long id) {`）
+_C_LIKE_CONTROL_WORDS = frozenset({
+    "if", "else", "for", "while", "switch", "catch", "return", "sizeof", "typeof",
+    "alignof", "decltype", "new", "delete", "throw", "try", "lock", "using", "fixed",
+    "foreach", "synchronized", "assert", "case", "default", "do", "goto", "break", "continue",
+})
+
+_C_LIKE_FUNC_RE = re.compile(
+    r"^\s*(?:(?:public|private|protected|internal|static|inline|virtual|override|final|abstract|extern|constexpr|consteval|explicit|friend|synchronized|native|async|unsafe|sealed|partial|new|unsigned|signed|struct|enum|const|volatile|register)\s+)*"
+    r"(?:[a-zA-Z_~][\w:<>,\s*&\[\]?]*?\s+)?"
+    r"([a-zA-Z_~][a-zA-Z0-9_:~]*)\s*(?:<[^>]*>)?\s*\([^;]*\)\s*"
+    r"(?:const\s*)?(?:noexcept(?:\([^)]*\))?\s*)?(?:override\s*)?(?:final\s*)?"
+    r"(?:throws\s+[a-zA-Z0-9_.,\s]+)?(?:where\s+[^{]+)?(?::\s*[^{]+)?\{?\s*$"
+)
+
+
+def _match_c_like_func_name(line: str) -> Optional[str]:
+    """识别 C/C++/Java/C# 函数或方法定义并返回函数名，严格排除控制流与赋值表达式。"""
+    s = line.strip()
+    if not s or s.startswith(("#", "//", "/*", "*", "@", "[")) or s.endswith(";"):
+        return None
+    if "=" in s.split("(", 1)[0]:
+        return None
+    if "(" not in s:
+        return None
+    # 函数定义通常以 { 结尾，或者参数列表闭合 (多行参数或 Allman 风格换行 `{`)
+    m = _C_LIKE_FUNC_RE.match(s)
+    if not m:
+        return None
+    raw_name = m.group(1)
+    short_name = raw_name.split("::")[-1].lstrip("~")
+    if not short_name or short_name in _C_LIKE_CONTROL_WORDS:
+        return None
+    # 若行首没有返回类型且既不是构造函数/析构函数，也没有 `{` 结尾，排除普通函数调用语句 foo(a, b)
+    prefix = s[: s.index("(")].strip()
+    has_type_or_mod = (" " in prefix) or ("::" in prefix) or prefix.startswith("~")
+    if not has_type_or_mod and not s.endswith("{"):
+        return None
+    return raw_name
+
+
+def _strip_strings_and_comments(
+    line: str,
+    comment_line: str = "//",
+    block_start: Optional[str] = "/*",
+    block_end: Optional[str] = "*/",
+    in_block: bool = False,
+) -> Tuple[str, bool]:
+    """剥离行内注释与字符串字面量，仅保留可用于花括号/结构计数判断的代码骨架。"""
+    out: List[str] = []
+    i = 0
+    n = len(line)
+    in_quote: Optional[str] = None
+    bs_len = len(block_start) if block_start else 0
+    be_len = len(block_end) if block_end else 0
+    cl_len = len(comment_line) if comment_line else 0
+
+    while i < n:
+        if in_block:
+            if block_end and line[i : i + be_len] == block_end:
+                in_block = False
+                i += be_len
+            else:
+                i += 1
+            continue
+
+        ch = line[i]
+        if in_quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+
+        if block_start and line[i : i + bs_len] == block_start:
+            in_block = True
+            i += bs_len
+            continue
+
+        if comment_line and line[i : i + cl_len] == comment_line:
+            break
+
+        if ch in ("'", '"', "`"):
+            in_quote = ch
+            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out), in_block
 
 
 def compute_block_hash(text: str) -> str:
@@ -127,6 +240,10 @@ def _clean_comment_prefix(line: str) -> str:
         s = ""
     elif s.startswith("*"):
         s = s.lstrip("*").strip()
+    elif s.startswith("#="):
+        s = re.sub(r"^#=\s*|\s*=#$", "", s).strip()
+    elif s.startswith("--[["):
+        s = re.sub(r"^--\[\[\s*|\s*\]\]$", "", s).strip()
     elif s.startswith("#"):
         s = s.lstrip("#").strip()
     elif s.startswith("//"):
@@ -155,15 +272,16 @@ def extract_signature_and_purpose(body_lines: List[str], inline_note: str = "") 
     sig_line_idx: Optional[int] = None
     signature_str: str = ""
 
-    # 1. 查找是否存在函数/类声明签名行 (如 def load_model(): 或 export function routeAgent() {)
+    # 1. 查找是否存在函数/类声明签名行 (如 def load_model(): 或 export function routeAgent() { 或 C/C++/Java/C# 方法)
     for idx, line in non_empty:
-        if SIGNATURE_RE.match(line):
+        if SIGNATURE_RE.match(line) or _match_c_like_func_name(line):
             sig_line_idx = idx
             signature_str = line.strip()
             break
 
     purpose_parts: List[str] = []
-    if inline_note:
+    is_strict_block_id = bool(inline_note and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", inline_note))
+    if inline_note and (sig_line_idx is None or not is_strict_block_id):
         purpose_parts.append(inline_note)
 
     hidden_lines: List[str] = []
@@ -177,7 +295,7 @@ def extract_signature_and_purpose(body_lines: List[str], inline_note: str = "") 
                 cleaned = _clean_comment_prefix(raw_l)
                 if cleaned:
                     purpose_parts.append(cleaned)
-            elif raw_l.startswith("@"):
+            elif raw_l.startswith(("@", "#[", "[", "template")):
                 decorators.append(raw_l)
         if decorators:
             signature_str = " ".join(decorators) + " " + signature_str
@@ -292,6 +410,16 @@ def _find_ai_block_end(lines: List[str], start_idx: int, in_code_fence: bool) ->
     tag_kind = tag_m.group(1).upper() if tag_m else ""
     has_inline_note = bool(tag_m and (tag_m.group(2) or "").strip())
 
+    # 优先探测当前块是否具有显式闭合标签 # @AI:END（在下一个 @AI:* 标签或代码围栏闭合前）
+    for j in range(start_idx + 1, n):
+        j_line = lines[j]
+        if in_code_fence and j_line.strip().startswith("```"):
+            break
+        if TAG_LINE_RE.match(j_line):
+            break
+        if END_TAG_RE.match(j_line):
+            return j
+
     while i < n:
         line = lines[i]
         stripped = line.strip()
@@ -356,7 +484,7 @@ def _find_ai_block_end(lines: List[str], start_idx: int, in_code_fence: bool) ->
                 return i - 1
 
         seen_non_empty = True
-        if SIGNATURE_RE.match(line) and not has_signature:
+        if (SIGNATURE_RE.match(line) or _match_c_like_func_name(line)) and not has_signature:
             has_signature = True
             base_indent = len(line) - len(line.lstrip())
         elif has_signature and base_indent is not None:
@@ -397,19 +525,20 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
     def flush_text_buf(end_line_num: int):
         nonlocal text_buf, seg_counter
         if text_buf:
-            raw = "\n".join(text_buf)
-            segments.append(
-                ParsedSegment(
-                    id=f"seg_{seg_counter}",
-                    kind="text",
-                    start_line=text_start_line,
-                    end_line=end_line_num,
-                    raw_text=raw,
-                    in_code_fence=text_start_in_fence,
-                    code_lang=text_start_lang,
+            if any(l.strip() for l in text_buf):
+                raw = "\n".join(text_buf)
+                segments.append(
+                    ParsedSegment(
+                        id=f"seg_{seg_counter}",
+                        kind="text",
+                        start_line=text_start_line,
+                        end_line=end_line_num,
+                        raw_text=raw,
+                        in_code_fence=text_start_in_fence,
+                        code_lang=text_start_lang,
+                    )
                 )
-            )
-            seg_counter += 1
+                seg_counter += 1
             text_buf = []
 
     i = 0
@@ -439,7 +568,7 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
             flush_text_buf(i)
 
             tag_name = tag_match.group(1).upper()
-            inline_note = (tag_match.group(2) or "").strip()
+            inline_note = re.sub(r"\s*(?:\*+/|-->)\s*$", "", (tag_match.group(2) or "")).strip()
             end_idx = _find_ai_block_end(lines, i, in_code_fence)
 
             block_lines = lines[i : end_idx + 1]
@@ -486,16 +615,29 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
 
     flush_text_buf(n)
 
-    lower_fn = filename.lower()
-    if lower_fn.endswith((".sh", ".bash", ".zsh")):
+    lang_spec = get_language_by_filename(filename)
+    splitter = lang_spec.splitter if lang_spec else ""
+    if splitter == "shell":
         segments = _split_shell_segments(segments)
-    elif lower_fn.endswith((".md", ".markdown", ".mdx", ".mdc")):
+    elif splitter == "markdown":
         segments = _split_markdown_segments(segments)
-    elif lower_fn.endswith(".py"):
+    elif splitter == "python":
         segments = _split_python_segments(segments)
-    elif lower_fn.endswith((".js", ".mjs", ".cjs", ".ts")):
+    elif splitter == "js":
         segments = _split_js_segments(segments)
-    elif lower_fn.endswith(".txt"):
+    elif splitter == "brace":
+        segments = _split_brace_language_segments(segments, lang_spec)
+    elif splitter == "r":
+        segments = _split_r_segments(segments)
+    elif splitter == "sql":
+        segments = _split_sql_segments(segments)
+    elif splitter == "end_block":
+        segments = _split_end_block_segments(segments, lang_spec)
+    elif splitter == "html":
+        segments = _split_html_segments(segments)
+    elif splitter == "css":
+        segments = _split_css_segments(segments)
+    elif splitter == "txt":
         segments = _split_txt_segments(segments)
 
     # 为所有普通模块化段落补充 signature / purpose_comment / block_hash，支持任意模块点击快速编辑
@@ -515,6 +657,7 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
 
     return {
         "filename": filename,
+        "language": lang_spec.to_public_dict() if lang_spec else None,
         "total_lines": n,
         "tag_registry": AI_TAGS,
         "counts": summary_counts,
@@ -745,10 +888,23 @@ def _split_python_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]
 
 def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
     """
-    将未加 @AI:* 注释的 JS/TS/ESM 文件自动拆分为：
-    1. 顶部 Header 模块 (文件头注释 + import / require 块)
-    2. 顶层函数、类、export 导出块与独立逻辑模块
+    将未加 @AI:* 注释的 JS/TS/TSX/JSX/ESM 文件自动拆分为：
+    1. 顶部 Header 模块 (文件头注释 + 多行 import / import type / require 块)
+    2. 顶层函数、React 组件、类、interface / type / enum、export 导出块与独立逻辑模块
     """
+    js_top_decl_re = re.compile(
+        r"^(?:"
+        r"export\s+(?:default\s+|declare\s+)?(?:async\s+|abstract\s+|const\s+)?(?:function\b|class\b|interface\b|type\b|enum\b|namespace\b|const\b|let\b|var\b)|"
+        r"(?:declare\s+)?(?:async\s+)?function\b|"
+        r"(?:declare\s+)?(?:abstract\s+)?class\b|"
+        r"(?:declare\s+)?interface\b|"
+        r"(?:declare\s+)?type\s+[a-zA-Z_$]\w*(?:<[^>]*>)?\s*=|"
+        r"(?:declare\s+)?(?:const\s+)?enum\b|"
+        r"(?:declare\s+)?namespace\b|"
+        r"module\.exports\b"
+        r")"
+    )
+
     result: List[ParsedSegment] = []
     for seg in segments:
         if seg.kind != "text" or seg.in_code_fence:
@@ -765,6 +921,7 @@ def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
         if seg.start_line == 1:
             header_end = -1
             in_block_comment = False
+            in_multiline_import = False
             while i < n:
                 s = lines[i].strip()
                 if in_block_comment:
@@ -773,15 +930,30 @@ def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
                         in_block_comment = False
                     i += 1
                     continue
+                if in_multiline_import:
+                    header_end = i
+                    if re.search(r"\bfrom\s+['\"][^'\"]+['\"]", s) or s.endswith(";"):
+                        in_multiline_import = False
+                    i += 1
+                    continue
                 if not s:
                     i += 1
                     continue
-                if s.startswith("#!") or s.startswith('"use strict"') or s.startswith("'use strict'"):
+                if (
+                    s.startswith("#!")
+                    or s.startswith('"use strict"')
+                    or s.startswith("'use strict'")
+                    or s.startswith('"use client"')
+                    or s.startswith("'use client'")
+                    or s.startswith('"use server"')
+                    or s.startswith("'use server'")
+                    or s.startswith("/// <reference")
+                ):
                     header_end = i
                     i += 1
                     continue
                 if s.startswith("//") or s.startswith("/*"):
-                    # 若注释紧贴在下方的函数/类/export 之上，且已经有过 Header 内容，则留给下方函数做 JSDoc
+                    # 若注释紧贴在下方的函数/类/接口/export 之上，且已经有过 Header 内容，则留给下方声明做 JSDoc
                     look = i + 1
                     temp_bc = s.startswith("/*") and ("*/" not in s)
                     while look < n:
@@ -799,15 +971,23 @@ def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
                         break
                     if look < n and header_end >= 0:
                         lk_s = lines[look].strip()
-                        if SIGNATURE_RE.match(lines[look]) or re.match(r"^export\s+(?:default\s+|async\s+|function\b|class\b|const\b|let\b)", lk_s):
+                        if (
+                            SIGNATURE_RE.match(lines[look])
+                            or js_top_decl_re.match(lk_s)
+                            or lk_s.startswith("@")
+                        ):
                             break
                     header_end = i
                     if s.startswith("/*") and "*/" not in s:
                         in_block_comment = True
                     i += 1
                     continue
-                if re.match(r"^(?:import\s+.+|(?:const|let|var)\s+.+?=\s*require\(.+)", s):
+                if re.match(r"^(?:import\b|(?:const|let|var)\s+.+?=\s*require\()", s):
                     header_end = i
+                    if s.startswith("import") and "{" in s and "}" not in s:
+                        in_multiline_import = True
+                    elif re.match(r"^import\s+(?:type\s+)?\{", s) and not re.search(r"\bfrom\s+['\"]", s):
+                        in_multiline_import = True
                     i += 1
                     continue
                 break
@@ -848,14 +1028,29 @@ def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
                     in_bc = True
                 continue
 
+            # TypeScript 装饰器 (@Component / @Injectable) 紧随下方类声明
+            if brace_depth == 0 and indent == 0 and s.startswith("@"):
+                if curr_has_code and curr_start is not None:
+                    prev_non_empty = ""
+                    for p_idx in range(k - 1, i - 1, -1):
+                        if lines[p_idx].strip():
+                            prev_non_empty = lines[p_idx].strip()
+                            break
+                    if not prev_non_empty.startswith("@"):
+                        split_end = (pending_comment_start - 1) if pending_comment_start is not None else (k - 1)
+                        if split_end >= curr_start:
+                            chunks.append((curr_start, split_end))
+                        curr_start = pending_comment_start if pending_comment_start is not None else k
+                        curr_has_code = False
+                elif curr_start is None:
+                    curr_start = pending_comment_start if pending_comment_start is not None else k
+                pending_comment_start = None
+                continue
+
             is_top_decl = (
                 brace_depth == 0
                 and indent == 0
-                and bool(
-                    SIGNATURE_RE.match(raw_l)
-                    or re.match(r"^export\s+(?:default\s+|async\s+|function\b|class\b|const\b|let\b)", s)
-                    or re.match(r"^module\.exports\b", s)
-                )
+                and bool(SIGNATURE_RE.match(raw_l) or js_top_decl_re.match(s))
             )
 
             if is_top_decl and curr_has_code and curr_start is not None:
@@ -869,8 +1064,8 @@ def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
             curr_has_code = True
             pending_comment_start = None
 
-            code_no_comment = re.sub(r"//.*$", "", s)
-            brace_depth += code_no_comment.count("{") - code_no_comment.count("}")
+            skeleton, in_bc = _strip_strings_and_comments(raw_l, comment_line="//", block_start="/*", block_end="*/", in_block=in_bc)
+            brace_depth += skeleton.count("{") - skeleton.count("}")
             if brace_depth < 0:
                 brace_depth = 0
 
@@ -878,6 +1073,1040 @@ def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
             chunks.append((curr_start, n - 1))
 
         emitted = _emit_trimmed_chunks(seg, lines, chunks)
+        result.extend(emitted if emitted else [seg])
+    return result
+
+
+def _split_html_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
+    """
+    将 HTML 文档 (.html / .htm) 按自然结构拆分为：
+    1. 头部元数据块 (<!DOCTYPE> / <html> / <head>)
+    2. 嵌入式样式块 (<style>...</style>)
+    3. 语义主体区块 (<header> / <nav> / <main> / <section> / <article> / <aside> / <footer> 或顶级注释分段)
+    4. 嵌入式脚本块 (<script>...</script>)
+    保证不产生孤立的 </body></html> 碎片且 100% 保留所有非空源码行。
+    """
+    semantic_open_re = re.compile(
+        r"^<(header|nav|main|section|article|aside|footer)\b",
+        re.IGNORECASE,
+    )
+    closing_wrapper_re = re.compile(r"^(?:</(?:head|body|html)>|<body\b[^>]*>)\s*$", re.IGNORECASE)
+
+    result: List[ParsedSegment] = []
+    for seg in segments:
+        if seg.kind != "text" or seg.in_code_fence:
+            result.append(seg)
+            continue
+        lines = seg.raw_text.splitlines()
+        n = len(lines)
+        if n == 0:
+            continue
+
+        chunks: List[Tuple[int, int]] = []
+        i = 0
+        curr_start: Optional[int] = None
+
+        def flush_before(end_idx: int):
+            nonlocal curr_start
+            if curr_start is not None and end_idx >= curr_start:
+                if any(lines[m].strip() for m in range(curr_start, end_idx + 1)):
+                    chunks.append((curr_start, end_idx))
+            curr_start = None
+
+        while i < n:
+            s = lines[i].strip()
+            low = s.lower()
+
+            # 1. 识别独立的 <style>...</style> 块
+            if re.match(r"^<style\b", low):
+                flush_before(i - 1)
+                block_start = i
+                if "</style>" in low:
+                    chunks.append((block_start, i))
+                    i += 1
+                    continue
+                j = i + 1
+                while j < n and "</style>" not in lines[j].lower():
+                    j += 1
+                block_end = min(j, n - 1)
+                chunks.append((block_start, block_end))
+                i = block_end + 1
+                continue
+
+            # 2. 识别独立的 <script>...</script> 块（跳过外部单行 <script src="..."></script> 留给 head/body）
+            if re.match(r"^<script\b", low) and not re.search(r"\bsrc\s*=", low):
+                flush_before(i - 1)
+                block_start = i
+                if "</script>" in low:
+                    chunks.append((block_start, i))
+                    i += 1
+                    continue
+                j = i + 1
+                while j < n and "</script>" not in lines[j].lower():
+                    j += 1
+                block_end = min(j, n - 1)
+                chunks.append((block_start, block_end))
+                i = block_end + 1
+                continue
+
+            # 3. 遇到 </head> 时结束顶部 Header 段
+            if "</head>" in low:
+                if curr_start is None:
+                    curr_start = i
+                flush_before(i)
+                i += 1
+                continue
+
+            # 4. 顶层/一级缩进的 HTML 语义标签 (<header>/<nav>/<main>/<section>/<article>/<aside>/<footer>)
+            indent = len(lines[i]) - len(lines[i].lstrip())
+            if indent <= 4 and semantic_open_re.match(s):
+                if curr_start is not None and any(
+                    lines[m].strip() and not closing_wrapper_re.match(lines[m].strip())
+                    for m in range(curr_start, i)
+                ):
+                    flush_before(i - 1)
+                if curr_start is None:
+                    curr_start = i
+                i += 1
+                continue
+
+            # 5. 顶层 HTML 章节横幅注释 <!-- === Section === --> 或独立注释块
+            if indent <= 4 and s.startswith("<!--") and "-->" in s and len(s) >= 12:
+                if curr_start is not None and (i - curr_start) >= 6:
+                    flush_before(i - 1)
+                if curr_start is None:
+                    curr_start = i
+                i += 1
+                continue
+
+            if s and curr_start is None:
+                curr_start = i
+            i += 1
+
+        flush_before(n - 1)
+
+        # 合并仅包含 </head> / </body> / </html> 的极短闭合碎片到相邻段落，避免界面出现无意义空壳卡片
+        merged: List[Tuple[int, int]] = []
+        for c_start, c_end in chunks:
+            non_empty_c = [lines[m].strip() for m in range(c_start, c_end + 1) if lines[m].strip()]
+            is_closing_only = bool(non_empty_c) and all(closing_wrapper_re.match(l) for l in non_empty_c)
+            if is_closing_only and merged:
+                prev_s, _ = merged[-1]
+                merged[-1] = (prev_s, c_end)
+            else:
+                merged.append((c_start, c_end))
+
+        emitted = _emit_trimmed_chunks(seg, lines, merged)
+        result.extend(emitted if emitted else [seg])
+    return result
+
+
+def _summarize_html_segment(seg: ParsedSegment, filename: str) -> Dict[str, str]:
+    """为拆分的 HTML 段落提炼卡片徽章、标题与副标题。"""
+    raw = seg.raw_text
+    lines = [l.strip() for l in raw.splitlines() if l.strip()]
+    if not lines:
+        return {"badge": "HTML", "title": filename.split("/")[-1], "subtitle": f"L{seg.start_line}-{seg.end_line}", "node_type": "heading"}
+
+    first_low = lines[0].lower()
+    if re.match(r"^<style\b", first_low):
+        rule_cnt = raw.count("{")
+        return {
+            "badge": "STYLE",
+            "title": "<style> 嵌入式样式表",
+            "subtitle": f"🎨 CSS 规则块 ({rule_cnt} 组规则) · L{seg.start_line}-{seg.end_line}",
+            "node_type": "code_symbol",
+        }
+    if re.match(r"^<script\b", first_low) and not re.search(r"\bsrc\s*=", first_low):
+        fn_names = re.findall(r"\bfunction\s+([a-zA-Z_$]\w*)", raw)
+        preview = ", ".join(f"{fn}()" for fn in fn_names[:4]) if fn_names else f"{len(lines)} 行交互脚本"
+        return {
+            "badge": "SCRIPT",
+            "title": "<script> 嵌入式脚本",
+            "subtitle": f"⚡ {preview} · L{seg.start_line}-{seg.end_line}",
+            "node_type": "code_symbol",
+        }
+    if seg.start_line == 1 or re.match(r"^(?:<!doctype|<html|<head)\b", first_low):
+        title_m = re.search(r"<title[^>]*>(.*?)</title>", raw, re.IGNORECASE | re.DOTALL)
+        doc_title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else f"{filename.split('/')[-1]} · Document Head"
+        return {
+            "badge": "HEAD",
+            "title": doc_title[:72],
+            "subtitle": f"🌐 HTML 文档头部 · L{seg.start_line}-{seg.end_line}",
+            "node_type": "heading",
+        }
+
+    # 语义区域或注释标题
+    comment_m = re.match(r"^<!--\s*[=-]*\s*(.*?)\s*[=-]*\s*-->$", lines[0])
+    tag_m = None
+    for l in lines[:4]:
+        m = re.match(r"^<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>", l)
+        if m and m.group(1).lower() not in ("body", "html"):
+            tag_m = m
+            break
+    if tag_m:
+        tag_name = tag_m.group(1).lower()
+        attrs = tag_m.group(2)
+        id_m = re.search(r'\bid\s*=\s*["\']([^"\']+)["\']', attrs, re.IGNORECASE)
+        cls_m = re.search(r'\bclass\s*=\s*["\']([^"\']+)["\']', attrs, re.IGNORECASE)
+        ident = f"#{id_m.group(1)}" if id_m else (f".{cls_m.group(1).split()[0]}" if cls_m else "")
+        h_m = re.search(r"<h[1-3][^>]*>(.*?)</h[1-3]>", raw, re.IGNORECASE | re.DOTALL)
+        h_text = re.sub(r"<[^>]+>", "", h_m.group(1)).strip() if h_m else ""
+        title = comment_m.group(1) if (comment_m and comment_m.group(1)) else (h_text or f"<{tag_name}{ident}>")
+        return {
+            "badge": tag_name.upper() if tag_name in ("header", "nav", "main", "section", "article", "aside", "footer") else "HTML",
+            "title": title[:72],
+            "subtitle": f"<{tag_name}{ident}> · L{seg.start_line}-{seg.end_line}",
+            "node_type": "heading",
+        }
+    if comment_m and comment_m.group(1):
+        return {
+            "badge": "HTML",
+            "title": comment_m.group(1)[:72],
+            "subtitle": f"HTML 区块 · L{seg.start_line}-{seg.end_line}",
+            "node_type": "heading",
+        }
+    return {
+        "badge": "HTML",
+        "title": lines[0][:64],
+        "subtitle": f"HTML 区块 · L{seg.start_line}-{seg.end_line}",
+        "node_type": "heading",
+    }
+
+
+def _split_css_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
+    """
+    将 CSS / SCSS / Less 样式表按逻辑结构拆分为独立可编辑卡片：
+    1. 顶部 Header / Tokens 块 (文件注释 + @charset/@import + :root 自定义变量)
+    2. 注释分组块 (/* ==== Section ==== */ 或顶层 /* 区块标题 */ 注释)
+    3. 顶层 @media / @keyframes / @supports / @layer / @font-face 块
+    4. 无注释长规则集在空行与合理粒度处自动切分，避免单卡过长或碎成单条规则
+    """
+    at_block_re = re.compile(r"^@(?:media|keyframes|-webkit-keyframes|supports|layer|font-face|container|page)\b", re.IGNORECASE)
+
+    result: List[ParsedSegment] = []
+    for seg in segments:
+        if seg.kind != "text" or seg.in_code_fence:
+            result.append(seg)
+            continue
+        lines = seg.raw_text.splitlines()
+        n = len(lines)
+        if n == 0:
+            continue
+
+        chunks: List[Tuple[int, int]] = []
+        curr_start: Optional[int] = None
+        curr_has_rule = False
+        brace_depth = 0
+        in_bc = False
+        pending_comment_start: Optional[int] = None
+
+        for k in range(n):
+            raw_l = lines[k]
+            s = raw_l.strip()
+
+            if in_bc:
+                if curr_start is None:
+                    curr_start = k
+                if "*/" in s:
+                    in_bc = False
+                continue
+
+            if not s:
+                # 若当前无注释分组已经超过 32 行，则在顶层空行自然断开
+                if brace_depth == 0 and curr_has_rule and curr_start is not None and (k - curr_start) >= 32:
+                    chunks.append((curr_start, k - 1))
+                    curr_start = None
+                    curr_has_rule = False
+                    pending_comment_start = None
+                continue
+
+            if brace_depth == 0 and (s.startswith("/*") or s.startswith("//")):
+                is_banner = bool(
+                    re.search(r"[=-]{4,}", s)
+                    or (k + 1 < n and re.search(r"[=-]{4,}", lines[k + 1]))
+                )
+                # 顶层独立注释在已有样式规则之后出现时，切分为新分组
+                if curr_has_rule and curr_start is not None:
+                    if is_banner or (k - curr_start) >= 6:
+                        chunks.append((curr_start, k - 1))
+                        curr_start = k
+                        curr_has_rule = False
+                        pending_comment_start = k
+                    elif pending_comment_start is None:
+                        pending_comment_start = k
+                else:
+                    if pending_comment_start is None:
+                        pending_comment_start = k
+                    if curr_start is None:
+                        curr_start = k
+                if s.startswith("/*") and "*/" not in s:
+                    in_bc = True
+                continue
+
+            is_root_block = brace_depth == 0 and bool(re.match(r"^:root\b", s))
+            is_at_block = brace_depth == 0 and bool(at_block_re.match(s))
+
+            if (is_at_block or (is_root_block and curr_has_rule)) and curr_has_rule and curr_start is not None:
+                split_end = (pending_comment_start - 1) if pending_comment_start is not None else (k - 1)
+                if split_end >= curr_start:
+                    chunks.append((curr_start, split_end))
+                curr_start = pending_comment_start if pending_comment_start is not None else k
+                curr_has_rule = False
+
+            if curr_start is None:
+                curr_start = pending_comment_start if pending_comment_start is not None else k
+            pending_comment_start = None
+            curr_has_rule = True
+
+            skeleton, in_bc = _strip_strings_and_comments(raw_l, comment_line="//", block_start="/*", block_end="*/", in_block=in_bc)
+            prev_depth = brace_depth
+            brace_depth += skeleton.count("{") - skeleton.count("}")
+            if brace_depth < 0:
+                brace_depth = 0
+
+            # :root 变量块闭合后立即成段，让顶部 Tokens 独立展示
+            if prev_depth > 0 and brace_depth == 0 and curr_start is not None:
+                chunk_head = "\n".join(lines[curr_start : min(curr_start + 8, k + 1)])
+                if re.search(r"(?:^|\n)\s*:root\b", chunk_head):
+                    chunks.append((curr_start, k))
+                    curr_start = None
+                    curr_has_rule = False
+
+        if curr_start is not None and curr_start < n:
+            chunks.append((curr_start, n - 1))
+
+        emitted = _emit_trimmed_chunks(seg, lines, chunks)
+        result.extend(emitted if emitted else [seg])
+    return result
+
+
+def _summarize_css_segment(seg: ParsedSegment, filename: str) -> Dict[str, str]:
+    """为拆分的 CSS/SCSS/Less 段落提炼徽章、标题与副标题。"""
+    raw = seg.raw_text
+    lines = [l.strip() for l in raw.splitlines() if l.strip()]
+    if not lines:
+        return {"badge": "CSS", "title": filename.split("/")[-1], "subtitle": f"L{seg.start_line}-{seg.end_line}", "node_type": "heading"}
+
+    comments: List[str] = []
+    first_selector = ""
+    for l in lines:
+        if l.startswith(("/*", "*", "*/", "//")):
+            c = _clean_comment_prefix(l)
+            c = re.sub(r"^[=-]{3,}|[=-]{3,}$", "", c).strip()
+            if c and not re.match(r"^[-=*_~]{3,}$", c):
+                comments.append(c)
+        elif not first_selector:
+            first_selector = l
+
+    if re.search(r"(?:^|\n)\s*:root\b", raw):
+        var_cnt = len(re.findall(r"--[a-zA-Z0-9_-]+\s*:", raw))
+        title = comments[0] if comments else ":root 主题变量与设计令牌"
+        return {
+            "badge": "TOKENS",
+            "title": title[:72],
+            "subtitle": f"🎨 :root ({var_cnt} 个 CSS 变量) · L{seg.start_line}-{seg.end_line}",
+            "node_type": "heading",
+        }
+
+    at_m = re.match(r"^@(media|keyframes|-webkit-keyframes|supports|layer|font-face|container)\b(.*?)\{?$", first_selector, re.IGNORECASE)
+    if at_m:
+        kind = at_m.group(1).upper().replace("-WEBKIT-", "")
+        detail = at_m.group(2).strip().rstrip("{").strip()
+        title = comments[0] if comments else f"@{at_m.group(1)} {detail}".strip()
+        return {
+            "badge": kind,
+            "title": title[:72],
+            "subtitle": f"@{at_m.group(1)} {detail[:48]} · L{seg.start_line}-{seg.end_line}",
+            "node_type": "code_symbol",
+        }
+
+    selectors = [
+        re.sub(r"\s*\{.*$", "", l).strip()
+        for l in lines
+        if "{" in l and not l.startswith(("/*", "//", "@"))
+    ]
+    sel_preview = ", ".join(selectors[:3]) if selectors else first_selector.rstrip("{").strip()
+    if comments:
+        return {
+            "badge": "SECTION",
+            "title": comments[0][:72],
+            "subtitle": f"{sel_preview[:56]} · L{seg.start_line}-{seg.end_line}",
+            "node_type": "heading",
+        }
+    return {
+        "badge": "CSS",
+        "title": (sel_preview or first_selector)[:72],
+        "subtitle": f"🎨 {len(selectors) or 1} 组样式规则 · L{seg.start_line}-{seg.end_line}",
+        "node_type": "code_symbol",
+    }
+
+
+def _split_brace_language_segments(segments: List[ParsedSegment], lang_spec: Optional[LanguageSpec]) -> List[ParsedSegment]:
+    """
+    配置驱动的通用花括号语言分块引擎（服务于 Go / Rust / C / C++ / Java / C# / Swift / Kotlin）：
+    1. 顶部 Header 模块：文件头注释 + package / import / use / using / #include（支持 Go 多行 import (...) 与 Rust 多行 use {...};）
+    2. 顶层声明模块（brace_depth == 0）：函数、方法、类、结构体、接口、trait、impl、enum、namespace、宏，自动吸附上方注释与属性/注解/template
+    3. 类作用域语言（Java / C# / Swift / Kotlin）在单容器类/命名空间内部自动按方法边界细分为可独立编辑与追踪调用边的模块卡片
+    """
+    if lang_spec is None:
+        return segments
+
+    header_res = [re.compile(p) for p in lang_spec.header_patterns]
+    decl_res = [re.compile(p) for p in lang_spec.decl_patterns]
+    dec_prefixes = lang_spec.decorator_prefixes
+    is_c_family = lang_spec.id in ("c", "cpp")
+    is_class_scoped = lang_spec.class_scoped
+
+    def _is_header_line(s: str) -> bool:
+        return any(r.match(s) for r in header_res)
+
+    def _is_decl_line(raw_l: str, s: str) -> bool:
+        if any(r.match(s) for r in decl_res):
+            return True
+        if is_c_family or is_class_scoped:
+            return _match_c_like_func_name(raw_l) is not None
+        return False
+
+    def _is_decorator_line(s: str) -> bool:
+        if not dec_prefixes:
+            return False
+        for pref in dec_prefixes:
+            if pref == "template":
+                if re.match(r"^template\s*<", s):
+                    return True
+            elif pref == "[":
+                if s.startswith("[") and s.endswith("]"):
+                    return True
+            elif s.startswith(pref):
+                return True
+        return False
+
+    def _is_container_open(s: str) -> bool:
+        return bool(
+            re.search(
+                r"\b(?:namespace|class|interface|struct|record|protocol|extension|actor|object)\b",
+                s,
+            )
+            and not s.rstrip().endswith(";")
+        )
+
+    result: List[ParsedSegment] = []
+    for seg in segments:
+        if seg.kind != "text" or seg.in_code_fence:
+            result.append(seg)
+            continue
+        lines = seg.raw_text.splitlines()
+        n = len(lines)
+        if n == 0:
+            continue
+
+        chunks: List[Tuple[int, int]] = []
+        i = 0
+
+        # 1. 顶部 Header 模块提取 (package / import / use / using / #include)
+        if seg.start_line == 1:
+            header_end = -1
+            in_bc = False
+            header_paren = 0
+            header_brace = 0
+            while i < n:
+                s = lines[i].strip()
+                if in_bc:
+                    header_end = i
+                    if "*/" in s:
+                        in_bc = False
+                    i += 1
+                    continue
+                if header_paren > 0 or header_brace > 0:
+                    header_end = i
+                    skel, in_bc = _strip_strings_and_comments(lines[i], "//", "/*", "*/", in_bc)
+                    header_paren = max(0, header_paren + skel.count("(") - skel.count(")"))
+                    header_brace = max(0, header_brace + skel.count("{") - skel.count("}"))
+                    i += 1
+                    continue
+                if not s:
+                    i += 1
+                    continue
+                if s.startswith(("//", "/*")):
+                    look = i + 1
+                    temp_bc = s.startswith("/*") and ("*/" not in s)
+                    while look < n:
+                        ls = lines[look].strip()
+                        if temp_bc:
+                            if "*/" in ls:
+                                temp_bc = False
+                            look += 1
+                            continue
+                        if ls.startswith(("//", "/*")):
+                            if ls.startswith("/*") and "*/" not in ls:
+                                temp_bc = True
+                            look += 1
+                            continue
+                        break
+                    if look < n and header_end >= 0:
+                        lk_s = lines[look].strip()
+                        if _is_decl_line(lines[look], lk_s) or _is_decorator_line(lk_s):
+                            break
+                    header_end = i
+                    if s.startswith("/*") and "*/" not in s:
+                        in_bc = True
+                    i += 1
+                    continue
+                if _is_header_line(s):
+                    header_end = i
+                    skel, in_bc = _strip_strings_and_comments(lines[i], "//", "/*", "*/", in_bc)
+                    header_paren = max(0, header_paren + skel.count("(") - skel.count(")"))
+                    header_brace = max(0, header_brace + skel.count("{") - skel.count("}"))
+                    i += 1
+                    continue
+                break
+
+            if header_end >= 0:
+                chunks.append((0, header_end))
+                i = header_end + 1
+            else:
+                i = 0
+
+        # 2. 扫描声明并切分顶层（以及类作用域语言中的成员方法）
+        curr_start: Optional[int] = None
+        curr_has_code = False
+        pending_meta_start: Optional[int] = None
+        brace_depth = 0
+        in_bc = False
+        container_depths: List[int] = []  # 追踪外层 namespace/class/struct 的闭合深度
+        pending_container_open = False    # 兼容 C# / C++ Allman 换行花括号风格
+
+        for k in range(i, n):
+            raw_l = lines[k]
+            s = raw_l.strip()
+
+            if in_bc:
+                if curr_start is None:
+                    curr_start = k
+                if "*/" in s:
+                    in_bc = False
+                continue
+
+            if not s:
+                continue
+
+            member_split_depth = container_depths[-1] if (is_class_scoped and container_depths) else -1
+            at_split_level = (brace_depth == 0) or (is_class_scoped and brace_depth == member_split_depth)
+
+            # 注释与注解/属性吸附到紧随其后的声明
+            if at_split_level and (s.startswith(("//", "/*")) or _is_decorator_line(s)):
+                if pending_meta_start is None:
+                    pending_meta_start = k
+                if curr_start is None:
+                    curr_start = k
+                if s.startswith("/*") and "*/" not in s:
+                    in_bc = True
+                continue
+
+            is_decl = False
+            if brace_depth == 0:
+                is_decl = _is_decl_line(raw_l, s)
+            elif is_class_scoped and brace_depth == member_split_depth:
+                # 类/结构体/命名空间内的方法、构造器或嵌套类型声明
+                is_decl = _is_decl_line(raw_l, s)
+
+            if is_decl and curr_has_code and curr_start is not None:
+                split_end = (pending_meta_start - 1) if pending_meta_start is not None else (k - 1)
+                if split_end >= curr_start:
+                    chunks.append((curr_start, split_end))
+                curr_start = pending_meta_start if pending_meta_start is not None else k
+
+            if curr_start is None:
+                curr_start = pending_meta_start if pending_meta_start is not None else k
+            curr_has_code = True
+            pending_meta_start = None
+
+            skel, in_bc = _strip_strings_and_comments(raw_l, "//", "/*", "*/", in_bc)
+            prev_depth = brace_depth
+            opened = skel.count("{")
+            closed = skel.count("}")
+            brace_depth = max(0, brace_depth + opened - closed)
+
+            if is_class_scoped:
+                # 进入 namespace / class / struct / extension 容器时记录其成员层级深度（兼容同行 `{` 与 Allman 换行 `{`）
+                if _is_container_open(s) and prev_depth <= 1:
+                    if opened > closed:
+                        container_depths.append(brace_depth)
+                        pending_container_open = False
+                    elif opened == 0:
+                        pending_container_open = True
+                elif pending_container_open and opened > closed and prev_depth <= 1:
+                    container_depths.append(brace_depth)
+                    pending_container_open = False
+                elif opened > 0 or s.endswith(";"):
+                    pending_container_open = False
+                while container_depths and brace_depth < container_depths[-1]:
+                    container_depths.pop()
+
+        if curr_start is not None and curr_start < n:
+            chunks.append((curr_start, n - 1))
+
+        # 合并仅包含闭合花括号 `}` / `};` 的尾段碎片到前一段
+        merged: List[Tuple[int, int]] = []
+        for c_start, c_end in chunks:
+            non_empty_c = [lines[m].strip() for m in range(c_start, c_end + 1) if lines[m].strip()]
+            is_brace_only = bool(non_empty_c) and all(re.match(r"^[}\]);]+$", l) for l in non_empty_c)
+            if is_brace_only and merged:
+                prev_s, _ = merged[-1]
+                merged[-1] = (prev_s, c_end)
+            else:
+                merged.append((c_start, c_end))
+
+        emitted = _emit_trimmed_chunks(seg, lines, merged)
+        result.extend(emitted if emitted else [seg])
+    return result
+
+
+def _split_r_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
+    """
+    将 R 语言脚本 (.R / .r) 拆分为：
+    1. 顶部 Header 模块 (文件说明注释 + library / require / source / options)
+    2. 函数定义模块 (`name <- function(...)` / `name = function(...)` / `R6Class` / `setClass`)
+    3. RStudio 章节横幅段 (`# Section Name ----` / `# ==== Section ====`)
+    """
+    r_header_re = re.compile(r"^(?:suppressPackageStartupMessages\s*\(\s*)?(?:library|require|source|options)\s*\(")
+    r_decl_re = re.compile(
+        r"^(?:[a-zA-Z_.][a-zA-Z0-9_.]*\s*(?:<-|=)\s*(?:function\s*\(|R6::R6Class\s*\(|R6Class\s*\()|setClass\s*\()"
+    )
+    r_section_re = re.compile(r"^#\s*.+?(?:[-=#]{4,})\s*$")
+
+    result: List[ParsedSegment] = []
+    for seg in segments:
+        if seg.kind != "text" or seg.in_code_fence:
+            result.append(seg)
+            continue
+        lines = seg.raw_text.splitlines()
+        n = len(lines)
+        if n == 0:
+            continue
+
+        chunks: List[Tuple[int, int]] = []
+        i = 0
+
+        if seg.start_line == 1:
+            header_end = -1
+            paren_depth = 0
+            while i < n:
+                s = lines[i].strip()
+                if paren_depth > 0:
+                    header_end = i
+                    skel, _ = _strip_strings_and_comments(lines[i], "#", None, None, False)
+                    paren_depth = max(0, paren_depth + skel.count("(") - skel.count(")"))
+                    i += 1
+                    continue
+                if not s:
+                    i += 1
+                    continue
+                if s.startswith("#"):
+                    if r_section_re.match(s) and header_end >= 0:
+                        break
+                    look = i + 1
+                    while look < n and lines[look].strip().startswith("#"):
+                        look += 1
+                    if look < n and header_end >= 0 and r_decl_re.match(lines[look].strip()):
+                        break
+                    header_end = i
+                    i += 1
+                    continue
+                if r_header_re.match(s):
+                    header_end = i
+                    skel, _ = _strip_strings_and_comments(lines[i], "#", None, None, False)
+                    paren_depth = max(0, paren_depth + skel.count("(") - skel.count(")"))
+                    i += 1
+                    continue
+                break
+
+            if header_end >= 0:
+                chunks.append((0, header_end))
+                i = header_end + 1
+            else:
+                i = 0
+
+        curr_start: Optional[int] = None
+        curr_has_code = False
+        pending_comment_start: Optional[int] = None
+        brace_depth = 0
+        paren_depth = 0
+
+        for k in range(i, n):
+            raw_l = lines[k]
+            s = raw_l.strip()
+            if not s:
+                continue
+
+            if brace_depth == 0 and paren_depth == 0 and s.startswith("#"):
+                # RStudio 章节标记 `# Load data ----` 直接作为新分析阶段切分点
+                if r_section_re.match(s) and curr_has_code and curr_start is not None:
+                    split_end = (pending_comment_start - 1) if pending_comment_start is not None else (k - 1)
+                    if split_end >= curr_start:
+                        chunks.append((curr_start, split_end))
+                    curr_start = k
+                    curr_has_code = False
+                    pending_comment_start = k
+                    continue
+                if pending_comment_start is None:
+                    pending_comment_start = k
+                if curr_start is None:
+                    curr_start = k
+                continue
+
+            if brace_depth == 0 and paren_depth == 0 and r_decl_re.match(s):
+                if curr_has_code and curr_start is not None:
+                    split_end = (pending_comment_start - 1) if pending_comment_start is not None else (k - 1)
+                    if split_end >= curr_start:
+                        chunks.append((curr_start, split_end))
+                    curr_start = pending_comment_start if pending_comment_start is not None else k
+
+            if curr_start is None:
+                curr_start = pending_comment_start if pending_comment_start is not None else k
+            curr_has_code = True
+            pending_comment_start = None
+
+            skel, _ = _strip_strings_and_comments(raw_l, "#", None, None, False)
+            brace_depth = max(0, brace_depth + skel.count("{") - skel.count("}"))
+            paren_depth = max(0, paren_depth + skel.count("(") - skel.count(")"))
+
+        if curr_start is not None and curr_start < n:
+            chunks.append((curr_start, n - 1))
+
+        emitted = _emit_trimmed_chunks(seg, lines, chunks)
+        result.extend(emitted if emitted else [seg])
+    return result
+
+
+def _split_sql_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
+    """
+    将 SQL 脚本 (.sql) 按顶层语句与 DDL/DML 对象拆分为独立模块：
+    支持多行 CTE (`WITH ... SELECT ...`)、PostgreSQL `$$...$$` 函数体、`BEGIN ... END` 存储过程块与注释吸附。
+    """
+    result: List[ParsedSegment] = []
+    for seg in segments:
+        if seg.kind != "text" or seg.in_code_fence:
+            result.append(seg)
+            continue
+        lines = seg.raw_text.splitlines()
+        n = len(lines)
+        if n == 0:
+            continue
+
+        chunks: List[Tuple[int, int]] = []
+        curr_start: Optional[int] = None
+        curr_has_sql = False
+        in_bc = False
+        dollar_tag: Optional[str] = None
+        begin_depth = 0
+        paren_depth = 0
+
+        for k in range(n):
+            raw_l = lines[k]
+            s = raw_l.strip()
+
+            if not s:
+                continue
+
+            if curr_start is None:
+                curr_start = k
+
+            if in_bc:
+                if "*/" in s:
+                    in_bc = False
+                continue
+
+            # 处理 PostgreSQL 美元引号体 ($$ ... $$ 或 $body$ ... $body$)
+            if dollar_tag is not None:
+                curr_has_sql = True
+                if dollar_tag in raw_l:
+                    dollar_tag = None
+                    if ";" in raw_l.split(dollar_tag or "$$")[-1] and begin_depth == 0 and paren_depth == 0:
+                        chunks.append((curr_start, k))
+                        curr_start = None
+                        curr_has_sql = False
+                continue
+
+            if s.startswith("--"):
+                continue
+            if s.startswith("/*"):
+                if "*/" not in s:
+                    in_bc = True
+                continue
+
+            curr_has_sql = True
+            # 检测新开的 PostgreSQL 美元引号
+            dq_matches = re.findall(r"\$[a-zA-Z_]*\$", s)
+            if len(dq_matches) % 2 == 1:
+                dollar_tag = dq_matches[-1]
+
+            skel, in_bc = _strip_strings_and_comments(raw_l, "--", "/*", "*/", in_bc)
+            paren_depth = max(0, paren_depth + skel.count("(") - skel.count(")"))
+            up = skel.upper()
+            begin_depth += len(re.findall(r"\bBEGIN\b", up))
+            begin_depth = max(0, begin_depth - len(re.findall(r"\bEND\b", up)))
+
+            if dollar_tag is None and begin_depth == 0 and paren_depth == 0 and ";" in skel:
+                chunks.append((curr_start, k))
+                curr_start = None
+                curr_has_sql = False
+
+        if curr_start is not None and curr_start < n:
+            if not curr_has_sql and chunks:
+                prev_s, _ = chunks[-1]
+                chunks[-1] = (prev_s, n - 1)
+            else:
+                chunks.append((curr_start, n - 1))
+
+        emitted = _emit_trimmed_chunks(seg, lines, chunks)
+        result.extend(emitted if emitted else [seg])
+    return result
+
+
+def _summarize_sql_segment(seg: ParsedSegment, filename: str) -> Dict[str, str]:
+    """提取 SQL 段落的 DDL/DML 徽章、对象名与说明。"""
+    lines = [l.strip() for l in seg.raw_text.splitlines() if l.strip()]
+    if not lines:
+        return {"badge": "SQL", "title": filename.split("/")[-1], "subtitle": f"L{seg.start_line}-{seg.end_line}", "symbol": ""}
+
+    comments: List[str] = []
+    sql_lines: List[str] = []
+    for l in lines:
+        if l.startswith("--"):
+            c = l.lstrip("-").strip()
+            if c and not c.startswith("@AI:"):
+                comments.append(c)
+        elif l.startswith(("/*", "*", "*/")):
+            c = _clean_comment_prefix(l)
+            if c and not c.startswith("@AI:"):
+                comments.append(c)
+        else:
+            sql_lines.append(l)
+
+    joined = " ".join(sql_lines)
+    create_m = re.match(
+        r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+|MATERIALIZED\s+)?(TABLE|VIEW|FUNCTION|PROCEDURE|TRIGGER|INDEX|TYPE|SCHEMA)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_.\"`]+)",
+        joined,
+        re.IGNORECASE,
+    )
+    if create_m:
+        kind = create_m.group(1).upper()
+        obj_name = create_m.group(2).strip('"`')
+        short_sym = obj_name.split(".")[-1]
+        return {
+            "badge": kind,
+            "title": f"CREATE {kind} {obj_name}",
+            "subtitle": comments[0] if comments else f"SQL {kind} 定义 · L{seg.start_line}-{seg.end_line}",
+            "symbol": short_sym,
+        }
+
+    cte_m = re.match(r"WITH\s+(?:RECURSIVE\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s+AS\b", joined, re.IGNORECASE)
+    if cte_m:
+        cte_name = cte_m.group(1)
+        return {
+            "badge": "CTE",
+            "title": f"WITH {cte_name} AS (...)",
+            "subtitle": comments[0] if comments else f"SQL 公共表表达式查询 · L{seg.start_line}-{seg.end_line}",
+            "symbol": cte_name,
+        }
+
+    verb_m = re.match(r"^(SELECT|INSERT|UPDATE|DELETE|ALTER|DROP|MERGE|SET|USE|PRAGMA)\b", joined, re.IGNORECASE)
+    verb = verb_m.group(1).upper() if verb_m else "SQL"
+    first_sql = sql_lines[0][:68] if sql_lines else lines[0][:68]
+    return {
+        "badge": verb,
+        "title": first_sql,
+        "subtitle": comments[0] if comments else f"SQL {verb} 语句 · L{seg.start_line}-{seg.end_line}",
+        "symbol": "",
+    }
+
+
+def _split_end_block_segments(segments: List[ParsedSegment], lang_spec: Optional[LanguageSpec]) -> List[ParsedSegment]:
+    """
+    通用 `end` 闭合块语言分块引擎（服务于 Julia / Lua / Ruby）：
+    1. 顶部 Header 模块 (using / import / include / require)
+    2. 顶层（及 Ruby class/module 内部）函数、类、结构体、模块、宏切块，追踪 `end` 嵌套深度
+    """
+    if lang_spec is None:
+        return segments
+
+    header_res = [re.compile(p) for p in lang_spec.header_patterns]
+    decl_res = [re.compile(p) for p in lang_spec.decl_patterns]
+    c_line = lang_spec.comment_line or "#"
+    b_start, b_end = lang_spec.comment_block if lang_spec.comment_block else (None, None)
+    lang_id = lang_spec.id
+    is_class_scoped = lang_spec.class_scoped
+
+    def _count_end_delta(code_skel: str) -> Tuple[int, int]:
+        s = code_skel.strip()
+        if not s:
+            return 0, 0
+        opens = 0
+        closes = len(re.findall(r"\bend\b", s))
+        if lang_id == "julia":
+            opens += len(re.findall(r"\b(?:function|macro|module|baremodule|struct|begin|let|for|while|if|try|quote|do)\b", s))
+        elif lang_id == "lua":
+            # `for ... do` / `while ... do` 只算 1 个 opener，不重复计 `do`
+            opens += len(re.findall(r"\bfunction\b", s))
+            if re.match(r"^(?:for|while)\b", s):
+                opens += 1
+            elif re.match(r"^if\b", s):
+                opens += 1
+            elif re.match(r"^do\b", s):
+                opens += 1
+            else:
+                opens += len(re.findall(r"\bif\b|\bfor\b|\bwhile\b", s))
+        elif lang_id == "ruby":
+            # 行首关键字开块，忽略行尾修饰符 `return x if cond`
+            if re.match(r"^(?:module|class|def|if|unless|case|while|until|for|begin)\b", s):
+                opens += 1
+            elif re.search(r"=\s*(?:if|unless|case|begin)\b", s):
+                opens += 1
+            if re.search(r"\bdo\b(?:\s*\|[^|]*\|)?\s*$", s):
+                opens += 1
+        return opens, closes
+
+    result: List[ParsedSegment] = []
+    for seg in segments:
+        if seg.kind != "text" or seg.in_code_fence:
+            result.append(seg)
+            continue
+        lines = seg.raw_text.splitlines()
+        n = len(lines)
+        if n == 0:
+            continue
+
+        chunks: List[Tuple[int, int]] = []
+        i = 0
+
+        if seg.start_line == 1:
+            header_end = -1
+            in_bc = False
+            while i < n:
+                s = lines[i].strip()
+                if in_bc:
+                    header_end = i
+                    if b_end and b_end in s:
+                        in_bc = False
+                    i += 1
+                    continue
+                if not s:
+                    i += 1
+                    continue
+                if s.startswith(c_line) or (b_start and s.startswith(b_start)):
+                    look = i + 1
+                    while look < n and lines[look].strip().startswith(c_line):
+                        look += 1
+                    if look < n and header_end >= 0 and any(r.match(lines[look].strip()) for r in decl_res):
+                        break
+                    header_end = i
+                    if b_start and s.startswith(b_start) and (not b_end or b_end not in s[len(b_start):]):
+                        in_bc = True
+                    i += 1
+                    continue
+                if any(r.match(s) for r in header_res):
+                    header_end = i
+                    i += 1
+                    continue
+                break
+
+            if header_end >= 0:
+                chunks.append((0, header_end))
+                i = header_end + 1
+            else:
+                i = 0
+
+        curr_start: Optional[int] = None
+        curr_has_code = False
+        pending_comment_start: Optional[int] = None
+        block_depth = 0
+        in_bc = False
+        in_doc = False
+        container_depths: List[int] = []
+
+        for k in range(i, n):
+            raw_l = lines[k]
+            s = raw_l.strip()
+
+            if in_bc:
+                if curr_start is None:
+                    curr_start = k
+                if b_end and b_end in s:
+                    in_bc = False
+                continue
+
+            if in_doc:
+                if curr_start is None:
+                    curr_start = k
+                if '"""' in s:
+                    in_doc = False
+                continue
+
+            if not s:
+                continue
+
+            member_depth = container_depths[-1] if (is_class_scoped and container_depths) else -1
+            at_split_level = (block_depth == 0) or (is_class_scoped and block_depth == member_depth)
+
+            # Julia """docstring""" 直接紧贴在声明上方
+            if at_split_level and lang_id == "julia" and s.startswith('"""'):
+                if pending_comment_start is None:
+                    pending_comment_start = k
+                if curr_start is None:
+                    curr_start = k
+                if s.count('"""') == 1:
+                    in_doc = True
+                continue
+
+            if at_split_level and (s.startswith(c_line) or (b_start and s.startswith(b_start))):
+                if pending_comment_start is None:
+                    pending_comment_start = k
+                if curr_start is None:
+                    curr_start = k
+                if b_start and s.startswith(b_start) and (not b_end or b_end not in s[len(b_start):]):
+                    in_bc = True
+                continue
+
+            is_decl = at_split_level and any(r.match(s) for r in decl_res)
+            if is_decl and curr_has_code and curr_start is not None:
+                split_end = (pending_comment_start - 1) if pending_comment_start is not None else (k - 1)
+                if split_end >= curr_start:
+                    chunks.append((curr_start, split_end))
+                curr_start = pending_comment_start if pending_comment_start is not None else k
+
+            if curr_start is None:
+                curr_start = pending_comment_start if pending_comment_start is not None else k
+            curr_has_code = True
+            pending_comment_start = None
+
+            skel, in_bc = _strip_strings_and_comments(raw_l, c_line, b_start, b_end, in_bc)
+            prev_depth = block_depth
+            opens, closes = _count_end_delta(skel)
+            block_depth = max(0, block_depth + opens - closes)
+
+            if is_class_scoped:
+                if opens > closes and re.match(r"^(?:module|class)\b", s) and prev_depth <= 1:
+                    container_depths.append(block_depth)
+                while container_depths and block_depth < container_depths[-1]:
+                    container_depths.pop()
+
+        if curr_start is not None and curr_start < n:
+            chunks.append((curr_start, n - 1))
+
+        # 合并仅包含孤立 `end` 的闭合行到前一段
+        merged: List[Tuple[int, int]] = []
+        for c_start, c_end in chunks:
+            non_empty_c = [lines[m].strip() for m in range(c_start, c_end + 1) if lines[m].strip()]
+            is_end_only = bool(non_empty_c) and all(l == "end" for l in non_empty_c)
+            if is_end_only and merged:
+                prev_s, _ = merged[-1]
+                merged[-1] = (prev_s, c_end)
+            else:
+                merged.append((c_start, c_end))
+
+        emitted = _emit_trimmed_chunks(seg, lines, merged)
         result.extend(emitted if emitted else [seg])
     return result
 
@@ -938,13 +2167,34 @@ def _enrich_text_segment_meta(seg: ParsedSegment, filename: str) -> None:
         seg.purpose_comment = ""
         return
 
-    lower_fn = filename.lower()
-    if lower_fn.endswith((".sh", ".bash", ".zsh")):
+    lang_spec = get_language_by_filename(filename)
+    splitter = lang_spec.splitter if lang_spec else ""
+
+    if splitter == "shell":
         info = _summarize_shell_segment(seg, filename)
         seg.signature = info["title"]
         seg.purpose_comment = info["subtitle"]
         return
 
+    if splitter == "html":
+        info = _summarize_html_segment(seg, filename)
+        seg.signature = info["title"]
+        seg.purpose_comment = info["subtitle"]
+        return
+
+    if splitter == "css":
+        info = _summarize_css_segment(seg, filename)
+        seg.signature = info["title"]
+        seg.purpose_comment = info["subtitle"]
+        return
+
+    if splitter == "sql":
+        info = _summarize_sql_segment(seg, filename)
+        seg.signature = info["title"]
+        seg.purpose_comment = info["subtitle"]
+        return
+
+    lower_fn = filename.lower()
     if lower_fn.endswith((".md", ".markdown", ".mdx", ".mdc")):
         if non_empty[0] == "---":
             fm_title = "YAML Frontmatter"
@@ -969,13 +2219,26 @@ def _enrich_text_segment_meta(seg: ParsedSegment, filename: str) -> None:
             body_preview = next((l for l in non_empty[1:] if not l.startswith("#") and not l.startswith("```")), "")
             seg.purpose_comment = body_preview[:72] if body_preview else f"Markdown 章节 (H{len(first_h.group(1))})"
             return
+        html_h = re.search(r"<h([1-6])\b[^>]*>(.*?)</h\1>", seg.raw_text, re.IGNORECASE | re.DOTALL)
+        if html_h:
+            clean_title = re.sub(r"<[^>]+>", "", html_h.group(2)).strip()
+            if clean_title:
+                seg.signature = clean_title
+                plain_lines = [
+                    re.sub(r"<[^>]+>", "", l).strip()
+                    for l in non_empty
+                    if not re.match(r"^<h[1-6]\b", l, re.IGNORECASE)
+                ]
+                plain_lines = [p for p in plain_lines if p]
+                seg.purpose_comment = plain_lines[0][:72] if plain_lines else f"Markdown HTML 标题 (H{html_h.group(1)})"
+                return
 
-    # Python / JS / 通用代码或文本模块：复用 extract_signature_and_purpose
+    # Python / JS / TS / 通用代码或文本模块：复用 extract_signature_and_purpose
     raw_lines = [l for l in seg.raw_text.splitlines() if not l.strip().startswith("#!")]
     extracted = extract_signature_and_purpose(raw_lines or seg.raw_text.splitlines())
     sig = extracted.get("signature") or non_empty[0][:64]
     purpose = extracted.get("purpose_comment") or ""
-    if seg.start_line == 1 and lower_fn.endswith((".py", ".js", ".mjs", ".cjs", ".ts")) and not _extract_func_name(sig):
+    if seg.start_line == 1 and lang_spec and lang_spec.category == "code" and not _extract_func_name(sig):
         base_name = filename.split("/")[-1]
         if sig.startswith(('"""', "'''")) and not purpose:
             purpose = sig.strip("\"' ")
@@ -1325,21 +2588,67 @@ def _summarize_shell_segment(seg: ParsedSegment, filename: str) -> Dict[str, str
 
 
 def _extract_func_name(signature: str) -> Optional[str]:
-    """从函数签名如 'def load_model():'、'export const routeTask = () =>' 或 'run_step() {' 中提取函数标识符"""
+    """从函数/类/接口/类型签名中提取主符号标识符（兼容多语言声明）。"""
     if not signature:
         return None
-    m = re.search(
-        r"(?:async\s+)?(?:def|function\s*\*?|func|fn|class)\s+([a-zA-Z_$][a-zA-Z0-9_$-]*)",
-        signature,
-    )
-    if m:
-        return m.group(1)
+    # Go 带接收器的方法: func (s *Server) Handle(...)
+    m_go_recv = re.search(r"\bfunc\s*\([^)]*\)\s*([a-zA-Z_]\w*)", signature)
+    if m_go_recv:
+        return m_go_recv.group(1)
+    # Rust impl Trait for Type / impl Type
+    m_impl = re.search(r"\bimpl(?:<[^>]*>)?\s+(?:[a-zA-Z0-9_:]+\s+for\s+)?([a-zA-Z_]\w*)", signature)
+    if m_impl:
+        return m_impl.group(1)
+    # Rust macro_rules! name
+    m_macro = re.search(r"\bmacro_rules!\s+([a-zA-Z_]\w*)", signature)
+    if m_macro:
+        return m_macro.group(1)
+    # 箭头函数优先匹配（避免参数中含类型关键字干扰）
     m_arrow = re.search(
-        r"(?:const|let|var)\s+([a-zA-Z_$]\w*)\s*=\s*(?:async\s*)?(?:\(.*?\)|[a-zA-Z_$]\w*)\s*=>",
+        r"\b(?:const|let|var)\s+([a-zA-Z_$]\w*)(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\([^)]*\)|[a-zA-Z_$]\w*)(?:\s*:\s*[^=]+)?\s*=>",
         signature,
     )
     if m_arrow:
         return m_arrow.group(1)
+    # R 函数赋值: name <- function(...) 或 name = function(...)
+    m_r = re.match(r"^\s*([a-zA-Z_.][a-zA-Z0-9_.]*)\s*(?:<-|=)\s*function\s*\(", signature)
+    if m_r:
+        return m_r.group(1)
+    # Lua 表方法或匿名函数赋值: local function M.foo(...) / M.foo = function(...)
+    m_lua = re.match(r"^\s*(?:local\s+)?function\s+([a-zA-Z_][a-zA-Z0-9_.:]*)\s*\(", signature)
+    if m_lua:
+        return m_lua.group(1).split(":")[-1].split(".")[-1]
+    m_lua_eq = re.match(r"^\s*(?:local\s+)?([a-zA-Z_][a-zA-Z0-9_.]*)\s*=\s*function\s*\(", signature)
+    if m_lua_eq:
+        return m_lua_eq.group(1).split(".")[-1]
+    # Ruby def self.foo / def foo? / def foo!
+    m_rb = re.match(r"^\s*def\s+(?:self\.)?([a-zA-Z_]\w*[!?]?)", signature)
+    if m_rb:
+        return m_rb.group(1)
+    # Julia 短函数定义: foo(x, y) = ...
+    m_jl_short = re.match(r"^\s*([a-zA-Z_]\w*[!?]?)(?:\{[^}]*\})?\s*\([^)]*\)\s*=(?!=)", signature)
+    if m_jl_short:
+        return m_jl_short.group(1)
+    # SQL CREATE TABLE/VIEW/FUNCTION/CTE
+    m_sql = re.match(
+        r"^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+|MATERIALIZED\s+)?(?:TABLE|VIEW|FUNCTION|PROCEDURE|TRIGGER|INDEX|TYPE|SCHEMA)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_.\"`]+)",
+        signature,
+        re.IGNORECASE,
+    )
+    if m_sql:
+        return m_sql.group(1).strip('"`').split(".")[-1]
+    # 仅在参数列表 `(` 之前的声明头中匹配关键字，避免把 `dot_prod(struct Vec2 a)` 误提取为 `Vec2`
+    head_before_paren = signature.split("(", 1)[0]
+    m = re.search(
+        r"\b(?:async\s+)?(?:def|function\s*\*?|func|fn|fun|class|interface|type|enum|struct|trait|protocol|extension|actor|object|record|namespace|module|baremodule|macro)\s+([a-zA-Z_$][a-zA-Z0-9_$-]*[!?]?)",
+        head_before_paren,
+    )
+    if m:
+        return m.group(1)
+    # C / C++ / Java / C# 函数或方法签名
+    c_like = _match_c_like_func_name(signature)
+    if c_like:
+        return c_like.split("::")[-1].lstrip("~")
     m_sh = re.match(r"^\s*([a-zA-Z_][a-zA-Z0-9_-]*)\s*\(\s*\)\s*\{?", signature)
     return m_sh.group(1) if m_sh else None
 
@@ -1359,12 +2668,18 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
     nodes: List[Dict[str, Any]] = []
     edges: List[Dict[str, str]] = []
     func_map: Dict[str, str] = {}  # func_name -> node_id
-    lower_fn = filename.lower()
-    is_md = lower_fn.endswith((".md", ".markdown", ".mdx", ".mdc"))
-    is_py = lower_fn.endswith(".py")
-    is_js = lower_fn.endswith((".js", ".mjs", ".cjs", ".ts"))
-    is_sh = lower_fn.endswith((".sh", ".bash", ".zsh"))
-    is_txt = lower_fn.endswith(".txt")
+    lang_spec = get_language_by_filename(filename)
+    splitter = lang_spec.splitter if lang_spec else ""
+    is_md = splitter == "markdown"
+    is_py = splitter == "python"
+    is_js = splitter == "js"
+    is_sh = splitter == "shell"
+    is_html = splitter == "html"
+    is_css = splitter == "css"
+    is_txt = splitter == "txt"
+    is_code_mod = bool(lang_spec and lang_spec.category == "code" and splitter != "shell")
+    code_lang_tag = lang_spec.tag if lang_spec else "CODE"
+    is_jsx_like = bool(lang_spec and lang_spec.id in ("tsx", "jsx"))
 
     for seg in segments:
         if seg.kind == "text":
@@ -1401,6 +2716,50 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
                                 "kind": "call",
                                 "label": ref_p,
                             })
+                continue
+
+            # 0a. HTML / CSS 文件：为每个自动拆分的逻辑区块生成结构节点与资源依赖边
+            if is_html and seg_lines:
+                html_info = _summarize_html_segment(seg, filename)
+                node_id = f"mod_node_{seg.id}"
+                nodes.append({
+                    "id": node_id,
+                    "seg_id": seg.id,
+                    "node_type": html_info["node_type"],
+                    "level": 1 if html_info["badge"] == "HEAD" else 2,
+                    "tag": "HTML",
+                    "title": html_info["title"],
+                    "subtitle": html_info["subtitle"],
+                    "start_line": seg.start_line,
+                    "end_line": seg.end_line,
+                })
+                seen_html_refs: set = set()
+                for ref_m in re.finditer(r'\b(?:src|href)\s*=\s*["\']([^"\']+\.(?:css|js|mjs|ts|html|htm|json))["\']', seg.raw_text, re.IGNORECASE):
+                    ref_p = ref_m.group(1).strip()
+                    if not re.match(r"^https?://", ref_p, re.IGNORECASE) and ref_p not in seen_html_refs:
+                        seen_html_refs.add(ref_p)
+                        edges.append({
+                            "from": node_id,
+                            "to": ref_p,
+                            "kind": "call",
+                            "label": ref_p,
+                        })
+                continue
+
+            if is_css and seg_lines:
+                css_info = _summarize_css_segment(seg, filename)
+                node_id = f"mod_node_{seg.id}"
+                nodes.append({
+                    "id": node_id,
+                    "seg_id": seg.id,
+                    "node_type": css_info["node_type"],
+                    "level": 1 if css_info["badge"] in ("TOKENS", "SECTION") else 2,
+                    "tag": "CSS",
+                    "title": css_info["title"],
+                    "subtitle": css_info["subtitle"],
+                    "start_line": seg.start_line,
+                    "end_line": seg.end_line,
+                })
                 continue
 
             # 0b. TXT 文件识别 ==== 或 ---- 包裹的文档抬头横幅
@@ -1481,21 +2840,25 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
 
                     if not in_fence_local:
                         hm = re.match(r"^(#{1,3})\s+(.+)$", stripped)
-                        if hm:
-                            node_id = f"heading_{seg.id}_{offset}"
-                            nodes.append({
-                                "id": node_id,
-                                "seg_id": seg.id,
-                                "node_type": "heading",
-                                "level": len(hm.group(1)),
-                                "tag": "SECTION",
-                                "title": hm.group(2).strip(),
-                                "subtitle": f"章节 · L{seg.start_line + offset}",
-                                "start_line": seg.start_line + offset,
-                                "end_line": seg.end_line,
-                            })
-                            last_md_node_id = node_id
-                            seen_ref_paths = set()
+                        html_hm = re.search(r"<h([1-3])\b[^>]*>(.*?)</h\1>", stripped, re.IGNORECASE) if not hm else None
+                        if hm or html_hm:
+                            h_level = len(hm.group(1)) if hm else int(html_hm.group(1))
+                            h_title = hm.group(2).strip() if hm else re.sub(r"<[^>]+>", "", html_hm.group(2)).strip()
+                            if h_title:
+                                node_id = f"heading_{seg.id}_{offset}"
+                                nodes.append({
+                                    "id": node_id,
+                                    "seg_id": seg.id,
+                                    "node_type": "heading",
+                                    "level": h_level,
+                                    "tag": "SECTION",
+                                    "title": h_title,
+                                    "subtitle": f"章节 · L{seg.start_line + offset}",
+                                    "start_line": seg.start_line + offset,
+                                    "end_line": seg.end_line,
+                                })
+                                last_md_node_id = node_id
+                                seen_ref_paths = set()
 
                     # 自动探测 Markdown (尤其是 SKILL.md) 中引用的 scripts/、references/、resources/、examples/ 子文件
                     if last_md_node_id:
@@ -1509,9 +2872,9 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
                                     "kind": "call",
                                     "label": ref_p,
                                 })
-                # 3. Python / JS 文件：为拆分出的每个函数/类/入口模块生成大纲节点
-                elif (is_py or is_js) and offset == 0:
-                    lang_tag = "PY" if is_py else "JS"
+                # 3. 代码文件（Python / JS / TS / JSX / 及后续多语言）：为拆分出的每个函数/类/入口模块生成大纲节点
+                elif is_code_mod and offset == 0:
+                    lang_tag = code_lang_tag
                     node_id = f"mod_node_{seg.id}"
                     fname = _extract_func_name(seg.signature or "")
                     if fname:
@@ -1554,36 +2917,42 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
             "label": "next",
         })
 
-    # 2. 生成跨块函数调用边 (Call Dependency Edges，支持有/无 @AI 标签的 Python/JS/Shell 模块互调)
+    # 2. 生成跨块函数调用边 (Call Dependency Edges，支持有/无 @AI 标签的多语言模块互调)
     for seg in segments:
         if seg.kind == "ai_block":
             from_node_id = seg.id
         elif is_sh:
             from_node_id = f"sh_node_{seg.id}"
-        elif is_py or is_js:
+        elif is_code_mod:
             from_node_id = f"mod_node_{seg.id}"
         else:
             continue
 
         body_lines_no_comment = [
             l for l in (f"{seg.hidden_body or ''}\n{seg.raw_text or ''}").splitlines()
-            if not l.strip().startswith(("#", "//"))
+            if not l.strip().startswith(("#", "//", "--", "/*", "*"))
         ]
         body_to_scan = "\n".join(body_lines_no_comment)
         own_func = _extract_func_name(seg.signature or "")
         for fname, target_node_id in func_map.items():
             if fname != own_func and target_node_id != from_node_id:
-                matched = (
-                    re.search(rf"(?<!function\s)\b{re.escape(fname)}\b(?!\s*\(\s*\))", body_to_scan)
-                    if is_sh
-                    else re.search(rf"\b{re.escape(fname)}\s*\(", body_to_scan)
-                )
+                if is_sh:
+                    matched = re.search(rf"(?<!function\s)\b{re.escape(fname)}\b(?!\s*\(\s*\))", body_to_scan)
+                elif splitter == "sql":
+                    matched = re.search(rf"(?:\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:[a-zA-Z0-9_]+\.)?{re.escape(fname)}\b|\b{re.escape(fname)}\s*\()", body_to_scan, re.IGNORECASE)
+                elif is_jsx_like and fname[0].isupper():
+                    matched = re.search(rf"(?:\b{re.escape(fname)}\s*\(|(?<![a-zA-Z0-9_$.])<{re.escape(fname)}(?=[\s/>]))", body_to_scan)
+                elif splitter == "end_block" and lang_spec and lang_spec.id == "ruby":
+                    matched = re.search(rf"\b{re.escape(fname)}(?:\s*\(|\b)", body_to_scan)
+                else:
+                    matched = re.search(rf"\b{re.escape(fname)}\s*\(", body_to_scan)
                 if matched:
+                    label = f"引用 {fname}" if splitter == "sql" else f"调用 {fname}()"
                     edges.append({
                         "from": from_node_id,
                         "to": target_node_id,
                         "kind": "call",
-                        "label": f"调用 {fname}()",
+                        "label": label,
                     })
 
     return {

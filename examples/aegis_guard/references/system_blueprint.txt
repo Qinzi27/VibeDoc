@@ -1,0 +1,51 @@
+====================================================================
+AEGISGUARD ARCHITECTURE BLUEPRINT (PLAIN-TEXT PROTOCOL SPECIFICATION)
+Module: Local Zero-Trust Agent Safety & Context Budgeting Pipeline
+Runtime: Python 3.9+ / Node.js 20+ Loopback Enclave
+Security Tier: Tier-0 Local Isolation (Zero External Telemetry)
+====================================================================
+
+# @AI:CONTEXT
+# This plain-text blueprint defines the core execution contract for AegisGuard.
+# Senior security architects lock the hardware attestation and cryptographic ledger functions (@AI:LOCK),
+# while autonomous coding agents are scoped to optimize the context-window budget planner (@AI:EDIT).
+
+# @AI:CONSTRAINT
+# Non-negotiable architectural redline: All token accounting and audit sealing must run locally.
+# Never import external HTTP or cloud SDK packages (FORBID_IMPORT: requests, urllib3, httpx, openai, anthropic).
+
+# @AI:LOCK
+def verify_enclave_attestation(runtime_env: dict) -> dict:
+    # Verify that the agent gateway is bound strictly to local loopback (127.0.0.1) and ARM64/x86_64 host memory.
+    bind_host = runtime_env.get("bind_host", "127.0.0.1")
+    if bind_host not in ("127.0.0.1", "localhost", "::1"):
+        raise PermissionError(f"Unsafe non-loopback bind address rejected: {bind_host}")
+    return {"attested": True, "bind_host": bind_host, "isolation_mode": "local_loopback"}
+
+# @AI:LOCK
+def seal_audit_record(payload_hash: str, timestamp_ms: int) -> str:
+    # Produce a tamper-evident ledger entry combining the SHA-256 payload digest and monotonic timestamp.
+    if not payload_hash or len(payload_hash) < 16:
+        raise ValueError("Invalid payload digest for audit sealing")
+    return f"AEGIS-SEAL-v2.4::{timestamp_ms}::{payload_hash[:16]}"
+
+# @AI:EDIT
+def plan_context_window_budget(system_prompt: str, user_query: str, max_tokens: int = 4096) -> dict:
+    # Editable target: Estimate token usage, reserve a 15% safety margin for policy guardrails, and seal an audit record.
+    attestation = verify_enclave_attestation({"bind_host": "127.0.0.1"})
+    estimated_tokens = (len(system_prompt) + len(user_query)) // 4
+    reserved_guard_tokens = int(max_tokens * 0.15)
+    available_completion_tokens = max(0, max_tokens - estimated_tokens - reserved_guard_tokens)
+    audit_seal = seal_audit_record("a1b2c3d4e5f60718", 1730000000000)
+    return {
+        "attested": attestation["attested"],
+        "estimated_prompt_tokens": estimated_tokens,
+        "reserved_guard_tokens": reserved_guard_tokens,
+        "available_completion_tokens": available_completion_tokens,
+        "audit_seal": audit_seal,
+    }
+
+# @AI:SKIP
+# Personal R&D Scratchpad (AI ignore):
+# Next quarter we might benchmark a Rust shared-memory ring buffer (shm_ring_v0) for multi-agent IPC.
+# Do not reference shm_ring_v0 or alter the synchronous dict return contract in v2.4.

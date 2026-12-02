@@ -1,10 +1,14 @@
 # VibeDoc · 面向中间态 Vibe Coding 的极简 TXT/MD 架构渲染编辑器
 
-打开就是文字，不丢失任何信息。以 `.txt` 与 `.md` 为核心载体，同时支持 Python、JavaScript、TypeScript 与 Shell 的代码分块，提供**流程图目录（Flowchart Directory）**与**`@AI:*` 语义方块渲染器（Block Renderer）**。区块支持原位源码编辑与弹窗编辑两种方式，可在保留草稿的情况下切换。约束编译与验证目前作为独立实验运行，尚未接入桌面保存入口。
+打开就是文字，不丢失任何信息。以 `.txt` 与 `.md` 为核心载体，同时完整支持 **Python、JavaScript、TypeScript / TSX / JSX、HTML、CSS / SCSS / Less、Shell、Go、Rust、C / C++、Java、C#、Swift、Kotlin、R、SQL、Julia、Lua、Ruby** 等多语言自动分块与语法高亮，提供**流程图目录（Flowchart Directory）**与**`@AI:*` 语义方块渲染器（Block Renderer）**。区块支持原位源码编辑与弹窗编辑两种方式，可在保留草稿的情况下切换。约束编译与验证目前作为独立实验运行，尚未接入桌面保存入口。
 
 ---
 
 ## 一、 快速启动
+
+**macOS 通用版（Apple Silicon / Intel）**　解压 Release 中的 `VibeDoc-0.5.0-macOS-universal.zip`，打开文件夹里的 `VibeDoc.app`。移动时请移动整个文件夹，启动器会从同一目录加载 `app.py`、`core/` 和 `ui/`。构建目标为 macOS 12 或更高版本，需安装提供 `/usr/bin/python3` 的 Apple Command Line Tools（Python 3.9+）。发布包采用本地签名，未经 Apple 公证。
+
+**macOS quick start**　Extract the release ZIP and open `VibeDoc.app` inside the extracted folder. Keep the folder together when moving it. The universal launcher targets macOS 12+ and uses Python 3.9+ at `/usr/bin/python3` from Apple Command Line Tools. The app is ad-hoc signed and has not been notarized.
 
 无需安装任何重型框架或第三方依赖（基于 Python 3 标准库即可运行）：
 
