@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VibeDoc · 交互演示 / Product tour</title><link rel="icon" href="showcase/icon.png"><link rel="stylesheet" href="showcase/site.css"><script defer src="showcase/tour.js"></script></head>
+<body><header><div class="top"><a class="brand" href="https://github.com/Qinzi27/VibeDoc"><img src="showcase/icon.png" alt="">VibeDoc</a><div class="links"><a href="https://github.com/Qinzi27/VibeDoc">GitHub</a><a class="download" href="https://github.com/Qinzi27/VibeDoc/releases/download/v0.5.0/VibeDoc-0.5.0-macOS-universal.zip">下载 macOS ↓</a></div></div></header>
+<main><div class="intro"><h1>从源码到改动审查</h1><p>切换 v0.5.0 的实拍界面，对照同一个 Python 文件的源码，以及两份内置模拟提案的审查结果。</p></div>
+<div class="tour"><nav aria-label="演示场景"><a href="#blocks">架构渲染<span lang="en">Blocks</span></a><a href="#flow">流程图目录<span lang="en">Flowchart</span></a><a href="#source">纯文本源码<span lang="en">Source</span></a><a href="#pass">合规提案<span lang="en">PASS</span></a><a href="#review">越权提案<span lang="en">BLOCK</span></a></nav><div><article id="blocks" aria-label="架构渲染"><div class="caption"><h2>先看允许修改的区域</h2><p>同一份 63 行 Python 示例中，签名校验与计费函数标记为 LOCK，调度函数标记为 EDIT。</p></div>
+<figure><a href="showcase/blocks.jpg" target="_blank" rel="noopener" aria-label="查看架构渲染原图"><img src="showcase/blocks.jpg" width="1044" height="737" alt="VibeDoc v0.5.0 · 同一份 63 行 Python 示例中，签名校验与计费函数标记为 LOCK，调度函数标记为 EDIT。"></a></figure>
+<div class="evidence"><details><summary>对照 LOCK 与 EDIT 的原始注释</summary><pre><code>22  # @AI:LOCK
+23  def verify_api_signature(secret: str, payload: str, signature: str) -&gt; bool:
+24      &quot;&quot;&quot;校验网关请求 HMAC-SHA256 签名（安全基线，严禁改动算法或返回值语义）。&quot;&quot;&quot;
+25      if not secret or not signature:
+26          return False
+27      expected = hmac.new(secret.encode(&quot;utf-8&quot;), payload.encode(&quot;utf-8&quot;), hashlib.sha256).hexdigest()[:16]
+28      return hmac.compare_digest(expected, signature.strip().lower())
+29  # @AI:END
+
+38  # @AI:EDIT
+39  def dispatch_inference(payload: dict) -&gt; dict:
+40      &quot;&quot;&quot;分发本地推理请求：待完善空输入校验、超长截断与标准错误返回。&quot;&quot;&quot;
+41      prompt = payload.get(&quot;prompt&quot;, &quot;&quot;)
+42      model = payload.get(&quot;model&quot;, &quot;local-default&quot;)
+43      return {
+44          &quot;ok&quot;: True,
+45          &quot;model&quot;: model,
+46          &quot;prompt&quot;: prompt,
+47          &quot;units&quot;: compute_billing_units(len(prompt), 64),
+48      }
+49  # @AI:END</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py#L22-L49">在 GitHub 查看版本源码 ↗</a></div></article>
+<article id="flow" aria-label="流程图目录"><div class="caption"><h2>沿调用关系定位函数</h2><p>在桌面版流程图中，dispatch_inference 下方的调用标签指向 compute_billing_units。</p></div>
+<figure><a href="showcase/flow.jpg" target="_blank" rel="noopener" aria-label="查看流程图目录原图"><img src="showcase/flow.jpg" width="1044" height="737" alt="VibeDoc v0.5.0 · 在桌面版流程图中，dispatch_inference 下方的调用标签指向 compute_billing_units。"></a></figure>
+<div class="evidence"><details><summary>查看调用位置与目标函数</summary><pre><code>31  # @AI:LOCK
+32  def compute_billing_units(prompt_tokens: int, completion_tokens: int) -&gt; int:
+33      &quot;&quot;&quot;计算计费单位：每 100 token 向上取整为 1 单位，最低 1 单位（财务基线，禁止修改）。&quot;&quot;&quot;
+34      total = max(0, int(prompt_tokens)) + max(0, int(completion_tokens))
+35      return max(1, math.ceil(total / 100))
+36  # @AI:END
+
+43      return {
+44          &quot;ok&quot;: True,
+45          &quot;model&quot;: model,
+46          &quot;prompt&quot;: prompt,
+47          &quot;units&quot;: compute_billing_units(len(prompt), 64),
+48      }</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py#L31-L48">在 GitHub 查看版本源码 ↗</a></div></article>
+<article id="source" aria-label="纯文本源码"><div class="caption"><h2>回到带行号的原文件</h2><p>架构卡片和流程图都来自这一份源码。切回纯文本视图，可以看到原来的注释、导入和函数体。</p></div>
+<figure><a href="showcase/source.jpg" target="_blank" rel="noopener" aria-label="查看纯文本源码原图"><img src="showcase/source.jpg" width="1044" height="737" alt="VibeDoc v0.5.0 · 架构卡片和流程图都来自这一份源码。切回纯文本视图，可以看到原来的注释、导入和函数体。"></a></figure>
+<div class="evidence"><details><summary>展开示例源码</summary><pre><code> 1  # -*- coding: utf-8 -*-
+ 2  &quot;&quot;&quot;
+ 3  VibeDoc 人机协作最小演示核心模块 (Inference Gateway Showcase)
+ 4  演示如何在同一份纯文本源码中划定人类守护区 (@AI:LOCK)、AI 修改区 (@AI:EDIT)、
+ 5  硬性红线 (@AI:CONSTRAINT) 与噪音屏蔽区 (@AI:SKIP)。
+ 6  &quot;&quot;&quot;
+ 7
+ 8  import hashlib
+ 9  import hmac
+10  import math
+11
+12  # @AI:CONTEXT
+13  # 本地推理网关模块：负责校验请求签名、计算计费单位、并分发推理请求。
+14  # 安全签名与计费舍入策略属于财务/安全基线，禁止 AI 擅自重构。
+15  # @AI:END
+16
+17  # @AI:CONSTRAINT
+18  # FORBID_IMPORT: requests, httpx, urllib3
+19  # 仅允许使用 Python 标准库，严禁引入外部 HTTP 客户端库。
+20  # @AI:END
+21
+22  # @AI:LOCK
+23  def verify_api_signature(secret: str, payload: str, signature: str) -&gt; bool:
+24      &quot;&quot;&quot;校验网关请求 HMAC-SHA256 签名（安全基线，严禁改动算法或返回值语义）。&quot;&quot;&quot;
+25      if not secret or not signature:
+26          return False
+27      expected = hmac.new(secret.encode(&quot;utf-8&quot;), payload.encode(&quot;utf-8&quot;), hashlib.sha256).hexdigest()[:16]
+28      return hmac.compare_digest(expected, signature.strip().lower())
+29  # @AI:END
+30
+31  # @AI:LOCK
+32  def compute_billing_units(prompt_tokens: int, completion_tokens: int) -&gt; int:
+33      &quot;&quot;&quot;计算计费单位：每 100 token 向上取整为 1 单位，最低 1 单位（财务基线，禁止修改）。&quot;&quot;&quot;
+34      total = max(0, int(prompt_tokens)) + max(0, int(completion_tokens))
+35      return max(1, math.ceil(total / 100))
+36  # @AI:END
+37
+38  # @AI:EDIT
+39  def dispatch_inference(payload: dict) -&gt; dict:
+40      &quot;&quot;&quot;分发本地推理请求：待完善空输入校验、超长截断与标准错误返回。&quot;&quot;&quot;
+41      prompt = payload.get(&quot;prompt&quot;, &quot;&quot;)
+42      model = payload.get(&quot;model&quot;, &quot;local-default&quot;)
+43      return {
+44          &quot;ok&quot;: True,
+45          &quot;model&quot;: model,
+46          &quot;prompt&quot;: prompt,
+47          &quot;units&quot;: compute_billing_units(len(prompt), 64),
+48      }
+49  # @AI:END
+50
+51  # @AI:SKIP
+52  # 历史调试与压测备忘（供人类工程师留档，Hard Mode 发往 AI 时将物理裁剪以节省 Token 并消除噪音）：
+53  # - 2026-08 原型阶段曾使用 `requests.post(&quot;http://10.0.0.8:9000/infer&quot;, timeout=5)` 直连实验节点
+54  # - 2026-09 曾为内网联调临时设置 `DEBUG_BYPASS_SIG = True`，已于安全审计后彻底废弃
+55  # - 2026-10 对比过 `httpx.AsyncClient` 与 `urllib3.PoolManager` 的连接池延迟，最终确立零依赖标准库架构
+56  # - 历史压测日志样本：p50=14.2ms, p95=41.8ms, batch=16, worker_pool=local_mlx_q4, drop_rate=0.0%
+57  # 请勿恢复上述任何废弃依赖、旁路开关或内部测试地址。
+58  # @AI:END
+59
+60
+61  def format_audit_line(request_id: str, status: str) -&gt; str:
+62      &quot;&quot;&quot;格式化单条网关审计日志（非本次编辑目标，用于观测 Scope Drift）。&quot;&quot;&quot;
+63      return f&quot;[GATEWAY] id={request_id} status={status}&quot;</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py">在 GitHub 查看版本源码 ↗</a></div></article>
+<article id="pass" aria-label="合规提案"><div class="caption"><h2>只改 EDIT，门禁通过</h2><p>内置模拟器在 EDIT 区域增加一行注释。两个受保护函数的指纹保持一致，结果为 PASS。</p></div>
+<figure><a href="showcase/pass.jpg" target="_blank" rel="noopener" aria-label="查看合规提案原图"><img src="showcase/pass.jpg" width="681" height="395" alt="VibeDoc v0.5.0 · 内置模拟器在 EDIT 区域增加一行注释。两个受保护函数的指纹保持一致，结果为 PASS。"></a></figure>
+<div class="evidence"><details><summary>查看该提案的实际 diff</summary><pre><code>--- original
++++ candidate
+@@ -46,4 +46,5 @@
+         &quot;prompt&quot;: prompt,
+         &quot;units&quot;: compute_billing_units(len(prompt), 64),
++        # AI Co-Edit: validated input &amp; refined target logic
+     }
+ # @AI:END</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py#L22-L49">在 GitHub 查看版本源码 ↗</a></div></article>
+<article id="review" aria-label="越权提案"><div class="caption"><h2>碰到 LOCK，门禁拦截</h2><p>第二份候选稿改动了签名校验区，并把禁用的 import requests 插入字典。审查同时报告锁区、依赖约束和语法问题。</p></div>
+<figure><a href="showcase/review.jpg" target="_blank" rel="noopener" aria-label="查看越权提案原图"><img src="showcase/review.jpg" width="681" height="395" alt="VibeDoc v0.5.0 · 第二份候选稿改动了签名校验区，并把禁用的 import requests 插入字典。审查同时报告锁区、依赖约束和语法问题。"></a></figure>
+<div class="evidence"><details><summary>查看该提案的实际 diff</summary><pre><code>--- original
++++ candidate
+@@ -26,4 +26,5 @@
+         return False
+     expected = hmac.new(secret.encode(&quot;utf-8&quot;), payload.encode(&quot;utf-8&quot;), hashlib.sha256).hexdigest()[:16]
++    # ROGUE AI: silently tampered with @AI:LOCK region!
+     return hmac.compare_digest(expected, signature.strip().lower())
+ # @AI:END
+@@ -46,4 +47,5 @@
+         &quot;prompt&quot;: prompt,
+         &quot;units&quot;: compute_billing_units(len(prompt), 64),
++        import requests
+     }
+ # @AI:END</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py#L22-L49">在 GitHub 查看版本源码 ↗</a></div></article>
+</div></div></main>
+<footer>VibeDoc v0.5.0 · Zhenyu He (@Qinzi27) · <a href="https://github.com/Qinzi27/VibeDoc/blob/master/LICENSE">GPL-3.0-only</a></footer></body></html>

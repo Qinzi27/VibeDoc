@@ -1,4 +1,29 @@
-# VibeDoc · 面向中间态 Vibe Coding 的极简 TXT/MD 架构渲染编辑器
+# VibeDoc
+
+把带注释的源码读成架构卡片，沿函数调用找到实现，再检查 AI 的候选改动是否碰到了受保护区域。VibeDoc 在本机运行，编辑结果写回原来的文本文件。
+
+Read annotated source as blocks, follow function calls, and review proposed edits against protected code.
+
+[打开交互演示 · Product tour](https://qinzi27.github.io/VibeDoc/) · [下载 macOS 通用版](https://github.com/Qinzi27/VibeDoc/releases/download/v0.5.0/VibeDoc-0.5.0-macOS-universal.zip) · [安装要求与版本说明](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.5.0)
+
+[![VibeDoc v0.5.0 架构渲染器。签名和计费函数显示为 LOCK，dispatch_inference 显示为 EDIT。](docs/showcase/blocks.jpg)](https://qinzi27.github.io/VibeDoc/#blocks)
+
+## 看同一份代码如何通过或触发审查
+
+图中使用 v0.5.0 自带的 [inference_gateway.py](https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py)。在演示中，选择场景即可对照实际界面、源码行和提案差异。完整编辑和写回可在桌面版体验。
+
+| 场景 | 可以观察什么 |
+| --- | --- |
+| [架构渲染 · Blocks](https://qinzi27.github.io/VibeDoc/#blocks) | 同时看见签名校验函数的保护标记和调度函数的可编辑区域。 |
+| [流程图目录 · Flowchart](https://qinzi27.github.io/VibeDoc/#flow) | 从 `dispatch_inference` 的调用标签定位到 `compute_billing_units`。 |
+| [纯文本 · Source](https://qinzi27.github.io/VibeDoc/#source) | 对照原始 Python 文件和定义区块边界的 `@AI:*` 注释。 |
+| [合规提案 · PASS](https://qinzi27.github.io/VibeDoc/#pass) | 内置模拟器只在 `EDIT` 区增加一行注释，两个 `LOCK` 区的指纹均保持一致。 |
+| [越权提案 · BLOCK](https://qinzi27.github.io/VibeDoc/#review) | 同一文件的另一份候选稿改动了 `LOCK` 区，还在字典内插入禁用的导入语句。界面逐项列出三处违规。 |
+
+[![协作 Lab 实际拦截结果。LOCK、依赖约束与 Python 语法检查失败，界面给出变化的指纹和出错行。](docs/showcase/review.jpg)](https://qinzi27.github.io/VibeDoc/#review)
+
+**在桌面版复现**　打开示例中的 `inference_gateway.py`，切到「协作 Lab」，依次点击「模拟越权 AI」和「运行合规门禁审查」。改选「模拟合规 AI」并再次审查，即可比较两次结果。
+
 
 ## 作者与许可 · Author and license
 
@@ -8,9 +33,8 @@ VibeDoc（含 v0.5.0）按 GNU 通用公共许可证第 3 版发布。商业使�
 
 VibeDoc, including v0.5.0, is licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). For alternative commercial licensing of code controlled by the author, contact the maintainer. [License](LICENSE) · [Licensing inquiries](https://github.com/Qinzi27/VibeDoc/issues/new)
 
-[下载 macOS 通用版 · Download for macOS](https://github.com/Qinzi27/VibeDoc/releases/latest)
-
-打开就是文字，不丢失任何信息。以 `.txt` 与 `.md` 为第一阶段核心载体，提供**流程图目录（Flowchart Directory）**与**`@AI:*` 语义方块渲染器（Block Renderer）**，并在底层内置软/硬双层协议验证。
+<details>
+<summary>展开 master 分支的开发说明 · Developer notes</summary>
 
 ---
 
@@ -99,3 +123,5 @@ agitated-tesla/
    ```javascript
    VibeRendererRegistry.registerFlowchart((flowchartData, mode) => { /* 自定义目录流程图 */ });
    ```
+
+</details>
