@@ -390,7 +390,7 @@ namespace VibeDocLauncher
 
                 CoreWebView2 core = _webView.CoreWebView2;
                 core.Settings.AreDefaultScriptDialogsEnabled = false;
-                core.Settings.AreStatusBarEnabled = false;
+                core.Settings.IsStatusBarEnabled = false;
 
                 await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__VIBEDOC_NATIVE_APP__ = true;");
 
@@ -438,7 +438,7 @@ namespace VibeDocLauncher
                             }
                             break;
 
-                        case CoreWebView2ScriptDialogKind.BeforeUnload:
+                        case CoreWebView2ScriptDialogKind.Beforeunload:
                             if (MessageBox.Show(this, e.Message ?? "确认离开当前页面？", "VibeDoc", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK)
                             {
                                 e.Accept();
