@@ -1,0 +1,265 @@
+name: Build & Release (macOS & Windows)
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - master
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version override (defaults to VERSION file, e.g. 0.6.0)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Create/update a GitHub Release with the built macOS and Windows packages"
+        type: boolean
+        required: false
+        default: false
+      prerelease:
+        description: "Mark the GitHub Release as a pre-release"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js (for frontend renderer tests on Windows)
+        if: runner.os == 'Windows'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run unit test suite
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
+        run: python -m unittest discover -s tests -v
+
+  build-macos:
+    name: Build macOS Standalone (arm64 + x64)
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          if [[ -n "$INPUT_VERSION" ]]; then
+            VER="$INPUT_VERSION"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER="$(tr -d '[:space:]' < VERSION)"
+          fi
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved macOS build version: ${VER}"
+
+      - name: Build Apple Silicon (arm64) standalone .dmg and .zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x packaging/build_macos.sh
+          ./packaging/build_macos.sh --arch arm64 --version "${{ steps.ver.outputs.version }}"
+
+      - name: Build Intel (x64) standalone .dmg and .zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./packaging/build_macos.sh --arch x64 --version "${{ steps.ver.outputs.version }}"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibedoc-macos
+          path: |
+            dist/VibeDoc-*-macOS-*.dmg
+            dist/VibeDoc-*-macOS-*.zip
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows Standalone (x64)
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          $found = (Get-Command iscc.exe -ErrorAction SilentlyContinue) -or
+            (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -or
+            (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          if (-not $found) {
+            Write-Host "Installing Inno Setup via Chocolatey..."
+            choco install innosetup -y --no-progress
+          } else {
+            Write-Host "Inno Setup is available."
+          }
+
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        shell: pwsh
+        run: |
+          $inputVer = $env:INPUT_VERSION
+          if (-not [string]::IsNullOrWhiteSpace($inputVer)) {
+            $ver = $inputVer.Trim()
+          } elseif ($env:GITHUB_REF -like "refs/tags/v*") {
+            $ver = $env:GITHUB_REF.Substring("refs/tags/v".Length)
+          } else {
+            $ver = (Get-Content -Raw -Path "VERSION").Trim()
+          }
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version" }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved Windows build version: $ver"
+
+      - name: Build Windows x64 portable ZIP and installer EXE
+        shell: pwsh
+        run: |
+          .\packaging\build_windows.ps1 -Version "${{ steps.ver.outputs.version }}"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibedoc-windows
+          path: |
+            dist/VibeDoc-*-Windows-*.zip
+            dist/VibeDoc-*-Windows-*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag and version
+        id: rel
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          if [[ -n "$INPUT_VERSION" ]]; then
+            VER="$INPUT_VERSION"
+            TAG="v${VER}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VER="${TAG#v}"
+          else
+            VER="$(tr -d '[:space:]' < VERSION)"
+            TAG="v${VER}"
+          fi
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: vibedoc-macos
+          path: release-assets
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: vibedoc-windows
+          path: release-assets
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum VibeDoc-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Prepare release notes
+        shell: bash
+        run: |
+          VER="${{ steps.rel.outputs.version }}"
+          cat > release-notes.md <<EOF
+          ## VibeDoc v${VER} — macOS & Windows 独立桌面版
+
+          双端均已内嵌独立 Python 3.12 运行时，终端用户无需预先安装 Python 即可双击使用。
+          Both macOS and Windows packages bundle an embedded Python 3.12 runtime — no pre-installed Python required.
+
+          ### macOS (macOS 12+)
+          - **Apple Silicon (M 系列)**: \`VibeDoc-${VER}-macOS-arm64.dmg\` / \`VibeDoc-${VER}-macOS-arm64.zip\`
+          - **Intel Mac**: \`VibeDoc-${VER}-macOS-x64.dmg\` / \`VibeDoc-${VER}-macOS-x64.zip\`
+          - 打开 \`.dmg\` 将 \`VibeDoc.app\` 拖入 \`Applications\` 即可使用（当前为本地自签名，未经 Apple 公证，首次打开如遇提示请在「系统设置 → 隐私与安全性」中允许）。
+
+          ### Windows (Windows 10 / 11 x64)
+          - **安装版 (Installer)**: \`VibeDoc-${VER}-Windows-x64-setup.exe\`（默认当前用户安装，无需管理员权限）
+          - **免安装便携版 (Portable)**: \`VibeDoc-${VER}-Windows-x64-portable.zip\`（解压后直接双击 \`VibeDoc.exe\`）
+          - 使用系统内置 Microsoft Edge WebView2 渲染原生窗口；如旧版 Windows 10 未安装 WebView2，将自动回退至 Edge/Chrome 独立应用窗口。
+
+          ### 校验和 · Checksums
+          见附件 \`SHA256SUMS.txt\`。许可协议：\`GPL-3.0-only\`。
+          EOF
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          TAG="${{ steps.rel.outputs.tag }}"
+          VER="${{ steps.rel.outputs.version }}"
+          PRERELEASE_FLAG=""
+          if [[ "${{ inputs.prerelease }}" == "true" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "VibeDoc v${VER}" --notes-file release-notes.md
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --target "${GITHUB_SHA}" \
+              --title "VibeDoc v${VER}" \
+              --notes-file release-notes.md \
+              ${PRERELEASE_FLAG}
+          fi
