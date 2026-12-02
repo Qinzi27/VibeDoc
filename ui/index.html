@@ -3,234 +3,736 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VibeDoc · 多语言架构渲染编辑器</title>
+  <title>VibeDoc · Designed for Human &amp; AI</title>
   <link rel="icon" type="image/png" href="/ui/icon.png" />
+  <link rel="stylesheet" href="/ui/tokens.css" />
   <link rel="stylesheet" href="/ui/style.css" />
+  <link rel="stylesheet" href="/ui/layout.css" />
+  <link rel="stylesheet" href="/ui/review.css" />
 </head>
 <body>
-  <!-- 顶部极简导航栏 -->
-  <header class="topbar">
+  <!-- 顶部极简单行导航栏 (Unified Desktop Toolbar) -->
+  <header class="topbar" role="banner">
     <div class="topbar-left">
-      <img src="/ui/icon.png" alt="VibeDoc" style="width:22px;height:22px;border-radius:5px;box-shadow:0 1px 2px rgba(0,0,0,0.1);" />
-      <span class="brand-title">VibeDoc</span>
-      <span id="current-file-pill" class="file-pill">examples/mlx_inference.py</span>
-      <span id="current-stats-pill" class="file-pill">0 行</span>
+      <button
+        type="button"
+        id="btn-toggle-left-sidebar"
+        class="icon-btn topbar-pane-btn active"
+        aria-pressed="true"
+        data-i18n-title="tip_toggle_left"
+        title="展开/收起左侧目录栏 (⌘B / Ctrl+B)"
+      >
+        <span data-icon="panel-left" data-icon-size="16"></span>
+      </button>
+
+      <div class="brand-lockup">
+        <img src="/ui/icon.png" alt="VibeDoc" class="brand-icon" />
+        <span class="brand-title">VibeDoc</span>
+      </div>
+
+      <span class="topbar-sep" aria-hidden="true"></span>
+
+      <div class="topbar-doc-meta">
+        <nav id="current-file-pill" class="file-breadcrumb" aria-label="Current File Path">examples/mlx_inference.py</nav>
+        <span id="topbar-dirty-dot" class="dirty-dot hidden" title="有未保存修改 / Unsaved changes" aria-hidden="true"></span>
+      </div>
     </div>
 
     <div class="topbar-center">
-      <div class="mode-tabs" role="tablist">
-        <button class="mode-tab active" data-mode="blocks" data-i18n="tab_blocks">📦 架构渲染器</button>
-        <button class="mode-tab" data-mode="flowchart" data-i18n="tab_flowchart">🗺️ 流程图目录</button>
-        <button class="mode-tab" data-mode="raw" data-i18n="tab_raw">📝 纯文本无损</button>
-        <button class="mode-tab" data-mode="lab" data-i18n="tab_lab">🧪 协作 Lab</button>
+      <div class="mode-tabs" role="tablist" aria-label="Workspace View Mode">
+        <button type="button" class="mode-tab active" data-mode="blocks" role="tab" aria-selected="true" title="⌘/Ctrl + 1">
+          <span data-icon="blocks" data-icon-size="14"></span>
+          <span class="mode-tab-label" data-i18n="tab_blocks">架构渲染</span>
+        </button>
+        <button type="button" class="mode-tab" data-mode="flowchart" role="tab" aria-selected="false" title="⌘/Ctrl + 2">
+          <span data-icon="flowchart" data-icon-size="14"></span>
+          <span class="mode-tab-label" data-i18n="tab_flowchart">流程图</span>
+        </button>
+        <button type="button" class="mode-tab" data-mode="raw" role="tab" aria-selected="false" title="⌘/Ctrl + 3">
+          <span data-icon="source" data-icon-size="14"></span>
+          <span class="mode-tab-label" data-i18n="tab_raw">源码</span>
+        </button>
+        <button type="button" class="mode-tab" data-mode="review" role="tab" aria-selected="false" title="⌘/Ctrl + 4">
+          <span data-icon="shield-check" data-icon-size="14"></span>
+          <span class="mode-tab-label" data-i18n="tab_review">变更审查</span>
+        </button>
+        <button type="button" class="mode-tab" data-mode="lab" role="tab" aria-selected="false" title="⌘/Ctrl + 5">
+          <span data-icon="flask" data-icon-size="14"></span>
+          <span class="mode-tab-label" data-i18n="tab_lab">协作 Lab</span>
+        </button>
       </div>
     </div>
 
     <div class="topbar-right">
-      <!-- 区块编辑方式保留行内与弹窗两种选择。 / Keep both inline and popup block editing available. -->
-      <div class="toolbar-field">
-        <label id="block-edit-mode-label" for="block-edit-mode" data-i18n="label_edit_mode">编辑:</label>
-        <select id="block-edit-mode" class="select-control" aria-labelledby="block-edit-mode-label">
-          <option value="inline" data-i18n="edit_mode_inline" selected>行内编辑</option>
-          <option value="modal" data-i18n="edit_mode_modal">弹窗编辑</option>
-        </select>
+      <!-- 动态更新提示胶囊（发现新版本 / 下载中 / 就绪时自动显示） -->
+      <button
+        type="button"
+        id="btn-topbar-update"
+        class="topbar-update-pill hidden"
+        title="查看软件更新"
+        aria-label="Software Update"
+      ></button>
+
+      <!-- 快速跳转与命令面板触发器 (⌘K / Ctrl+K) -->
+      <button
+        type="button"
+        id="btn-open-command-palette"
+        class="topbar-cmd-btn"
+        data-i18n-title="cmd_trigger_title"
+        title="快速跳转与命令面板 (⌘K / Ctrl+K)"
+        aria-label="Command Palette"
+      >
+        <span data-icon="search" data-icon-size="13"></span>
+        <kbd id="cmd-trigger-kbd" class="topbar-cmd-kbd">⌘K</kbd>
+      </button>
+
+      <!-- 右侧检查器功能入口组 -->
+      <div class="topbar-tool-group" role="group" aria-label="Inspector Tools">
+        <button type="button" id="btn-toggle-backlog" class="tool-pill-btn" aria-pressed="false" title="打开/收起待定事项">
+          <span data-icon="bookmark" data-icon-size="13"></span>
+          <span class="tool-pill-label" data-i18n="btn_backlog_short">待定</span>
+          <span id="backlog-topbar-count" class="backlog-topbar-badge">0</span>
+        </button>
+        <button type="button" id="btn-toggle-guide" class="tool-pill-btn" aria-pressed="false" title="打开/收起使用指南与多语言速查">
+          <span data-icon="book-open" data-icon-size="13"></span>
+          <span class="tool-pill-label" data-i18n="btn_guide_short">指南</span>
+        </button>
+        <button type="button" id="btn-custom-theme" class="tool-pill-btn" aria-pressed="false" title="打开/收起主题工作室">
+          <span data-icon="palette" data-icon-size="13"></span>
+          <span class="tool-pill-label" data-i18n="btn_theme_short">主题</span>
+        </button>
       </div>
-      <button id="btn-toggle-tooltip" class="btn btn-toggle" data-i18n="btn_tooltip_off" title="点击开启/关闭函数与命令悬浮窗释义（关闭时也可按住 Option/Alt 键悬停临时查看）">💡 函数释义: 关</button>
-      <button id="btn-toggle-backlog" class="btn btn-toggle active" title="展开/收起文件夹待定事项列表（支持停靠左侧、右侧或双侧分栏）">
-        <span data-i18n="btn_backlog_label">📌 待定事项</span>
-        <span id="backlog-topbar-count" class="backlog-topbar-badge">0</span>
-      </button>
-      <button id="btn-toggle-guide" class="btn btn-toggle" title="在旁边打开简单说明、当前包库阅读教程与不同语言注释方法速查">
-        <span data-i18n="btn_guide_label">📖 使用指南</span>
+
+      <span class="topbar-sep topbar-sep-right" aria-hidden="true"></span>
+
+      <!-- 一键切换浅色 / 深色外观 -->
+      <button
+        type="button"
+        id="btn-toggle-color-mode"
+        class="icon-btn"
+        title="切换浅色 / 深色外观"
+        aria-label="Toggle Light and Dark Theme"
+      >
+        <span id="color-mode-icon" data-icon="moon" data-icon-size="15"></span>
       </button>
 
-      <label for="lang-select" style="font-size:12px;color:var(--text-secondary);" data-i18n="label_lang">语言:</label>
-      <select id="lang-select" class="select-control" title="Switch Language / 切换中英文">
-        <option value="zh">中文</option>
-        <option value="en">EN</option>
-      </select>
+      <!-- 偏好设置气泡 -->
+      <div class="topbar-prefs-anchor">
+        <button
+          type="button"
+          id="btn-open-prefs"
+          class="icon-btn"
+          aria-haspopup="true"
+          aria-expanded="false"
+          title="编辑与外观偏好设置"
+        >
+          <span data-icon="sliders" data-icon-size="15"></span>
+        </button>
 
-      <label for="theme-select" style="font-size:12px;color:var(--text-secondary);" data-i18n="label_theme">主题:</label>
-      <select id="theme-select" class="select-control" title="切换或扩展主题"></select>
-      <button id="btn-custom-theme" class="btn" data-i18n="btn_theme_api" title="主题工作室：自定义颜色、字体、圆角并保存">🎨 主题工作室</button>
+        <div id="prefs-popover" class="prefs-popover" role="dialog" aria-label="Workspace Preferences" aria-hidden="true">
+          <div class="prefs-head">
+            <span class="prefs-title" data-i18n="prefs_title">偏好与工作区</span>
+          </div>
+
+          <div class="prefs-row">
+            <span class="prefs-label" id="block-edit-mode-label" data-i18n="label_edit_mode_clean">区块编辑方式</span>
+            <div class="prefs-seg">
+              <button type="button" class="prefs-seg-btn active" data-pref-edit-mode="inline" data-i18n="edit_mode_inline">行内编辑</button>
+              <button type="button" class="prefs-seg-btn" data-pref-edit-mode="modal" data-i18n="edit_mode_modal">弹窗编辑</button>
+            </div>
+            <select id="block-edit-mode" class="sr-only" aria-labelledby="block-edit-mode-label">
+              <option value="inline" data-i18n="edit_mode_inline" selected>行内编辑</option>
+              <option value="modal" data-i18n="edit_mode_modal">弹窗编辑</option>
+            </select>
+          </div>
+
+          <div class="prefs-row">
+            <div class="prefs-label-col">
+              <span class="prefs-label" data-i18n="prefs_hover_title">函数 / 命令悬浮释义</span>
+              <span class="prefs-sub" data-i18n="prefs_hover_sub">关闭时可按住 Option / Alt 临时查看</span>
+            </div>
+            <button type="button" id="btn-toggle-tooltip" class="btn btn-xs btn-toggle" data-i18n="btn_tooltip_off">已关闭</button>
+          </div>
+
+          <div class="prefs-row">
+            <span class="prefs-label" data-i18n="label_lang_clean">界面语言</span>
+            <div class="prefs-seg">
+              <button type="button" class="prefs-seg-btn active" data-pref-lang="zh">中文</button>
+              <button type="button" class="prefs-seg-btn" data-pref-lang="en">EN</button>
+            </div>
+            <select id="lang-select" class="sr-only" title="Switch Language / 切换中英文">
+              <option value="zh">中文</option>
+              <option value="en">EN</option>
+            </select>
+          </div>
+
+          <div class="prefs-row prefs-row-stack">
+            <div class="prefs-row-top">
+              <span class="prefs-label" data-i18n="label_theme_clean">外观主题</span>
+              <button type="button" id="btn-prefs-open-theme" class="btn-link-xs">
+                <span data-i18n="prefs_customize_theme">定制配色</span>
+                <span data-icon="chevron-right" data-icon-size="12"></span>
+              </button>
+            </div>
+            <select id="theme-select" class="select-control prefs-full-select" title="切换或扩展主题"></select>
+          </div>
+
+          <div class="prefs-divider"></div>
+
+          <!-- 软件更新与自动下载开关 -->
+          <div class="prefs-update-section">
+            <div class="prefs-row-top">
+              <span class="prefs-label" data-i18n="upd_section_title">软件更新</span>
+              <span id="pref-update-version" class="prefs-version-badge">v0.6.0</span>
+            </div>
+            <div id="pref-update-status-hint" class="prefs-update-hint"></div>
+
+            <div class="prefs-row prefs-switch-row">
+              <div class="prefs-label-col">
+                <span class="prefs-label" data-i18n="upd_auto_check">自动检查更新</span>
+              </div>
+              <button
+                type="button"
+                id="pref-update-auto-check"
+                class="vibe-switch is-on"
+                role="switch"
+                aria-checked="true"
+                aria-label="自动检查更新"
+              >
+                <span class="vibe-switch-thumb"></span>
+              </button>
+            </div>
+
+            <div class="prefs-row prefs-switch-row">
+              <div class="prefs-label-col">
+                <span class="prefs-label" data-i18n="upd_auto_download">自动下载更新</span>
+                <span class="prefs-sub" data-i18n="upd_auto_download_sub">发现新版本时在后台自动下载安装包并校验</span>
+              </div>
+              <button
+                type="button"
+                id="pref-update-auto-download"
+                class="vibe-switch is-on"
+                role="switch"
+                aria-checked="true"
+                aria-label="自动下载更新"
+              >
+                <span class="vibe-switch-thumb"></span>
+              </button>
+            </div>
+
+            <div class="prefs-update-actions">
+              <button type="button" id="btn-pref-check-update" class="btn btn-xs">
+                <span data-icon="refresh-cw" data-icon-size="12"></span>
+                <span data-i18n="upd_btn_check">检查更新</span>
+              </button>
+              <button type="button" id="btn-pref-open-update-modal" class="btn-link-xs" data-i18n="upd_btn_details">更新详情…</button>
+            </div>
+          </div>
+
+          <div class="prefs-divider"></div>
+
+          <button type="button" id="btn-prefs-focus-mode" class="btn prefs-focus-btn">专注阅读（隐藏左右侧栏）</button>
+
+          <div class="prefs-shortcuts">
+            <span><kbd>⌘K</kbd> <em data-i18n="sc_cmd">命令</em></span>
+            <span><kbd>⌘B</kbd> <em data-i18n="sc_left">左侧栏</em></span>
+            <span><kbd>⌘\</kbd> <em data-i18n="sc_right">右侧栏</em></span>
+            <span><kbd>⌘⇧F</kbd> <em data-i18n="sc_focus">专注</em></span>
+            <span><kbd>⌘1-5</kbd> <em data-i18n="sc_views">视图</em></span>
+          </div>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        id="btn-toggle-right-sidebar"
+        class="icon-btn topbar-pane-btn"
+        aria-pressed="false"
+        title="展开/收起右侧检查器 (⌘\ / Ctrl+\)"
+      >
+        <span data-icon="panel-right" data-icon-size="16"></span>
+      </button>
     </div>
   </header>
 
-  <!-- 主体双栏工作区 -->
+  <!-- 主体三栏弹性工作区 -->
   <div class="workspace">
-    <!-- 左侧文件列表与流程图目录 -->
-    <aside class="sidebar">
-      <!-- 项目读取与类型识别面板 -->
-      <div class="sidebar-project-box">
-        <div class="sidebar-header-row">
-          <div class="sidebar-section-title" style="margin-bottom:0;" data-i18n="sidebar_project_title">当前项目</div>
-          <div class="sidebar-btn-group">
-            <button id="btn-pick-folder" class="btn btn-xs" data-i18n="btn_open_folder" title="Select Folder via Finder / 打开本地文件夹">📂 选择目录</button>
-            <button id="btn-reset-workspace" class="btn btn-xs" data-i18n="btn_reset_workspace" title="Reset to default examples / 恢复默认示例项目">↺ 默认</button>
-          </div>
-        </div>
-        <div class="path-input-row">
-          <input id="project-path-input" type="text" class="path-input-control" placeholder="输入或粘贴项目路径..." spellcheck="false" autocomplete="off" />
-          <button id="btn-load-path" class="btn btn-primary btn-xs" data-i18n="btn_load_path">读取</button>
-        </div>
-        <div id="project-profile-card" class="project-profile-card"></div>
-      </div>
+    <!-- 左边缘轻触唤出把手 -->
+    <button
+      type="button"
+      id="left-edge-reopen"
+      class="edge-reopen edge-reopen-left"
+      title="展开左侧目录栏 (⌘B / Ctrl+B)"
+      aria-label="Expand Left Sidebar"
+    >
+      <span data-icon="chevron-right" data-icon-size="13"></span>
+    </button>
 
-      <!-- 双侧分栏模式下的左侧「待定功能」面板槽位 -->
-      <div id="backlog-left-slot" class="backlog-left-slot hidden"></div>
-
-      <div class="sidebar-tree-section">
-        <div class="sidebar-header-row">
-          <div class="sidebar-section-title" style="margin-bottom:0;" data-i18n="sidebar_docs">项目文件浏览</div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <span id="sidebar-file-count" class="sidebar-count-pill"></span>
-            <button id="btn-toggle-tree-height" class="btn-link-xs" title="展开/收起文件浏览高度">⇕ 展开</button>
-            <button id="btn-toggle-tree-all" class="btn-link-xs" data-i18n="btn_collapse_all">收起目录</button>
-          </div>
-        </div>
-        <div id="explorer-mode-tabs" class="explorer-mode-tabs" role="tablist" aria-label="File browser view mode">
-          <button type="button" class="explorer-mode-tab active" data-explorer-mode="modules">🧩 模块</button>
-          <button type="button" class="explorer-mode-tab" data-explorer-mode="tree">📂 目录树</button>
-          <button type="button" class="explorer-mode-tab" data-explorer-mode="roles">🎯 角色</button>
-        </div>
-        <div class="tree-search-row">
-          <input id="file-search-input" type="text" class="tree-search-input" placeholder="🔍 过滤文件名、模块或用途..." spellcheck="false" autocomplete="off" />
-        </div>
-        <div id="explorer-filter-row" class="explorer-filter-row"></div>
-        <div id="file-list" class="file-tree-container"></div>
-        <div id="explorer-collab-bar" class="explorer-collab-bar hidden"></div>
-        <div style="margin-top: 6px; display: flex; gap: 6px;">
-          <button id="btn-new-file" class="btn btn-xs" style="flex:1;" data-i18n="btn_new_file">+ 新建文档</button>
-        </div>
-      </div>
-
-      <div>
-        <div class="sidebar-section-title" data-i18n="sidebar_flowchart">🗺️ 流程图目录 (点击定位/编辑)</div>
-        <div id="outline-list"></div>
-      </div>
-
-      <div style="margin-top:auto; font-size:11.5px; color:var(--text-muted); border-top:1px solid var(--border-color); padding-top:10px;">
-        <div><strong data-i18n="sidebar_ext_title">开放扩展接口：</strong></div>
-        <div>• <code>VibeThemeRegistry.register()</code></div>
-        <div>• <code>VibeI18n.extend()</code></div>
-        <div>• <code>VibeRendererRegistry.registerFormat()</code></div>
-        <div>• <code>VibeRendererRegistry.registerTagCard()</code></div>
-        <div>• <code>VibeRendererRegistry.registerFlowchart()</code></div>
-      </div>
-    </aside>
-
-    <!-- 中央主画布 -->
-    <main class="main-stage">
-      <!-- 模式 1: 统一架构方块渲染视图 -->
-      <div id="view-blocks" class="canvas-container"></div>
-
-      <!-- 模式 1.5: 全宽流程图目录视图 -->
-      <div id="view-flowchart" class="canvas-container" style="display:none;">
-        <div class="panel-box">
-          <div class="panel-header">
-            <div>
-              <strong data-i18n="flowchart_stage_title">🗺️ 文档架构流程图目录</strong>
-              <div style="font-size:12px;color:var(--text-secondary);" data-i18n="flowchart_stage_desc">自动提取章节与 @AI:* 语义块，识别函数调用关系，点击任意节点按所选编辑方式查看或修改</div>
+    <!-- 左侧：Project Navigator -->
+    <aside id="left-sidebar" class="sidebar" aria-label="Project Explorer and Outline">
+      <div class="sidebar-inner">
+        <!-- 紧凑项目上下文区 -->
+        <div class="sidebar-project-box">
+          <div class="sidebar-header-row">
+            <div class="sidebar-section-title" data-i18n="sidebar_project_title">当前项目</div>
+            <div class="sidebar-btn-group">
+              <button type="button" id="btn-pick-folder" class="btn-ghost-xs" title="打开本地文件夹 / Open Folder">
+                <span data-icon="folder-open" data-icon-size="13"></span>
+                <span data-i18n="btn_open_folder">打开</span>
+              </button>
+              <button type="button" id="btn-toggle-path-input" class="icon-btn icon-btn-2xs" title="输入或粘贴文件夹路径 / Paste path" aria-label="Paste Path">
+                <span data-icon="edit" data-icon-size="12"></span>
+              </button>
+              <button type="button" id="btn-reset-workspace" class="icon-btn icon-btn-2xs" title="恢复默认示例项目 / Reset to default examples" aria-label="Reset Workspace">
+                <span data-icon="rotate-ccw" data-icon-size="12"></span>
+              </button>
             </div>
           </div>
-          <div id="flowchart-stage-container"></div>
-        </div>
-      </div>
-
-      <!-- 模式 2: 纯文本无损编辑视图 -->
-      <div id="view-raw" class="canvas-container" style="display:none;">
-        <div class="panel-box">
-          <div class="panel-header">
-            <strong data-i18n="raw_stage_title">纯文本无损源码 (打开即文字，不丢信息)</strong>
-            <button id="btn-save-raw" class="btn btn-primary" data-i18n="btn_save_raw">💾 保存纯文本修改</button>
+          <div id="project-path-row" class="path-input-row collapsible-path-row">
+            <input id="project-path-input" type="text" class="path-input-control" placeholder="输入或粘贴项目路径..." spellcheck="false" autocomplete="off" />
+            <button type="button" id="btn-load-path" class="btn btn-primary btn-xs" data-i18n="btn_load_path">读取</button>
           </div>
-          <textarea id="raw-textarea" class="raw-editor-textarea" spellcheck="false"></textarea>
+          <div id="project-profile-card" class="project-profile-card"></div>
+        </div>
+
+        <!-- 左侧栏视图切换：文件 / 大纲 / 上下双区 -->
+        <div class="left-view-bar">
+          <div class="left-view-tabs" role="tablist" aria-label="Sidebar View">
+            <button type="button" class="left-view-tab active" data-left-view-btn="files" role="tab" aria-selected="true">
+              <span data-i18n="left_tab_files">文件</span>
+              <span id="sidebar-file-count" class="sidebar-count-pill"></span>
+            </button>
+            <button type="button" class="left-view-tab" data-left-view-btn="outline" role="tab" aria-selected="false">
+              <span data-i18n="left_tab_outline">大纲</span>
+              <span id="sidebar-outline-count" class="sidebar-count-pill"></span>
+            </button>
+          </div>
+          <button
+            type="button"
+            class="icon-btn icon-btn-xs"
+            data-left-view-btn="both"
+            title="同时显示文件与大纲（上下双区）"
+            aria-label="Show both Files and Outline"
+          >
+            <span data-icon="split-rows" data-icon-size="13"></span>
+          </button>
+        </div>
+
+        <!-- 面板 A：项目文件浏览 -->
+        <div id="sidebar-files-pane" class="sidebar-pane sidebar-tree-section">
+          <div id="explorer-mode-tabs" class="explorer-mode-tabs" role="tablist" aria-label="File browser view mode">
+            <button type="button" class="explorer-mode-tab active" data-explorer-mode="modules">
+              <span data-icon="layers" data-icon-size="12"></span>
+              <span>模块</span>
+            </button>
+            <button type="button" class="explorer-mode-tab" data-explorer-mode="tree">
+              <span data-icon="list-tree" data-icon-size="12"></span>
+              <span>目录树</span>
+            </button>
+            <button type="button" class="explorer-mode-tab" data-explorer-mode="roles">
+              <span data-icon="target" data-icon-size="12"></span>
+              <span>角色</span>
+            </button>
+          </div>
+          <div class="tree-search-row">
+            <div class="search-input-wrap">
+              <span class="search-input-ico" data-icon="search" data-icon-size="13"></span>
+              <input id="file-search-input" type="text" class="tree-search-input" placeholder="过滤文件名、模块或用途..." spellcheck="false" autocomplete="off" />
+            </div>
+            <button type="button" id="btn-toggle-tree-all" class="btn-link-xs tree-collapse-inline" data-i18n="btn_collapse_all">收起</button>
+          </div>
+          <div id="explorer-filter-row" class="explorer-filter-row"></div>
+          <div id="file-list" class="file-tree-container"></div>
+          <div id="explorer-collab-bar" class="explorer-collab-bar hidden"></div>
+          <div class="sidebar-files-footer">
+            <button type="button" id="btn-new-file" class="btn btn-subtle sidebar-new-btn">
+              <span data-icon="file-plus" data-icon-size="13"></span>
+              <span data-i18n="btn_new_file">新建文档</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 面板 B：文档大纲 -->
+        <div id="sidebar-outline-pane" class="sidebar-pane sidebar-outline-section pane-hidden">
+          <div class="sidebar-outline-head">
+            <span class="sidebar-section-title" data-i18n="sidebar_flowchart">文档大纲</span>
+          </div>
+          <div id="outline-list" class="outline-scroll-area"></div>
         </div>
       </div>
 
-      <!-- 模式 3: 人机协作实验室视图 (Human-AI Collaboration Lab) -->
-      <div id="view-lab" class="canvas-container" style="display:none;">
-        <div id="lab-stage-root"></div>
+      <div id="left-resize-handle" class="panel-resize-handle panel-resize-right" title="拖拽调整宽度 · 双击还原 · 拖窄自动收起"></div>
+    </aside>
+
+    <!-- 中间：Main Workspace (文件标签栏 + 稳定主画布) -->
+    <div class="main-column">
+      <!-- 已打开文件标签栏（轻量、按需显示） -->
+      <div id="workspace-tabs-bar" class="workspace-tabs-bar hidden" role="tablist" aria-label="Open Files"></div>
+
+      <!-- 未保存草稿与外部磁盘变更冲突保护横幅 (A13) -->
+      <div id="draft-conflict-banner" class="draft-conflict-banner hidden" role="alert">
+        <div class="draft-conflict-main">
+          <span data-icon="alert-triangle" data-icon-size="15"></span>
+          <span id="draft-conflict-text">磁盘文件已更新，您的未保存草稿已完整保留（未被静默覆盖）。</span>
+        </div>
+        <div class="draft-conflict-actions">
+          <button type="button" id="btn-draft-compare" class="rev-btn rev-btn-xs">对比草稿与磁盘</button>
+          <button type="button" id="btn-draft-keep" class="rev-btn rev-btn-xs rev-btn-primary">保留我的草稿</button>
+          <button type="button" id="btn-draft-reload" class="rev-btn rev-btn-xs rev-btn-danger">放弃草稿并加载磁盘</button>
+        </div>
       </div>
-    </main>
+      <div id="draft-compare-panel" class="draft-compare-panel hidden">
+        <div class="draft-compare-grid">
+          <div class="draft-compare-col">
+            <strong id="draft-compare-left-title">我的未保存草稿</strong>
+            <pre id="draft-compare-left"></pre>
+          </div>
+          <div class="draft-compare-col">
+            <strong id="draft-compare-right-title">当前磁盘文件</strong>
+            <pre id="draft-compare-right"></pre>
+          </div>
+        </div>
+      </div>
 
-    <!-- 文件夹待定事项侧边栏（默认右侧，支持一键切换左侧 / 左右双侧分栏与拖拽调宽） -->
-    <aside id="backlog-sidebar" class="backlog-sidebar" aria-label="Folder Pending Backlog">
-      <div id="backlog-resize-handle" class="backlog-resize-handle" title="拖拽调整宽度 / Drag to resize"></div>
-      <div id="backlog-panel-root" class="backlog-panel-root"></div>
+      <main class="main-stage">
+        <!-- 模式 1: 架构渲染器视图 -->
+        <div id="view-blocks" class="canvas-container"></div>
+
+        <!-- 模式 2: 全宽交互流程图视图 -->
+        <div id="view-flowchart" class="canvas-container" style="display:none;">
+          <div class="panel-box flowchart-stage-panel">
+            <div class="panel-header flowchart-toolbar">
+              <div class="flowchart-toolbar-title">
+                <div class="panel-title-row">
+                  <span data-icon="flowchart" data-icon-size="15"></span>
+                  <strong data-i18n="flowchart_stage_title">文档架构流程图</strong>
+                  <span id="flowchart-meta-pill" class="meta-subtle-pill"></span>
+                </div>
+                <div class="panel-desc" data-i18n="flowchart_stage_desc">自动提取章节、@AI:* 语义块与函数调用链路，点击节点即可定位或编辑</div>
+              </div>
+              <div class="flowchart-toolbar-controls" role="toolbar" aria-label="Flowchart Controls">
+                <div class="flow-density-seg">
+                  <button type="button" id="btn-flow-detailed" class="flow-ctrl-seg active" data-flow-density="detailed" data-i18n="flow_detailed">详览</button>
+                  <button type="button" id="btn-flow-compact" class="flow-ctrl-seg" data-flow-density="compact" data-i18n="flow_compact">紧凑</button>
+                </div>
+                <div class="flow-zoom-group">
+                  <button type="button" id="btn-flow-zoom-out" class="icon-btn icon-btn-xs" title="缩小 (-)">
+                    <span data-icon="zoom-out" data-icon-size="13"></span>
+                  </button>
+                  <span id="flow-zoom-readout" class="flow-zoom-readout">100%</span>
+                  <button type="button" id="btn-flow-zoom-in" class="icon-btn icon-btn-xs" title="放大 (+)">
+                    <span data-icon="zoom-in" data-icon-size="13"></span>
+                  </button>
+                  <button type="button" id="btn-flow-zoom-reset" class="icon-btn icon-btn-xs" title="重置缩放与视角">
+                    <span data-icon="scan" data-icon-size="13"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div id="flowchart-viewport" class="flowchart-viewport">
+              <div id="flowchart-stage-container" class="flowchart-stage-inner"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 模式 3: 纯文本无损编辑视图 -->
+        <div id="view-raw" class="canvas-container" style="display:none;">
+          <div class="panel-box raw-stage-panel">
+            <div class="panel-header raw-stage-header">
+              <div class="raw-stage-title-col">
+                <div class="panel-title-row">
+                  <span data-icon="source" data-icon-size="15"></span>
+                  <strong data-i18n="raw_stage_title">纯文本无损源码</strong>
+                </div>
+                <div class="panel-desc" data-i18n="raw_stage_desc">打开即文字，直接写回原始文本文件</div>
+              </div>
+              <button type="button" id="btn-save-raw" class="btn btn-primary">
+                <span data-icon="save" data-icon-size="13"></span>
+                <span data-i18n="btn_save_raw">保存修改</span>
+              </button>
+            </div>
+            <textarea id="raw-textarea" class="raw-editor-textarea" spellcheck="false"></textarea>
+          </div>
+        </div>
+
+        <!-- 模式 4: 统一变更审查视图 -->
+        <div id="view-review" class="canvas-container" style="display:none;">
+          <div id="review-stage-root"></div>
+        </div>
+
+        <!-- 模式 5: 人机协作实验室视图 -->
+        <div id="view-lab" class="canvas-container" style="display:none;">
+          <div id="lab-stage-root"></div>
+        </div>
+      </main>
+    </div>
+
+    <!-- 右侧：Inspector / AI Collaboration -->
+    <aside id="right-inspector" class="right-inspector is-collapsed" aria-label="Workspace Inspector" aria-hidden="true">
+      <div id="right-resize-handle" class="panel-resize-handle panel-resize-left" title="拖拽调整宽度 · 双击还原 · 拖窄自动收起"></div>
+      <div class="right-inspector-inner">
+        <div class="right-inspector-chrome">
+          <div class="right-inspector-tabs" role="tablist" aria-label="Inspector Tabs">
+            <button type="button" class="right-tab-btn active" data-right-tab="backlog" role="tab" aria-selected="true">
+              <span data-icon="bookmark" data-icon-size="13"></span>
+              <span data-i18n="btn_backlog_short">待定</span>
+              <span id="backlog-tab-count" class="backlog-topbar-badge">0</span>
+            </button>
+            <button type="button" class="right-tab-btn" data-right-tab="guide" role="tab" aria-selected="false">
+              <span data-icon="book-open" data-icon-size="13"></span>
+              <span data-i18n="btn_guide_short">指南</span>
+            </button>
+            <button type="button" class="right-tab-btn" data-right-tab="theme" role="tab" aria-selected="false">
+              <span data-icon="palette" data-icon-size="13"></span>
+              <span data-i18n="btn_theme_short">主题</span>
+            </button>
+          </div>
+
+          <div class="right-inspector-actions">
+            <button type="button" id="btn-right-float-mode" class="icon-btn icon-btn-xs" aria-pressed="false" title="切换停靠并排 / 悬浮浮窗">
+              <span data-icon="float-dock" data-icon-size="14"></span>
+            </button>
+            <button type="button" id="btn-right-close" class="icon-btn icon-btn-xs" title="收起右侧面板 (⌘\ / Ctrl+\)">
+              <span data-icon="x" data-icon-size="14"></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="right-inspector-body">
+          <div class="right-pane pane-active" data-right-pane="backlog">
+            <div id="backlog-panel-root" class="backlog-panel-root"></div>
+          </div>
+          <div class="right-pane" data-right-pane="guide">
+            <div id="guide-panel-root" class="guide-panel-root"></div>
+          </div>
+          <div class="right-pane" data-right-pane="theme">
+            <div id="theme-studio-panel-root" class="theme-studio-embedded"></div>
+          </div>
+        </div>
+      </div>
     </aside>
 
-    <!-- 侧边快捷帮助与包库阅读教程抽屉（不遮挡正文，随时可在旁边对照阅读） -->
-    <aside id="guide-drawer" class="guide-drawer hidden" aria-label="VibeDoc Quick Guide and Comment Reference">
-      <div id="guide-panel-root" class="guide-panel-root"></div>
-    </aside>
+    <!-- 右边缘轻触唤出把手 -->
+    <button
+      type="button"
+      id="right-edge-reopen"
+      class="edge-reopen edge-reopen-right visible"
+      title="展开右侧检查器 (⌘\ / Ctrl+\)"
+      aria-label="Expand Right Inspector"
+    >
+      <span id="right-edge-backlog-dot" class="edge-reopen-dot hidden" aria-hidden="true"></span>
+      <span data-icon="chevron-left" data-icon-size="13"></span>
+    </button>
   </div>
 
-  <!-- 点击方块弹出的窗口化修改器 (Windowed Block Inspector & Editor Modal) -->
+  <!-- 底部轻量化状态栏 (Lightweight Status Bar) -->
+  <footer id="workspace-statusbar" class="statusbar" role="contentinfo">
+    <div class="statusbar-left">
+      <span id="status-lang-badge" class="status-item status-lang-pill">TEXT</span>
+      <span class="status-sep" aria-hidden="true"></span>
+      <span id="current-stats-pill" class="status-item status-stats">0 行</span>
+      <span id="status-semantic-summary" class="status-semantic-strip"></span>
+    </div>
+    <div class="statusbar-right">
+      <span id="status-save-state" class="status-item status-save-ok">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="status-save-text" data-i18n="status_saved">已保存</span>
+      </span>
+      <span class="status-sep" aria-hidden="true"></span>
+      <span class="status-item status-mono">UTF-8</span>
+      <span class="status-sep" aria-hidden="true"></span>
+      <button type="button" id="status-edit-mode" class="status-btn" title="点击切换行内 / 弹窗编辑模式">行内编辑</button>
+      <span class="status-sep status-hide-sm" aria-hidden="true"></span>
+      <button type="button" id="status-theme-name" class="status-btn status-hide-sm" title="打开主题工作室">VibeDoc 晴空浅色</button>
+      <span class="status-sep" aria-hidden="true"></span>
+      <button type="button" id="status-update-btn" class="status-btn status-update-btn status-mono" title="软件版本与更新设置">v0.6.0</button>
+    </div>
+  </footer>
+
+  <!-- 窗口化方块检查与编辑器 Modal -->
   <div id="block-modal" class="modal-backdrop hidden">
-    <div class="modal-window" role="dialog" aria-modal="true">
+    <div class="modal-window" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-header">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <strong id="modal-title">窗口化方块检查与编辑器</strong>
+        <div class="modal-title-group">
+          <strong id="modal-title">模块检查与编辑</strong>
           <span id="modal-line-range" class="file-pill">L1-L5</span>
         </div>
-        <button id="btn-close-modal" class="btn" data-i18n="btn_close">✕ 关闭</button>
+        <button type="button" id="btn-close-modal" class="icon-btn icon-btn-xs" title="关闭 (Esc)" aria-label="Close">
+          <span data-icon="x" data-icon-size="15"></span>
+        </button>
       </div>
 
       <div class="modal-body">
         <div class="modal-summary-grid">
-          <div>
-            <div style="color:var(--text-muted);margin-bottom:2px;" data-i18n="modal_tag_label">标签类型 (@AI:* 协议切换):</div>
-            <select id="modal-tag-select" class="select-control" style="width:100%;">
-              <option value="NONE" data-i18n="tag_opt_NONE">📄 普通模块 — 无 @AI 标签 (直接快速编辑并无损写回)</option>
-              <option value="LOCK" data-i18n="tag_opt_LOCK">@AI:LOCK — 保护区域 (不允许修改)</option>
-              <option value="EDIT" data-i18n="tag_opt_EDIT">@AI:EDIT — 修改目标 (优先检查并修改)</option>
-              <option value="SKIP" data-i18n="tag_opt_SKIP">@AI:SKIP — 无关注释 (可以忽略其内容)</option>
-              <option value="CONSTRAINT" data-i18n="tag_opt_CONSTRAINT">@AI:CONSTRAINT — 关键约束 (必须阅读并遵守)</option>
-              <option value="CONTEXT" data-i18n="tag_opt_CONTEXT">@AI:CONTEXT — 背景说明 (需要时阅读)</option>
+          <div class="modal-field-col">
+            <label for="modal-tag-select" class="modal-field-label" data-i18n="modal_tag_label">标签类型 (@AI:* 协议切换)</label>
+            <select id="modal-tag-select" class="select-control modal-full-select">
+              <option value="NONE" data-i18n="tag_opt_NONE">普通模块 — 无 @AI 标签（直接编辑并无损写回）</option>
+              <option value="LOCK" data-i18n="tag_opt_LOCK">@AI:LOCK — 保护区域（不允许修改）</option>
+              <option value="EDIT" data-i18n="tag_opt_EDIT">@AI:EDIT — 修改目标（优先检查并修改）</option>
+              <option value="SKIP" data-i18n="tag_opt_SKIP">@AI:SKIP — 无关注释（可忽略内容）</option>
+              <option value="CONSTRAINT" data-i18n="tag_opt_CONSTRAINT">@AI:CONSTRAINT — 关键约束（必须阅读并遵守）</option>
+              <option value="CONTEXT" data-i18n="tag_opt_CONTEXT">@AI:CONTEXT — 背景说明（按需阅读）</option>
             </select>
           </div>
-          <div>
-            <div style="color:var(--text-muted);margin-bottom:2px;" data-i18n="modal_sig_label">识别出的函数签名 / 核心标识:</div>
-            <code id="modal-sig-preview" style="font-family:var(--font-mono);font-weight:600;">-</code>
-            <div id="modal-purpose-preview" style="color:var(--text-secondary);font-size:11.5px;margin-top:2px;"></div>
+          <div class="modal-field-col">
+            <div class="modal-field-label" data-i18n="modal_sig_label">识别出的函数签名 / 核心标识</div>
+            <code id="modal-sig-preview" class="modal-sig-code">-</code>
+            <div id="modal-purpose-preview" class="modal-purpose-text"></div>
           </div>
         </div>
 
-        <div id="modal-lock-guard-bar" style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--lock-bg);border:1px solid var(--lock-border);border-radius:var(--radius-sm);font-size:12px;">
-          <span id="modal-lock-notice-text">🔒 当前方块处于 <strong>@AI:LOCK 保护状态</strong>（默认只读，防止误改）</span>
-          <label style="cursor:pointer;display:flex;align-items:center;gap:5px;font-weight:600;">
-            <input type="checkbox" id="modal-unlock-checkbox" /> <span data-i18n="modal_unlock_label">人工临时解锁修改</span>
+        <div id="modal-lock-guard-bar" class="modal-lock-banner">
+          <div class="modal-lock-banner-main">
+            <span data-icon="lock" data-icon-size="14"></span>
+            <span id="modal-lock-notice-text">当前区块处于 <strong>@AI:LOCK 保护状态</strong>（默认只读，防止误改）</span>
+          </div>
+          <label class="modal-unlock-toggle">
+            <input type="checkbox" id="modal-unlock-checkbox" />
+            <span data-i18n="modal_unlock_label">人工临时解锁修改</span>
           </label>
         </div>
 
-        <div>
-          <div style="font-size:12px;color:var(--text-secondary);margin-bottom:4px;" data-i18n="modal_editor_label">
-            完整代码块内容（包含折叠隐藏的实现细节，修改后将精准写回原文件对应行）：
-          </div>
+        <div class="modal-editor-section">
+          <label for="modal-raw-editor" class="modal-editor-label" data-i18n="modal_editor_label">
+            完整代码块内容（包含折叠隐藏的实现细节，修改后精准写回对应行）
+          </label>
           <textarea id="modal-raw-editor" class="modal-code-editor" spellcheck="false"></textarea>
         </div>
-        <!-- 保存失败时在编辑区保留并展示错误。 / Preserve and show save errors beside the editor. -->
         <div id="modal-save-error" class="inline-editor-error" role="alert" hidden></div>
       </div>
 
       <div class="modal-footer">
-        <span id="modal-hash-info" style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);"></span>
-        <div style="display:flex;gap:8px;">
-          <button id="btn-edit-inline" class="btn" data-i18n="edit_mode_inline">行内编辑</button>
-          <button id="btn-cancel-modal" class="btn" data-i18n="btn_cancel">取消</button>
-          <button id="btn-save-modal" class="btn btn-primary" data-i18n="btn_save_modal">💾 保存写回原文档</button>
+        <span id="modal-hash-info" class="modal-hash-info"></span>
+        <div class="modal-footer-actions">
+          <button type="button" id="btn-edit-inline" class="btn" data-i18n="edit_mode_inline">行内编辑</button>
+          <button type="button" id="btn-cancel-modal" class="btn" data-i18n="btn_cancel">取消</button>
+          <button type="button" id="btn-save-modal" class="btn btn-primary">
+            <span data-icon="save" data-icon-size="13"></span>
+            <span data-i18n="btn_save_modal">保存写回原文档</span>
+          </button>
         </div>
       </div>
     </div>
   </div>
 
+  <!-- 软件更新与自动下载设置 Modal -->
+  <div id="update-modal" class="modal-backdrop hidden">
+    <div class="modal-window update-modal-window" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <span data-icon="arrow-down-circle" data-icon-size="16"></span>
+          <strong id="update-modal-title" data-i18n="upd_modal_title">软件更新</strong>
+          <span id="update-platform-badge" class="file-pill">Desktop</span>
+        </div>
+        <button type="button" id="btn-close-update-modal" class="icon-btn icon-btn-xs" title="关闭 (Esc)" aria-label="Close">
+          <span data-icon="x" data-icon-size="15"></span>
+        </button>
+      </div>
+
+      <div class="modal-body update-modal-body">
+        <div id="update-status-hero" class="update-status-hero tone-neutral"></div>
+
+        <div id="update-notes-section" class="update-notes-section" hidden>
+          <div class="update-notes-label" data-i18n="upd_notes_title">更新日志</div>
+          <pre id="update-notes-body" class="update-notes-body"></pre>
+        </div>
+
+        <div class="update-toggles-card">
+          <div class="update-toggle-row">
+            <div class="update-toggle-text">
+              <span class="update-toggle-title" data-i18n="upd_auto_check">自动检查更新</span>
+              <span class="update-toggle-sub" data-i18n="upd_auto_check_sub">启动后按周期静默检查 GitHub Releases</span>
+            </div>
+            <button
+              type="button"
+              id="modal-update-auto-check"
+              class="vibe-switch is-on"
+              role="switch"
+              aria-checked="true"
+              aria-label="自动检查更新"
+            >
+              <span class="vibe-switch-thumb"></span>
+            </button>
+          </div>
+
+          <div class="update-toggle-row">
+            <div class="update-toggle-text">
+              <span class="update-toggle-title" data-i18n="upd_auto_download">自动下载更新</span>
+              <span class="update-toggle-sub" data-i18n="upd_auto_download_sub">发现新版本时在后台自动下载安装包并校验</span>
+            </div>
+            <button
+              type="button"
+              id="modal-update-auto-download"
+              class="vibe-switch is-on"
+              role="switch"
+              aria-checked="true"
+              aria-label="自动下载更新"
+            >
+              <span class="vibe-switch-thumb"></span>
+            </button>
+          </div>
+
+          <div class="update-toggle-row">
+            <div class="update-toggle-text">
+              <span class="update-toggle-title" data-i18n="upd_include_pre">包含预发布版本（Beta / RC）</span>
+            </div>
+            <button
+              type="button"
+              id="modal-update-prerelease"
+              class="vibe-switch"
+              role="switch"
+              aria-checked="false"
+              aria-label="包含预发布版本"
+            >
+              <span class="vibe-switch-thumb"></span>
+            </button>
+          </div>
+        </div>
+
+        <div id="update-action-feedback" class="inline-editor-error" role="alert" hidden></div>
+      </div>
+
+      <div class="modal-footer update-modal-footer">
+        <div id="update-modal-actions" class="update-modal-actions"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 快速跳转与命令面板 Modal (⌘K / Ctrl+K) -->
+  <div id="command-palette-modal" class="cmd-palette-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmd-palette-window">
+      <div class="cmd-search-bar">
+        <span class="cmd-search-ico" data-icon="search" data-icon-size="15"></span>
+        <input
+          id="cmd-palette-input"
+          type="text"
+          class="cmd-search-input"
+          placeholder="搜索文件、大纲区块、视图、主题或操作…"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <kbd class="cmd-esc-hint">Esc</kbd>
+      </div>
+      <div id="cmd-palette-list" class="cmd-palette-list" role="listbox"></div>
+      <div class="cmd-palette-footer">
+        <span data-i18n="cmd_hint_nav">↑↓ 选择 · ↵ 执行 · Esc 关闭</span>
+        <span class="cmd-palette-brand">VibeDoc</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="/ui/icons.js"></script>
   <script src="/ui/themes.js"></script>
+  <script src="/ui/layout.js"></script>
   <script src="/ui/theme-studio.js"></script>
   <script src="/ui/renderers.js"></script>
+  <script src="/ui/review.js"></script>
   <script src="/ui/lab.js"></script>
   <script src="/ui/backlog.js"></script>
   <script src="/ui/guide.js"></script>
+  <script src="/ui/updater.js"></script>
+  <script src="/ui/command-palette.js"></script>
   <script src="/ui/main.js"></script>
 </body>
 </html>

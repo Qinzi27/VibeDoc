@@ -27,10 +27,15 @@ if str(ROOT_DIR) not in sys.path:
 import core.agent_runner
 import core.backlog
 import core.collab
+import core.content_adapters
 import core.languages
 import core.parser
 import core.platform_utils
 import core.project
+import core.qc_preview
+import core.review_service
+import core.review_store
+import core.updater
 import core.watcher
 import core.workspace_collab
 from core.parser import parse_document, update_segment_in_document
@@ -64,6 +69,7 @@ DEFAULT_WORKSPACE = ensure_default_workspace(ROOT_DIR)
 STATE_FILE = get_state_file_path()
 WATCH_MANAGER = core.watcher.CollabWatchManager()
 AGENT_RUNNER = core.agent_runner.AgentRunnerManager()
+UPDATE_MANAGER = core.updater.UpdateManager(APP_VERSION)
 
 
 def _reload_modules(*mods):
@@ -103,6 +109,10 @@ WORKSPACE_STATE = {
 
 def get_active_workspace() -> Path:
     return WORKSPACE_STATE["dir"].resolve()
+
+
+def get_active_review_service() -> core.review_service.ReviewService:
+    return core.review_service.get_review_service(get_active_workspace())
 
 
 def safe_resolve_workspace_path(rel_path: str) -> Path:
@@ -202,7 +212,10 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
     def _read_json_body(self) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
-        return json.loads(body)
+        parsed = json.loads(body)
+        if not isinstance(parsed, dict):
+            raise ValueError("Request JSON body must be an object")
+        return parsed
 
     def do_GET(self):
         parsed_url = urlparse(self.path)
@@ -273,13 +286,76 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": f"File not found: {rel_path}"}, 404)
                 return
             _reload_modules(core.languages, core.parser)
-            raw_text = target.read_text(encoding="utf-8", errors="replace")
+            raw_bytes = target.read_bytes()
+            enc_info = core.content_adapters.inspect_raw_bytes(raw_bytes)
+            raw_text = enc_info["text"] if enc_info["encoding_supported"] else raw_bytes.decode("utf-8", errors="replace")
             parsed = core.parser.parse_document(raw_text, filename=rel_path)
             self._send_json({
                 "path": rel_path,
                 "raw_text": raw_text,
                 "parsed": parsed,
+                "base_digest": enc_info["byte_digest"],
+                "encoding": enc_info["encoding"],
+                "has_bom": enc_info["has_bom"],
+                "newline_style": enc_info["newline_style"],
+                "encoding_supported": enc_info["encoding_supported"],
+                "encoding_error": enc_info["error"],
             })
+            return
+
+        # =====================================================================
+        # 统一变更审查 API (/api/review/*)
+        # =====================================================================
+        if route == "/api/review/capabilities":
+            self._send_json(get_active_review_service().get_capabilities())
+            return
+
+        if route == "/api/review/proposals":
+            target_filter = qs.get("path", [""])[0].strip() or None
+            svc = get_active_review_service()
+            self._send_json({
+                "ok": True,
+                "proposals": svc.list_proposals(target_path=target_filter),
+                "authorizations": svc.list_task_authorizations(active_only=False),
+            })
+            return
+
+        if route == "/api/review/proposal":
+            pid = qs.get("id", [""])[0].strip()
+            if not pid:
+                self._send_json({"ok": False, "error_code": "missing_proposal_id", "error": "Missing proposal id"}, 400)
+                return
+            try:
+                self._send_json(get_active_review_service().get_proposal_detail(pid))
+            except core.review_service.ReviewError as err:
+                self._send_json(err.to_payload(), err.http_status)
+            return
+
+        if route == "/api/review/authorizations":
+            active_only = qs.get("active_only", ["0"])[0].strip() in ("1", "true", "yes")
+            self._send_json({
+                "ok": True,
+                "authorizations": get_active_review_service().list_task_authorizations(active_only=active_only),
+            })
+            return
+
+        if route == "/api/review/history":
+            target_filter = qs.get("path", [""])[0].strip() or None
+            pid_filter = qs.get("proposal_id", [""])[0].strip() or None
+            et_raw = qs.get("event_types", [""])[0].strip()
+            event_types = [x.strip() for x in et_raw.split(",") if x.strip()] if et_raw else None
+            try:
+                limit = int(qs.get("limit", ["100"])[0])
+            except ValueError:
+                limit = 100
+            self._send_json(
+                get_active_review_service().get_history(
+                    target_path=target_filter,
+                    proposal_id=pid_filter,
+                    event_types=event_types,
+                    limit=limit,
+                )
+            )
             return
 
         if route == "/api/lab/watch/status":
@@ -308,12 +384,184 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._send_json(core.backlog.export_backlog_markdown(get_active_workspace(), lang=lang))
             return
 
+        if route == "/api/update/status":
+            self._send_json(UPDATE_MANAGER.get_status())
+            return
+
         self._send_json({"error": "Not found"}, 404)
 
     def do_POST(self):
         parsed_url = urlparse(self.path)
         route = parsed_url.path
-        data = self._read_json_body()
+        try:
+            data = self._read_json_body()
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as err:
+            self._send_json({"ok": False, "error_code": "invalid_json_body", "error": f"无效的 JSON 请求体: {err}"}, 400)
+            return
+
+        # =====================================================================
+        # 统一变更审查 API (POST /api/review/*)
+        # =====================================================================
+        if route.startswith("/api/review/"):
+            svc = get_active_review_service()
+            try:
+                if route == "/api/review/proposals":
+                    raw_src = str(data.get("source_kind", "human")).strip()
+                    if raw_src == "human":
+                        src_kind, verified = "human", True
+                    elif raw_src in ("agent_sandbox", "demo_simulator"):
+                        src_kind, verified = raw_src, True
+                    else:
+                        src_kind, verified = "external_unknown", False
+                    out = svc.create_proposal(
+                        target_path=str(data.get("target_path") or data.get("path") or ""),
+                        candidate_text=data.get("candidate_text"),
+                        field_updates=data.get("field_updates") if isinstance(data.get("field_updates"), dict) else None,
+                        title=str(data.get("title", "")),
+                        reason=str(data.get("reason", "")),
+                        source_kind=src_kind,
+                        verified_by_host=verified,
+                        is_demo=bool(data.get("is_demo", False)) or (src_kind == "demo_simulator"),
+                        task_auth_id=str(data.get("task_auth_id", "")).strip(),
+                        policy_overrides=data.get("policy_overrides") if isinstance(data.get("policy_overrides"), dict) else None,
+                        template_kind=str(data.get("template_kind", "")).strip() or None,
+                        metadata=data.get("metadata") if isinstance(data.get("metadata"), dict) else None,
+                        run_checks_now=bool(data.get("run_checks_now", True)),
+                    )
+                    self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/proposals/import":
+                    out = svc.import_untrusted_proposal(data)
+                    self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/proposals/revise":
+                    pid = str(data.get("proposal_id", "")).strip()
+                    out = svc.revise_proposal(
+                        pid,
+                        candidate_text=data.get("candidate_text") if isinstance(data.get("candidate_text"), str) else None,
+                        field_updates=data.get("field_updates") if isinstance(data.get("field_updates"), dict) else None,
+                        selected_group_ids=data.get("selected_group_ids") if isinstance(data.get("selected_group_ids"), list) else None,
+                        restore_protected=bool(data.get("restore_protected", False)),
+                        rebase_on_disk=bool(data.get("rebase_on_disk", False)),
+                        mutation_note=str(data.get("mutation_note", "")),
+                        recheck=bool(data.get("recheck", False)),
+                        allow_split_dependent=bool(data.get("allow_split_dependent", False)),
+                    )
+                    self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/proposals/check":
+                    pid = str(data.get("proposal_id", "")).strip()
+                    out = svc.run_checks(pid, run_tests=bool(data.get("run_tests", False)))
+                    self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/proposals/policy":
+                    pid = str(data.get("proposal_id", "")).strip()
+                    patch = data.get("policy_patch") if isinstance(data.get("policy_patch"), dict) else {}
+                    tpl = str(data.get("template_kind", "")).strip() or None
+                    out = svc.update_proposal_policy(pid, patch, template_kind=tpl)
+                    self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/proposals/attach_auth":
+                    pid = str(data.get("proposal_id", "")).strip()
+                    aid = str(data.get("task_auth_id", "")).strip()
+                    out = svc.attach_task_authorization(pid, aid)
+                    self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/proposals/preview_qc":
+                    pid = str(data.get("proposal_id", "")).strip()
+                    out = svc.compute_proposal_qc_preview(
+                        pid,
+                        metrics_csv_path=str(data.get("metrics_csv_path", "")).strip() or None,
+                        baseline_csv_path=str(data.get("baseline_csv_path", "")).strip() or None,
+                        is_synthetic_fixture=data.get("is_synthetic_fixture") if isinstance(data.get("is_synthetic_fixture"), bool) else None,
+                    )
+                    self._send_json(out, 200 if out.get("ok") else 422)
+                    return
+
+                if route == "/api/review/proposals/decision":
+                    pid = str(data.get("proposal_id", "")).strip()
+                    out = svc.record_decision(
+                        pid,
+                        decision=str(data.get("decision", "")).strip(),
+                        reason=str(data.get("reason", "")),
+                        waived_check_ids=data.get("waived_check_ids") if isinstance(data.get("waived_check_ids"), list) else None,
+                        host_actor="human_ui",
+                    )
+                    self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/proposals/observation":
+                    pid = str(data.get("proposal_id", "")).strip()
+                    src = str(data.get("source_kind", "human")).strip()
+                    out = svc.record_observation(
+                        pid,
+                        source_kind=src,
+                        facts=data.get("facts") if isinstance(data.get("facts"), list) else [],
+                        interpretation=str(data.get("interpretation", "")),
+                        uncertainties=data.get("uncertainties") if isinstance(data.get("uncertainties"), list) else [],
+                        suggestions=data.get("suggestions") if isinstance(data.get("suggestions"), list) else [],
+                    )
+                    self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/proposals/apply":
+                    pid = str(data.get("proposal_id", "")).strip()
+                    exp_rev = data.get("revision")
+                    idem_key = str(data.get("idempotency_key", "")).strip()
+                    # 绝不采信请求体中的 passed / approved / actor 字段
+                    out = svc.apply_proposal(
+                        pid,
+                        expected_revision=int(exp_rev) if exp_rev is not None else None,
+                        idempotency_key=idem_key,
+                        host_actor="human_ui",
+                    )
+                    self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/authorizations":
+                    paths = data.get("allowed_paths") if isinstance(data.get("allowed_paths"), list) else ["*"]
+                    objs = data.get("allowed_objects") if isinstance(data.get("allowed_objects"), list) else ["*"]
+                    auth = svc.create_task_authorization(
+                        title=str(data.get("title", "")),
+                        allowed_paths=[str(p) for p in paths],
+                        allowed_objects=[str(o) for o in objs],
+                        operation=str(data.get("operation", "apply_in_scope")).strip(),
+                        policy_id=str(data.get("policy_id", "")).strip(),
+                        policy_digest=str(data.get("policy_digest", "")).strip(),
+                        expires_at=float(data["expires_at"]) if data.get("expires_at") is not None else None,
+                        max_applies=int(data["max_applies"]) if data.get("max_applies") is not None else None,
+                        reason=str(data.get("reason", "")),
+                        host_actor="human_ui",
+                    )
+                    self._send_json({"ok": True, "authorization": auth}, 200)
+                    return
+
+                if route == "/api/review/authorizations/revoke":
+                    aid = str(data.get("auth_id", "")).strip()
+                    auth = svc.revoke_task_authorization(aid, host_actor="human_ui")
+                    self._send_json({"ok": True, "authorization": auth}, 200)
+                    return
+
+                if route == "/api/review/revert":
+                    rid = str(data.get("receipt_id", "")).strip()
+                    out = svc.create_revert_proposal(rid, reason=str(data.get("reason", "")))
+                    self._send_json(out, 200)
+                    return
+
+                self._send_json({"ok": False, "error_code": "unknown_review_endpoint", "error": f"Unknown route: {route}"}, 404)
+                return
+            except core.review_service.ReviewError as err:
+                self._send_json(err.to_payload(), err.http_status)
+                return
+            except (TypeError, ValueError) as err:
+                self._send_json({"ok": False, "error_code": "invalid_request", "error": str(err)}, 400)
+                return
 
         if route == "/api/workspace/open":
             raw_path = str(data.get("path", "")).strip()
@@ -411,34 +659,70 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 }, 400)
                 return
 
-            # 保存前解析候选全文，使响应能直接恢复区块渲染。
-            # Parse the candidate document before saving so the response can restore block rendering directly.
+            # 保存前解析候选全文，并通过统一服务执行原子替换与历史记录。
             updated_text = update_segment_in_document(orig_text, start_line, end_line, new_raw_text)
             _reload_modules(core.languages, core.parser)
             parsed = core.parser.parse_document(updated_text, filename=rel_path)
             try:
-                target.write_text(updated_text, encoding="utf-8")
+                saved = get_active_review_service().save_human_edit(
+                    rel_path=rel_path,
+                    new_text=updated_text,
+                    channel="human_segment_save",
+                    expected_content=data.get("expected_content") if "expected_content" in data else orig_text,
+                    expected_base_digest=data.get("expected_base_digest"),
+                    allow_create=False,
+                    note=f"L{start_line}-L{end_line}",
+                )
+            except core.review_service.ReviewError as err:
+                self._send_json(err.to_payload(), err.http_status)
+                return
             except OSError as error:
                 self._send_json({
                     "ok": False,
+                    "error_code": "write_failed",
                     "error": f"无法保存文件 / Cannot save file: {error}",
                 }, 500)
                 return
             self._send_json({
                 "ok": True,
                 "path": rel_path,
-                "raw_text": updated_text,
+                "raw_text": saved["raw_text"],
+                "base_digest": saved["base_digest"],
+                "receipt": saved["receipt"],
                 "parsed": parsed,
             })
             return
 
         if route == "/api/document/save":
-            rel_path = data["path"]
-            content = data["content"]
-            target = safe_resolve_workspace_path(rel_path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
-            self._send_json({"ok": True, "path": rel_path})
+            rel_path = data.get("path")
+            content = data.get("content")
+            if not isinstance(rel_path, str) or not rel_path.strip() or not isinstance(content, str):
+                self._send_json({"ok": False, "error_code": "invalid_save_payload", "error": "Invalid path or content"}, 400)
+                return
+            if "expected_workspace" in data and data["expected_workspace"] != str(get_active_workspace()):
+                self._send_json({"ok": False, "error_code": "document_conflict", "error": "document_conflict"}, 409)
+                return
+            try:
+                saved = get_active_review_service().save_human_edit(
+                    rel_path=rel_path,
+                    new_text=content,
+                    channel="human_raw_save",
+                    expected_content=data.get("expected_content") if "expected_content" in data else None,
+                    expected_base_digest=data.get("expected_base_digest") if "expected_base_digest" in data else None,
+                    allow_create=bool(data.get("allow_create", True)),
+                )
+            except core.review_service.ReviewError as err:
+                self._send_json(err.to_payload(), err.http_status)
+                return
+            except OSError as err:
+                self._send_json({"ok": False, "error_code": "write_failed", "error": f"Cannot save file: {err}"}, 500)
+                return
+            self._send_json({
+                "ok": True,
+                "path": saved["path"],
+                "base_digest": saved["base_digest"],
+                "receipt": saved["receipt"],
+            })
             return
 
         # =====================================================================
@@ -550,7 +834,18 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             diff_report = core.collab.compute_boundary_diff(orig_text, new_content, filename=rel_path)
             parsed = core.parser.parse_document(new_content, filename=rel_path)
             try:
-                target.write_text(new_content, encoding="utf-8")
+                saved = get_active_review_service().save_human_edit(
+                    rel_path=rel_path,
+                    new_text=new_content,
+                    channel="human_boundary_apply",
+                    expected_content=data.get("expected_content") if "expected_content" in data else orig_text,
+                    expected_base_digest=data.get("expected_base_digest"),
+                    allow_create=False,
+                    note="Lab boundary sandbox apply",
+                )
+            except core.review_service.ReviewError as err:
+                self._send_json(err.to_payload(), err.http_status)
+                return
             except OSError as err:
                 self._send_json({"ok": False, "error": f"Cannot save file: {err}"}, 500)
                 return
@@ -569,6 +864,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             )
             import hashlib as _hl, time as _t
             receipt = {
+                "receipt_id": saved["receipt"]["receipt_id"],
                 "timestamp": int(_t.time()),
                 "path": rel_path,
                 "before_hash": _hl.sha256(orig_text.encode("utf-8")).hexdigest()[:16],
@@ -581,6 +877,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "path": rel_path,
                 "raw_text": new_content,
+                "base_digest": saved["base_digest"],
                 "parsed": parsed,
                 "packet": packet,
                 "receipt": receipt,
@@ -673,45 +970,111 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             candidate_text = data.get("candidate_text")
             auto_restore = bool(data.get("auto_restore_locks", False))
             if not rel_path or not isinstance(candidate_text, str):
-                self._send_json({"ok": False, "error": "Invalid apply parameters"}, 400)
+                self._send_json({"ok": False, "error_code": "invalid_params", "error": "Invalid apply parameters"}, 400)
                 return
             if "expected_workspace" in data and data["expected_workspace"] != str(get_active_workspace()):
-                self._send_json({"ok": False, "error": "document_conflict"}, 409)
+                self._send_json({"ok": False, "error_code": "document_conflict", "error": "document_conflict"}, 409)
+                return
+            # 受管理 AI 候选应用必须提供基线版本，禁止缺少版本信息直接覆写（A11）
+            if "expected_content" not in data and "expected_base_digest" not in data:
+                self._send_json({
+                    "ok": False,
+                    "error_code": "missing_baseline_version",
+                    "error": "受管理 AI 应用请求缺少基线版本信息 (expected_content 或 expected_base_digest)，请改用统一变更审查入口 /api/review/proposals",
+                }, 409)
                 return
             try:
                 target = safe_resolve_workspace_path(rel_path)
-                orig_text = target.read_text(encoding="utf-8", errors="replace")
+                orig_bytes = target.read_bytes()
+                orig_meta = core.content_adapters.inspect_raw_bytes(orig_bytes)
+                orig_text = orig_meta["text"] if orig_meta["encoding_supported"] else orig_bytes.decode("utf-8", errors="replace")
             except (ValueError, OSError) as err:
-                self._send_json({"ok": False, "error": str(err)}, 400)
+                self._send_json({"ok": False, "error_code": "read_failed", "error": str(err)}, 400)
                 return
-            if "expected_content" in data and data["expected_content"] != orig_text:
-                self._send_json({"ok": False, "error": "document_conflict"}, 409)
+            if "expected_base_digest" in data and data["expected_base_digest"] != orig_meta["byte_digest"]:
+                self._send_json({"ok": False, "error_code": "document_conflict", "error": "document_conflict"}, 409)
                 return
+            if "expected_content" in data and data["expected_content"] != orig_text and data["expected_content"] != orig_meta.get("normalized_text"):
+                self._send_json({"ok": False, "error_code": "document_conflict", "error": "document_conflict"}, 409)
+                return
+
             _reload_modules(core.languages, core.parser, core.collab)
-            review = core.collab.review_ai_proposal(
+            legacy_review = core.collab.review_ai_proposal(
                 orig_text, candidate_text, filename=rel_path, auto_restore_locks=auto_restore
             )
-            if not review["passed"]:
-                self._send_json({"ok": False, "error": "guardrail_blocked", "review": review}, 422)
+            effective_cand = legacy_review["final_text"]
+            svc = get_active_review_service()
+            try:
+                # 统一经由 ReviewService 创建提案、执行严格检查（越界 Scope Drift 不可再靠 legacy passed=true 绕过）
+                prop_detail = svc.create_proposal(
+                    target_path=rel_path,
+                    candidate_text=effective_cand,
+                    title=f"Lab Apply: {Path(rel_path).name}",
+                    reason=str(data.get("reason", "Applied via Lab Review")),
+                    source_kind="agent_sandbox",
+                    verified_by_host=True,
+                    task_auth_id=str(data.get("task_auth_id", "")).strip(),
+                    run_checks_now=True,
+                )
+                pid = prop_detail["proposal"]["proposal_id"]
+                gate = prop_detail["gate"]
+                # 若存在任何硬性阻塞项（LOCK/越界/语法/约束/只读观察任务），一律拦截
+                if gate["blocking_reasons"]:
+                    self._send_json({
+                        "ok": False,
+                        "error_code": "guardrail_blocked",
+                        "error": gate["blocking_reasons"][0]["message_zh"],
+                        "review": legacy_review,
+                        "proposal": prop_detail,
+                        "gate": gate,
+                    }, 422)
+                    return
+                # 未有任务级授权时，仅当人工在宿主 UI 显式确认 (confirmed=True) 才签发修订级批准
+                if not gate["can_apply"]:
+                    if data.get("confirmed") is True:
+                        svc.record_decision(pid, decision="approved", reason="Lab UI explicit confirmation", host_actor="human_ui")
+                    else:
+                        self._send_json({
+                            "ok": False,
+                            "error_code": "approval_required",
+                            "error": "尚待人工批准或有效任务授权（禁止通过 passed/approved 字段绕过）",
+                            "review": legacy_review,
+                            "proposal": prop_detail,
+                            "gate": gate,
+                        }, 422)
+                        return
+                applied = svc.apply_proposal(
+                    pid,
+                    idempotency_key=str(data.get("idempotency_key", "")).strip(),
+                    host_actor="human_ui",
+                )
+            except core.review_service.ReviewError as err:
+                payload = err.to_payload()
+                payload["review"] = legacy_review
+                self._send_json(payload, err.http_status)
                 return
-            final_text = review["final_text"]
-            target.write_text(final_text, encoding="utf-8")
+
+            final_text = applied["proposal"]["candidate_text"]
             parsed = core.parser.parse_document(final_text, filename=rel_path)
             import hashlib as _hl, time as _t
             receipt = {
+                "receipt_id": applied["receipt"]["receipt_id"],
+                "proposal_id": applied["proposal"]["proposal"]["proposal_id"],
                 "timestamp": int(_t.time()),
                 "path": rel_path,
                 "before_hash": _hl.sha256(orig_text.encode("utf-8")).hexdigest()[:16],
                 "after_hash": _hl.sha256(final_text.encode("utf-8")).hexdigest()[:16],
-                "auto_restored_locks": review["auto_restored_locks"],
-                "diff_stats": review["diff_stats"],
+                "auto_restored_locks": legacy_review["auto_restored_locks"],
+                "diff_stats": legacy_review["diff_stats"],
             }
             self._send_json({
                 "ok": True,
                 "path": rel_path,
                 "raw_text": final_text,
+                "base_digest": applied["receipt"]["after_digest"],
                 "parsed": parsed,
-                "review": review,
+                "review": legacy_review,
+                "proposal": applied["proposal"],
                 "receipt": receipt,
             })
             return
@@ -733,9 +1096,27 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 return
             _reload_modules(core.languages, core.parser, core.collab)
             updated = core.collab.insert_constraint_block(orig_text, rel_path, rule_text)
-            target.write_text(updated, encoding="utf-8")
+            try:
+                saved = get_active_review_service().save_human_edit(
+                    rel_path=rel_path,
+                    new_text=updated,
+                    channel="human_add_constraint",
+                    expected_content=data.get("expected_content") if "expected_content" in data else orig_text,
+                    allow_create=False,
+                    note="Insert @AI:CONSTRAINT",
+                )
+            except core.review_service.ReviewError as err:
+                self._send_json(err.to_payload(), err.http_status)
+                return
             parsed = core.parser.parse_document(updated, filename=rel_path)
-            self._send_json({"ok": True, "path": rel_path, "raw_text": updated, "parsed": parsed})
+            self._send_json({
+                "ok": True,
+                "path": rel_path,
+                "raw_text": updated,
+                "base_digest": saved["base_digest"],
+                "receipt": saved["receipt"],
+                "parsed": parsed,
+            })
             return
 
         if route == "/api/lab/benchmarks":
@@ -766,8 +1147,13 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if not rel_path:
                 self._send_json({"ok": False, "error": "Missing path"}, 400)
                 return
-            out = WATCH_MANAGER.restore_locks_for_file(get_active_workspace(), rel_path)
-            self._send_json(out, 200 if out.get("ok") else 400)
+            out = WATCH_MANAGER.restore_locks_for_file(
+                get_active_workspace(),
+                rel_path,
+                expected_current_hash=str(data.get("expected_current_hash", "")).strip() or None,
+            )
+            status = 200 if out.get("ok") else (409 if out.get("error") == "document_conflict" else 400)
+            self._send_json(out, status)
             return
 
         if route == "/api/lab/watch/revert":
@@ -776,8 +1162,14 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if not rel_path:
                 self._send_json({"ok": False, "error": "Missing path"}, 400)
                 return
-            out = WATCH_MANAGER.revert_file_to_step(get_active_workspace(), rel_path, step_num=step_num)
-            self._send_json(out, 200 if out.get("ok") else 400)
+            out = WATCH_MANAGER.revert_file_to_step(
+                get_active_workspace(),
+                rel_path,
+                step_num=step_num,
+                expected_current_hash=str(data.get("expected_current_hash", "")).strip() or None,
+            )
+            status = 200 if out.get("ok") else (409 if out.get("error") == "document_conflict" else 400)
+            self._send_json(out, status)
             return
 
         if route == "/api/lab/watch/rebaseline":
@@ -816,15 +1208,26 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             task = str(data.get("task", ""))
             custom_cmd = str(data.get("custom_cmd", ""))
             timeout_sec = int(data.get("timeout_sec", 180))
+            task_auth_id = str(data.get("task_auth_id", "")).strip()
             if not rel_path:
-                self._send_json({"ok": False, "error": "Missing target file path"}, 400)
+                self._send_json({"ok": False, "error_code": "missing_path", "error": "Missing target file path"}, 400)
                 return
-            # 若选择工作区直改模式且尚未开启实时盯盘，自动锁定基线并开启方案 A 监听保护
+            # 防止只读观察/仅提案任务绕过先审后写而切换到工作区直写模式（第 10.2 / 11.1 节）
+            if mode.lower() == "workspace" and task_auth_id:
+                auth = get_active_review_service().store.get_task_authorization(task_auth_id)
+                if auth and (auth.get("scope") or {}).get("operation") in ("observe_only", "propose_only"):
+                    self._send_json({
+                        "ok": False,
+                        "error_code": "observation_only_unauthorized",
+                        "error": "只读观察/仅提案授权禁止启动工作区直写模式，请使用临时副本候选模式",
+                    }, 403)
+                    return
+            # 若选择工作区直改模式且尚未开启事后文件观察，自动记录基线并开启事后观察（不宣称事前阻断）
             if mode.lower() == "workspace":
                 cur_watch = WATCH_MANAGER.poll(get_active_workspace(), DEFAULT_WORKSPACE, focus_file=rel_path)
                 if not cur_watch.get("active"):
                     WATCH_MANAGER.start_session(
-                        get_active_workspace(), DEFAULT_WORKSPACE, focus_file=rel_path, label=f"CLI Agent ({preset_id})"
+                        get_active_workspace(), DEFAULT_WORKSPACE, focus_file=rel_path, label=f"Direct Workspace Run ({preset_id}, post-hoc)"
                     )
             out = AGENT_RUNNER.start_run(
                 workspace_dir=get_active_workspace(),
@@ -893,6 +1296,40 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         if route == "/api/backlog/clear_done":
             _reload_modules(core.backlog)
             out = core.backlog.clear_done_items(get_active_workspace())
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        # =====================================================================
+        # 软件内自动检查与自动下载更新 API (/api/update/*)
+        # =====================================================================
+        if route == "/api/update/settings":
+            auto_start = bool(data.get("auto_start_if_available", True))
+            patch = {k: v for k, v in data.items() if k != "auto_start_if_available"}
+            out = UPDATE_MANAGER.update_settings(patch, auto_start_if_available=auto_start)
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/update/check":
+            out = UPDATE_MANAGER.check_for_updates(
+                force=bool(data.get("force", True)),
+                async_mode=bool(data.get("async", False)),
+                trigger_auto_download=bool(data.get("trigger_auto_download", True)),
+            )
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/update/download":
+            out = UPDATE_MANAGER.start_download(async_mode=bool(data.get("async", True)))
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/update/cancel":
+            out = UPDATE_MANAGER.cancel_download()
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/update/open":
+            out = UPDATE_MANAGER.open_downloaded_installer(reveal_only=bool(data.get("reveal", False)))
             self._send_json(out, 200 if out.get("ok") else 400)
             return
 

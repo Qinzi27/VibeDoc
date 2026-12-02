@@ -9,6 +9,8 @@
   let currentFile = localStorage.getItem("vibedoc_current_file") || "README.md";
   let currentDocData = null;
   let currentRawText = "";
+  let currentBaseDigest = "";
+  let pendingExternalNotice = null;
   // 两种编辑方式共用草稿；模式切换不重置用户输入。
   // Both editing modes share a draft; switching modes preserves user input.
   let activeBlockDraft = null;
@@ -33,12 +35,26 @@
   let explorerTall = localStorage.getItem("vibedoc_explorer_tall") === "1";
   let collabSelection = new Set();
   let treeSearchQuery = "";
+  let openTabs = [];
+  let flowZoom = 1;
+  let flowDensity = "detailed";
+
+  function ico(name, size, cls) {
+    return window.VibeIcons ? window.VibeIcons.svg(name, { size: size || 13, className: cls || "" }) : "";
+  }
 
   // DOM 引用
   const fileListEl = document.getElementById("file-list");
   const outlineListEl = document.getElementById("outline-list");
   const currentFilePill = document.getElementById("current-file-pill");
   const currentStatsPill = document.getElementById("current-stats-pill");
+  const topbarDirtyDot = document.getElementById("topbar-dirty-dot");
+  const workspaceTabsBar = document.getElementById("workspace-tabs-bar");
+  const statusLangBadge = document.getElementById("status-lang-badge");
+  const statusSemanticSummary = document.getElementById("status-semantic-summary");
+  const statusSaveState = document.getElementById("status-save-state");
+  const statusSaveText = document.getElementById("status-save-text");
+  const statusEditMode = document.getElementById("status-edit-mode");
   const viewBlocksEl = document.getElementById("view-blocks");
   const viewRawEl = document.getElementById("view-raw");
   const rawTextarea = document.getElementById("raw-textarea");
@@ -137,20 +153,146 @@
     }
   }
 
+  function renderFileBreadcrumb(filepath) {
+    if (!currentFilePill) return;
+    const esc = window.VibeRendererRegistry.escapeHtml;
+    const parts = String(filepath || "").split("/").filter(Boolean);
+    currentFilePill.title = filepath || "";
+    if (parts.length <= 1) {
+      currentFilePill.innerHTML = `<span class="crumb-file">${esc(filepath || "")}</span>`;
+      return;
+    }
+    const file = parts.pop();
+    const dirStr = parts.join(" / ");
+    currentFilePill.innerHTML = `<span class="crumb-dir">${esc(dirStr)}</span><span class="crumb-sep">/</span><span class="crumb-file">${esc(file)}</span>`;
+  }
+
+  function renderWorkspaceTabs() {
+    if (!workspaceTabsBar) return;
+    const esc = window.VibeRendererRegistry.escapeHtml;
+    if (!openTabs.length) {
+      workspaceTabsBar.classList.add("hidden");
+      workspaceTabsBar.innerHTML = "";
+      return;
+    }
+    workspaceTabsBar.classList.remove("hidden");
+    workspaceTabsBar.innerHTML = openTabs
+      .map((path) => {
+        const name = path.split("/").pop() || path;
+        const active = path === currentFile;
+        const fIco = window.VibeIcons ? window.VibeIcons.fileIcon(path, { size: 12 }) : "";
+        return `
+          <div class="ws-file-tab ${active ? "active" : ""}" role="tab" aria-selected="${active ? "true" : "false"}" data-tab-file="${esc(path)}" title="${esc(path)}">
+            ${fIco}
+            <span class="ws-file-tab-name">${esc(name)}</span>
+            ${
+              openTabs.length > 1
+                ? `<button type="button" class="ws-file-tab-close" data-close-tab="${esc(path)}" title="关闭标签 / Close Tab" aria-label="Close ${esc(name)}">${ico("x", 11)}</button>`
+                : ""
+            }
+          </div>
+        `;
+      })
+      .join("");
+
+    workspaceTabsBar.querySelectorAll(".ws-file-tab").forEach((tabEl) => {
+      tabEl.addEventListener("click", (e) => {
+        if (e.target.closest(".ws-file-tab-close")) return;
+        const p = tabEl.getAttribute("data-tab-file");
+        if (p && p !== currentFile) openDocument(p);
+      });
+      tabEl.addEventListener("auxclick", (e) => {
+        if (e.button === 1 && openTabs.length > 1) {
+          e.preventDefault();
+          closeWorkspaceTab(tabEl.getAttribute("data-tab-file"));
+        }
+      });
+    });
+
+    workspaceTabsBar.querySelectorAll(".ws-file-tab-close").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeWorkspaceTab(btn.getAttribute("data-close-tab"));
+      });
+    });
+  }
+
+  function registerOpenTab(filepath) {
+    if (!filepath) return;
+    if (!openTabs.includes(filepath)) {
+      openTabs.push(filepath);
+      if (openTabs.length > 10) openTabs.shift();
+    }
+    renderWorkspaceTabs();
+  }
+
+  function closeWorkspaceTab(filepath) {
+    const idx = openTabs.indexOf(filepath);
+    if (idx === -1 || openTabs.length <= 1) return;
+    if (filepath === currentFile && !canLeaveDocument()) return;
+    openTabs.splice(idx, 1);
+    if (filepath === currentFile) {
+      const next = openTabs[Math.min(idx, openTabs.length - 1)] || openTabs[0];
+      if (next) openDocument(next);
+    } else {
+      renderWorkspaceTabs();
+    }
+  }
+
+  function updateDirtyIndicator() {
+    const isDirtyBlock = Boolean(activeBlockDraft && activeBlockDraft.value !== activeBlockDraft.segment.raw_text);
+    const isDirtyRaw = rawTextarea && rawTextarea.value !== currentRawText;
+    const dirty = isDirtyBlock || isDirtyRaw;
+    if (topbarDirtyDot) topbarDirtyDot.classList.toggle("hidden", !dirty);
+    if (statusSaveState) {
+      statusSaveState.classList.toggle("status-save-dirty", dirty);
+      statusSaveState.classList.toggle("status-save-ok", !dirty);
+    }
+    if (statusSaveText && window.VibeI18n) {
+      statusSaveText.textContent = window.VibeI18n.t(dirty ? "status_unsaved" : "status_saved");
+    }
+  }
+
   function updateStatsPill() {
     if (!currentDocData) return;
     const totalMods = currentDocData.segments.length;
-    const aiCount = currentDocData.segments.filter((s) => s.kind === "ai_block").length;
+    const aiSegs = currentDocData.segments.filter((s) => s.kind === "ai_block");
     const isEn = window.VibeI18n && window.VibeI18n.getLang() === "en";
-    if (aiCount > 0) {
+    if (currentStatsPill) {
       currentStatsPill.textContent = isEn
-        ? `${currentDocData.total_lines} lines · ${totalMods} modules (${aiCount} @AI)`
-        : `${currentDocData.total_lines} 行 · ${totalMods} 个模块 (${aiCount} @AI)`;
-    } else {
-      currentStatsPill.textContent = isEn
-        ? `${currentDocData.total_lines} lines · ${totalMods} modules`
-        : `${currentDocData.total_lines} 行 · ${totalMods} 个模块`;
+        ? `${currentDocData.total_lines} lines · ${totalMods} blocks`
+        : `${currentDocData.total_lines} 行 · ${totalMods} 个区块`;
     }
+    if (statusLangBadge) {
+      const langTag =
+        (currentDocData.language && (currentDocData.language.tag || currentDocData.language.name)) ||
+        (currentFile ? (currentFile.split(".").pop() || "TXT").toUpperCase() : "TXT");
+      statusLangBadge.textContent = langTag;
+    }
+    if (statusSemanticSummary) {
+      const counts = { LOCK: 0, EDIT: 0, CONSTRAINT: 0, CONTEXT: 0 };
+      aiSegs.forEach((s) => {
+        if (counts[s.tag] !== undefined) counts[s.tag]++;
+      });
+      const chips = [];
+      if (counts.LOCK) chips.push(`<button type="button" class="status-sem-chip status-sem-lock" data-jump-lab="1" title="@AI:LOCK ×${counts.LOCK}">${ico("lock", 11)} ${counts.LOCK}</button>`);
+      if (counts.EDIT) chips.push(`<button type="button" class="status-sem-chip status-sem-edit" data-jump-lab="1" title="@AI:EDIT ×${counts.EDIT}">${ico("edit", 11)} ${counts.EDIT}</button>`);
+      if (counts.CONSTRAINT) chips.push(`<button type="button" class="status-sem-chip status-sem-constraint" data-jump-lab="1" title="@AI:CONSTRAINT ×${counts.CONSTRAINT}">${ico("shield", 11)} ${counts.CONSTRAINT}</button>`);
+      if (counts.CONTEXT) chips.push(`<button type="button" class="status-sem-chip status-sem-context" data-jump-lab="1" title="@AI:CONTEXT ×${counts.CONTEXT}">${ico("book-open", 11)} ${counts.CONTEXT}</button>`);
+      statusSemanticSummary.innerHTML = chips.join("");
+      statusSemanticSummary.querySelectorAll("[data-jump-lab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const labTab = document.querySelector('.mode-tab[data-mode="lab"]');
+          if (labTab) labTab.click();
+        });
+      });
+    }
+    if (statusEditMode && window.VibeI18n) {
+      statusEditMode.textContent = window.VibeI18n.t(
+        blockEditMode === "modal" ? "edit_mode_modal" : "edit_mode_inline"
+      );
+    }
+    updateDirtyIndicator();
   }
 
   function applyI18n() {
@@ -171,6 +313,9 @@
       modalLockNoticeText.innerHTML = window.VibeI18n.t("modal_lock_notice");
     }
     refreshThemeSelect(window.VibeThemeRegistry.getCurrentId());
+    if (window.VibeLayout && window.VibeLayout.syncPrefsSegmentedControls) {
+      window.VibeLayout.syncPrefsSegmentedControls();
+    }
     updateStatsPill();
     renderWorkspaceHeader();
     renderFileList();
@@ -194,6 +339,7 @@
       captureBlockDraft();
       blockEditMode = blockEditModeSelect.value === "modal" ? "modal" : "inline";
       localStorage.setItem("vibedoc_block_edit_mode", blockEditMode);
+      updateStatsPill();
       if (activeBlockDraft) {
         activeBlockDraft.mode = blockEditMode;
         showBlockEditor();
@@ -232,9 +378,15 @@
       if (themeSelect.value !== reg.getCurrentId()) refreshThemeSelect(reg.getCurrentId());
     });
 
-    document.getElementById("btn-custom-theme").addEventListener("click", () => {
-      window.VibeThemeStudio.open();
-    });
+    const customThemeBtn = document.getElementById("btn-custom-theme");
+    if (customThemeBtn && !window.VibeLayout) {
+      customThemeBtn.addEventListener("click", () => {
+        window.VibeThemeStudio.open();
+      });
+    }
+    if (window.VibeLayout && window.VibeLayout.syncPrefsSegmentedControls) {
+      window.VibeLayout.syncPrefsSegmentedControls();
+    }
   }
 
   function refreshThemeSelect(selectedId) {
@@ -297,12 +449,12 @@
           .slice(0, 6)
           .map((sk) => {
             const metaBadges = [];
-            if (sk.scripts_count) metaBadges.push(`⚙ ${sk.scripts_count}`);
-            if (sk.refs_count) metaBadges.push(`📚 ${sk.refs_count}`);
+            if (sk.scripts_count) metaBadges.push(`${sk.scripts_count}s`);
+            if (sk.refs_count) metaBadges.push(`${sk.refs_count}r`);
             return `
               <div class="project-skill-chip" data-skill-path="${esc(sk.path)}" data-skill-folder="${esc(sk.folder)}" title="${esc(sk.description || sk.path)}">
-                <span style="overflow:hidden;text-overflow:ellipsis;">🧩 <b>${esc(sk.name)}</b></span>
-                <span style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono);flex-shrink:0;">${metaBadges.join(" · ") || "SKILL.md"}</span>
+                <span class="project-skill-name">${ico("sparkles", 12)} <b>${esc(sk.name)}</b></span>
+                <span class="project-skill-meta">${metaBadges.join(" · ") || "SKILL"}</span>
               </div>
             `;
           })
@@ -313,7 +465,7 @@
       const fileCountText = isEn ? `${workspaceProfile.total_files} files` : `${workspaceProfile.total_files} 个文件`;
       projectProfileCard.innerHTML = `
         <div class="project-profile-top">
-          <span class="project-type-badge" title="${esc(typeLabel)}">${esc(workspaceProfile.type_icon || "📁")} ${esc(typeLabel)}</span>
+          <span class="project-type-badge" title="${esc(typeLabel)}">${ico("folder", 12)} ${esc(typeLabel)}</span>
           <span class="sidebar-count-pill">${esc(fileCountText)}</span>
         </div>
         ${skillsHtml}
@@ -341,11 +493,13 @@
     workspaceCollabSummary = data.collab_summary || null;
     if (resetSelection) {
       collabSelection.clear();
+      openTabs = [];
     } else {
       const validSet = new Set(workspaceFiles);
       Array.from(collabSelection).forEach((p) => {
         if (!validSet.has(p)) collabSelection.delete(p);
       });
+      openTabs = openTabs.filter((p) => validSet.has(p));
     }
     collapsedExplorerGroups.clear();
     // 在模块视图下，默认只展开前 3 个核心/含 @AI 的模块，避免长列表淹没焦点
@@ -457,13 +611,9 @@
     const esc = window.VibeRendererRegistry.escapeHtml;
     const tc = (meta && meta.tag_counts) || {};
     const pills = [];
-    if (tc.EDIT > 0) pills.push(`<span class="tree-gov-dot gov-edit" title="@AI:EDIT ×${tc.EDIT}">✏️${tc.EDIT}</span>`);
-    if (tc.LOCK > 0) pills.push(`<span class="tree-gov-dot gov-lock" title="@AI:LOCK ×${tc.LOCK}">🔒${tc.LOCK}</span>`);
-    if (tc.CONSTRAINT > 0) pills.push(`<span class="tree-gov-dot gov-constraint" title="@AI:CONSTRAINT ×${tc.CONSTRAINT}">🛡${tc.CONSTRAINT}</span>`);
-    const linkTotal = ((meta && meta.outgoing_count) || 0) + ((meta && meta.incoming_count) || 0);
-    if (linkTotal > 0) {
-      pills.push(`<span class="tree-gov-dot gov-link" title="跨文件引用/依赖 ×${linkTotal}">🔗${linkTotal}</span>`);
-    }
+    if (tc.LOCK > 0) pills.push(`<span class="tree-gov-dot gov-lock" title="@AI:LOCK ×${tc.LOCK}">L${tc.LOCK}</span>`);
+    if (tc.EDIT > 0) pills.push(`<span class="tree-gov-dot gov-edit" title="@AI:EDIT ×${tc.EDIT}">E${tc.EDIT}</span>`);
+    if (tc.CONSTRAINT > 0) pills.push(`<span class="tree-gov-dot gov-constraint" title="@AI:CONSTRAINT ×${tc.CONSTRAINT}">C${tc.CONSTRAINT}</span>`);
     if (pills.length > 0) {
       return `<span class="tree-gov-group">${pills.join("")}</span>`;
     }
@@ -481,14 +631,8 @@
     const meta = workspaceFileMeta[f] || null;
     const upperName = name.toUpperCase();
     const isSkillMd = upperName === "SKILL.MD";
-    const isReadme = upperName === "README.MD";
     const extLabel = (name.split(".").pop() || "TXT").toUpperCase();
-    const langMeta = window.VibeRendererRegistry.getLanguageMeta ? window.VibeRendererRegistry.getLanguageMeta(f) : null;
-    const icon = isSkillMd
-      ? "🧩"
-      : isReadme
-      ? "📘"
-      : (langMeta && langMeta.icon) || "📄";
+    const iconHtml = window.VibeIcons ? window.VibeIcons.fileIcon(f, { size: 13 }) : "";
 
     const isSelected = collabSelection.has(f);
     const govBadges = renderGovernanceMicroBadges(meta, isSkillMd, extLabel);
@@ -497,7 +641,7 @@
     if (meta && meta.summary) tipParts.push(meta.summary);
     if (meta) {
       tipParts.push(
-        `${meta.lines}L · ~${meta.tokens_est} tok · LOCK:${tc.LOCK || 0} EDIT:${tc.EDIT || 0} RULE:${tc.CONSTRAINT || 0} · 🔗${(meta.outgoing_count || 0) + (meta.incoming_count || 0)}`
+        `${meta.lines}L · ~${meta.tokens_est} tok · LOCK:${tc.LOCK || 0} EDIT:${tc.EDIT || 0} RULE:${tc.CONSTRAINT || 0} · Refs:${(meta.outgoing_count || 0) + (meta.incoming_count || 0)}`
       );
     }
 
@@ -523,11 +667,11 @@
             : isEn
             ? "Add to Cross-File Working Set"
             : "加入跨文件编排篮"
-        }">${isSelected ? "✓" : "+"}</button>
+        }">${isSelected ? ico("check", 10) : ico("plus", 10)}</button>
         <div class="tree-file-body">
           <div class="tree-file-top">
             <div class="tree-file-left">
-              <span style="flex-shrink:0;font-size:12px;">${icon}</span>
+              <span class="tree-file-ico">${iconHtml}</span>
               <span class="tree-file-name">${esc(name)}</span>
             </div>
             ${govBadges}
@@ -555,19 +699,19 @@
 
     const folderHtmlList = Array.from(node.folders.values()).map((subFolder) => {
       const isExpanded = forceExpandAll || expandedFolders.has(subFolder.path);
-      const chevron = isExpanded ? "▾" : "▸";
-      const folderIcon = subFolder.hasSkillMd ? "🧩" : "📁";
+      const chevron = ico(isExpanded ? "chevron-down" : "chevron-right", 12);
+      const folderIcon = ico(subFolder.hasSkillMd ? "sparkles" : isExpanded ? "folder-open" : "folder", 13);
       const childrenHtml = isExpanded ? renderTreeNodeHtml(subFolder, forceExpandAll) : "";
       const tt = subFolder.tagTotals || {};
       const folderGov = [];
-      if (tt.EDIT > 0) folderGov.push(`<span class="tree-gov-dot gov-edit">✏️${tt.EDIT}</span>`);
-      if (tt.LOCK > 0) folderGov.push(`<span class="tree-gov-dot gov-lock">🔒${tt.LOCK}</span>`);
+      if (tt.LOCK > 0) folderGov.push(`<span class="tree-gov-dot gov-lock" title="@AI:LOCK ×${tt.LOCK}">L${tt.LOCK}</span>`);
+      if (tt.EDIT > 0) folderGov.push(`<span class="tree-gov-dot gov-edit" title="@AI:EDIT ×${tt.EDIT}">E${tt.EDIT}</span>`);
       return `
         <div class="tree-folder-wrap">
           <div class="tree-folder-row" data-folder-path="${esc(subFolder.path)}" title="${esc(subFolder.path)} (${subFolder.totalCount})">
             <div class="tree-folder-left">
               <span class="tree-chevron">${chevron}</span>
-              <span style="flex-shrink:0;font-size:12px;">${folderIcon}</span>
+              <span class="tree-folder-ico">${folderIcon}</span>
               <span class="tree-folder-name">${esc(subFolder.displayName || subFolder.name)}</span>
             </div>
             <div class="tree-folder-right">
@@ -594,7 +738,6 @@
           }</button>`
         : "";
 
-    // 在每个目录内：1. 置顶入口文档 (SKILL.md / README.md) -> 2. 子文件夹 -> 3. 普通文件
     return [
       ...pinnedFiles.map((f) => renderFileRowHtml(f)),
       ...folderHtmlList,
@@ -616,7 +759,7 @@
       });
     } else if (filteredFiles.length > 0) {
       groups.push({
-        mod: { id: "__all__", label: isEn ? "Workspace" : "工作区", icon: "📦", governed_count: 0, tag_totals: {} },
+        mod: { id: "__all__", label: isEn ? "Workspace" : "工作区", icon: "", governed_count: 0, tag_totals: {} },
         files: filteredFiles,
       });
     }
@@ -632,9 +775,9 @@
         const tt = mod.tag_totals || {};
         const allPinned = files.every((f) => collabSelection.has(f));
         const modBadges = [];
-        if (tt.EDIT > 0) modBadges.push(`<span class="tree-gov-dot gov-edit">✏️${tt.EDIT}</span>`);
-        if (tt.LOCK > 0) modBadges.push(`<span class="tree-gov-dot gov-lock">🔒${tt.LOCK}</span>`);
-        if (tt.CONSTRAINT > 0) modBadges.push(`<span class="tree-gov-dot gov-constraint">🛡${tt.CONSTRAINT}</span>`);
+        if (tt.LOCK > 0) modBadges.push(`<span class="tree-gov-dot gov-lock" title="@AI:LOCK ×${tt.LOCK}">L${tt.LOCK}</span>`);
+        if (tt.EDIT > 0) modBadges.push(`<span class="tree-gov-dot gov-edit" title="@AI:EDIT ×${tt.EDIT}">E${tt.EDIT}</span>`);
+        if (tt.CONSTRAINT > 0) modBadges.push(`<span class="tree-gov-dot gov-constraint" title="@AI:CONSTRAINT ×${tt.CONSTRAINT}">C${tt.CONSTRAINT}</span>`);
         const rowsHtml = isCollapsed
           ? ""
           : files
@@ -650,8 +793,8 @@
           <div class="explorer-group-card">
             <div class="explorer-group-head" data-toggle-group="${esc(gKey)}">
               <div class="explorer-group-left">
-                <span class="tree-chevron">${isCollapsed ? "▸" : "▾"}</span>
-                <span>${esc(mod.icon || "📦")}</span>
+                <span class="tree-chevron">${ico(isCollapsed ? "chevron-right" : "chevron-down", 12)}</span>
+                <span class="explorer-group-ico">${ico(isCollapsed ? "folder" : "folder-open", 12)}</span>
                 <span class="explorer-group-title">${esc(mod.label)}</span>
                 <span class="tree-count-badge">${files.length}</span>
               </div>
@@ -659,7 +802,7 @@
                 ${modBadges.join("")}
                 <button type="button" class="btn-link-xs explorer-group-pin ${allPinned ? "is-all" : ""}" data-pin-module="${esc(mod.id)}" title="${
                   isEn ? "Toggle entire module in Cross-File Working Set" : "一键将整组模块加入/移出跨文件编排"
-                }">${allPinned ? (isEn ? "✓ Added" : "✓ 已全选") : isEn ? "+ Group" : "+ 全组"}</button>
+                }">${allPinned ? (isEn ? "✓ Added" : "✓ 已选") : isEn ? "+ Group" : "+ 全组"}</button>
               </div>
             </div>
             <div class="explorer-group-body ${isCollapsed ? "collapsed" : ""}">${rowsHtml}</div>
@@ -673,10 +816,10 @@
     const esc = window.VibeRendererRegistry.escapeHtml;
     const isEn = window.VibeI18n && window.VibeI18n.getLang() === "en";
     const buckets = [
-      { id: "edit_target", icon: "✏️", zh: "含 AI 焦点 (@AI:EDIT)", en: "AI Edit Targets (@AI:EDIT)", files: [] },
-      { id: "protected", icon: "🔒", zh: "含人类守护 / 红线 (LOCK / RULE)", en: "Protected / Rules (LOCK / RULE)", files: [] },
-      { id: "annotated", icon: "📘", zh: "背景说明 / 私记 (CONTEXT / SKIP)", en: "Context / Notes", files: [] },
-      { id: "plain", icon: "📄", zh: "普通未标注文件", en: "Unmarked Files", files: [] },
+      { id: "edit_target", icon: "edit", zh: "AI 修改焦点 (@AI:EDIT)", en: "AI Edit Targets (@AI:EDIT)", files: [] },
+      { id: "protected", icon: "lock", zh: "守护与红线 (LOCK / RULE)", en: "Protected / Rules (LOCK / RULE)", files: [] },
+      { id: "annotated", icon: "book-open", zh: "背景与注释 (CONTEXT / SKIP)", en: "Context / Notes", files: [] },
+      { id: "plain", icon: "file-text", zh: "普通未标注文件", en: "Unmarked Files", files: [] },
     ];
     const bucketMap = new Map(buckets.map((b) => [b.id, b]));
     filteredFiles.forEach((f) => {
@@ -703,8 +846,8 @@
           <div class="explorer-group-card role-bucket-${esc(b.id)}">
             <div class="explorer-group-head" data-toggle-group="${esc(gKey)}">
               <div class="explorer-group-left">
-                <span class="tree-chevron">${isCollapsed ? "▸" : "▾"}</span>
-                <span>${b.icon}</span>
+                <span class="tree-chevron">${ico(isCollapsed ? "chevron-right" : "chevron-down", 12)}</span>
+                <span class="explorer-group-ico">${ico(b.icon, 12)}</span>
                 <span class="explorer-group-title">${esc(isEn ? b.en : b.zh)}</span>
               </div>
               <span class="tree-count-badge">${b.files.length}</span>
@@ -719,25 +862,27 @@
   function renderExplorerControls() {
     const isEn = window.VibeI18n && window.VibeI18n.getLang() === "en";
     if (explorerModeTabsEl) {
-      const labels = {
-        modules: isEn ? "🧩 Modules" : "🧩 模块",
-        tree: isEn ? "📂 Tree" : "📂 目录树",
-        roles: isEn ? "🎯 Roles" : "🎯 角色",
+      const meta = {
+        modules: { icon: "layers", label: isEn ? "Modules" : "模块" },
+        tree: { icon: "list-tree", label: isEn ? "Tree" : "目录树" },
+        roles: { icon: "target", label: isEn ? "Roles" : "角色" },
       };
       explorerModeTabsEl.querySelectorAll(".explorer-mode-tab").forEach((btn) => {
         const m = btn.getAttribute("data-explorer-mode");
         btn.classList.toggle("active", m === explorerMode);
-        if (labels[m]) btn.textContent = labels[m];
+        if (meta[m]) {
+          btn.innerHTML = `${ico(meta[m].icon, 12)}<span>${meta[m].label}</span>`;
+        }
       });
     }
     if (btnToggleTreeHeight) {
       btnToggleTreeHeight.textContent = explorerTall
         ? isEn
-          ? "⇕ Compact"
-          : "⇕ 标准"
+          ? "Compact"
+          : "标准"
         : isEn
-        ? "⇕ Expand"
-        : "⇕ 展开";
+        ? "Expand"
+        : "展开";
     }
     if (fileListEl) {
       fileListEl.classList.toggle("is-tall", explorerTall);
@@ -750,10 +895,10 @@
       const editCnt = workspaceFiles.filter((f) => workspaceFileMeta[f] && workspaceFileMeta[f].tag_counts && workspaceFileMeta[f].tag_counts.EDIT > 0).length;
       const chips = [
         { id: "all", label: isEn ? "All" : "全部" },
-        { id: "governed", label: `🛡️ @AI (${governedCnt})` },
-        { id: "edit", label: `✏️ EDIT (${editCnt})` },
-        { id: "code", label: isEn ? "💻 Code" : "💻 代码" },
-        { id: "doc", label: isEn ? "📚 Docs" : "📚 文档" },
+        { id: "governed", label: `@AI ${governedCnt}` },
+        { id: "edit", label: `EDIT ${editCnt}` },
+        { id: "code", label: isEn ? "Code" : "代码" },
+        { id: "doc", label: isEn ? "Docs" : "文档" },
       ];
       explorerFilterRowEl.innerHTML = chips
         .map(
@@ -781,9 +926,9 @@
     }
     explorerCollabBarEl.classList.remove("hidden");
     explorerCollabBarEl.innerHTML = `
-      <span class="explorer-collab-count">🔗 ${isEn ? `${count} selected` : `编排篮 ${count} 文件`}</span>
+      <span class="explorer-collab-count">${ico("link", 12)} ${isEn ? `${count} selected` : `已选 ${count} 个文件`}</span>
       <div class="explorer-collab-actions">
-        <button type="button" id="btn-explorer-open-multi" class="btn btn-primary btn-xs">${isEn ? "🚀 Orchestrate" : "🚀 跨文件编排"}</button>
+        <button type="button" id="btn-explorer-open-multi" class="btn btn-primary btn-xs">${ico("flask", 11)} ${isEn ? "Orchestrate" : "跨文件编排"}</button>
         <button type="button" id="btn-explorer-clear-multi" class="btn-link-xs">${isEn ? "Clear" : "清空"}</button>
       </div>
     `;
@@ -982,6 +1127,9 @@
       if (projectPathInput && workspaceProfile) {
         projectPathInput.value = workspaceProfile.display_path || workspaceProfile.path || "";
       }
+      if (window.VibeLayout && window.VibeLayout.setPathEditorOpen) {
+        window.VibeLayout.setPathEditorOpen(false);
+      }
       renderWorkspaceHeader();
       renderFileList();
       window.dispatchEvent(new CustomEvent("vibedoc:workspace-changed", { detail: { workspace: workspaceProfile } }));
@@ -1157,6 +1305,8 @@
       ensureFileAncestorsExpanded(filepath);
       currentDocData = data.parsed;
       currentRawText = data.raw_text;
+      currentBaseDigest = data.base_digest || "";
+      hideDraftConflictBanner();
 
       // 确保 .txt 文档的 ==== / ---- 抬头横幅始终注入流程图目录节点
       if (
@@ -1196,9 +1346,11 @@
         }
       }
 
-      currentFilePill.textContent = filepath;
+      renderFileBreadcrumb(filepath);
+      registerOpenTab(filepath);
       updateStatsPill();
       rawTextarea.value = currentRawText;
+      updateDirtyIndicator();
 
       renderBlockCanvas();
       renderOutline();
@@ -1522,9 +1674,198 @@
     });
   }
 
+  function drawFlowchartCallArcs(stageEl, fc) {
+    if (!stageEl || !fc || !Array.isArray(fc.edges)) return;
+    const pipeline = stageEl.querySelector(".flowchart-pipeline.flowchart-canvas");
+    if (!pipeline) return;
+    const existingSvg = pipeline.querySelector(".flow-edges-svg");
+    if (existingSvg) existingSvg.remove();
+
+    const callEdges = fc.edges.filter((e) => e.kind === "call" && e.from && e.to && e.from !== e.to);
+    if (!callEdges.length) return;
+
+    const pRect = pipeline.getBoundingClientRect();
+    if (!pRect.width || !pRect.height) return;
+    const scale = flowZoom || 1;
+    const nodePos = new Map();
+    pipeline.querySelectorAll(".flow-node[data-node-id]").forEach((el) => {
+      const r = el.getBoundingClientRect();
+      nodePos.set(el.dataset.nodeId, {
+        right: (r.right - pRect.left) / scale,
+        midY: (r.top + r.height / 2 - pRect.top) / scale,
+        el,
+      });
+    });
+
+    const validEdges = callEdges.filter((e) => nodePos.has(e.from) && nodePos.has(e.to));
+    if (!validEdges.length) return;
+
+    const svgW = Math.ceil(pRect.width / scale) + 84;
+    const svgH = Math.ceil(pRect.height / scale) + 16;
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("class", "flow-edges-svg");
+    svg.setAttribute("width", String(svgW));
+    svg.setAttribute("height", String(svgH));
+    svg.setAttribute("viewBox", `0 0 ${svgW} ${svgH}`);
+
+    const defs = document.createElementNS(svgNS, "defs");
+    defs.innerHTML = `<marker id="vibe-flow-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 8 5 L 1 8 z" fill="currentColor"/></marker>`;
+    svg.appendChild(defs);
+
+    validEdges.forEach((edge, idx) => {
+      const a = nodePos.get(edge.from);
+      const b = nodePos.get(edge.to);
+      const xStart = a.right + 4;
+      const xEnd = b.right + 8;
+      const laneOffset = 22 + (idx % 4) * 16;
+      const ctrlX = Math.max(xStart, xEnd) + laneOffset;
+      const path = document.createElementNS(svgNS, "path");
+      path.setAttribute("class", "flow-call-arc");
+      path.setAttribute("data-from", edge.from);
+      path.setAttribute("data-to", edge.to);
+      path.setAttribute("d", `M ${xStart} ${a.midY} C ${ctrlX} ${a.midY}, ${ctrlX} ${b.midY}, ${xEnd} ${b.midY}`);
+      path.setAttribute("marker-end", "url(#vibe-flow-arrow)");
+      svg.appendChild(path);
+    });
+    pipeline.appendChild(svg);
+
+    // Interactive highlight for hovered node & linked call edges
+    pipeline.querySelectorAll(".flow-node[data-node-id]").forEach((nodeEl) => {
+      const nid = nodeEl.dataset.nodeId;
+      nodeEl.addEventListener("mouseenter", () => {
+        const linkedIds = new Set([nid]);
+        let hasLink = false;
+        svg.querySelectorAll(".flow-call-arc").forEach((arc) => {
+          const match = arc.dataset.from === nid || arc.dataset.to === nid;
+          arc.classList.toggle("is-active", match);
+          arc.classList.toggle("is-dim", !match);
+          if (match) {
+            hasLink = true;
+            linkedIds.add(arc.dataset.from);
+            linkedIds.add(arc.dataset.to);
+          }
+        });
+        if (hasLink) {
+          pipeline.querySelectorAll(".flow-node[data-node-id]").forEach((n) => {
+            n.classList.toggle("is-linked", linkedIds.has(n.dataset.nodeId));
+            n.classList.toggle("is-dimmed", !linkedIds.has(n.dataset.nodeId));
+          });
+        }
+      });
+      nodeEl.addEventListener("mouseleave", () => {
+        svg.querySelectorAll(".flow-call-arc").forEach((arc) => {
+          arc.classList.remove("is-active", "is-dim");
+        });
+        pipeline.querySelectorAll(".flow-node[data-node-id]").forEach((n) => {
+          n.classList.remove("is-linked", "is-dimmed");
+        });
+      });
+    });
+  }
+
+  function applyFlowchartTransform() {
+    const stageFc = document.getElementById("flowchart-stage-container");
+    const readout = document.getElementById("flow-zoom-readout");
+    if (stageFc) {
+      stageFc.style.transform = `scale(${flowZoom})`;
+      stageFc.classList.toggle("is-compact", flowDensity === "compact");
+    }
+    if (readout) {
+      readout.textContent = `${Math.round(flowZoom * 100)}%`;
+    }
+    document.querySelectorAll("[data-flow-density]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-flow-density") === flowDensity);
+    });
+  }
+
+  function initFlowchartControls() {
+    const zoomIn = document.getElementById("btn-flow-zoom-in");
+    const zoomOut = document.getElementById("btn-flow-zoom-out");
+    const zoomReset = document.getElementById("btn-flow-zoom-reset");
+    const viewport = document.getElementById("flowchart-viewport");
+
+    const setZoom = (next) => {
+      flowZoom = Math.max(0.6, Math.min(1.5, Math.round(next * 100) / 100));
+      applyFlowchartTransform();
+    };
+
+    if (zoomIn) zoomIn.addEventListener("click", () => setZoom(flowZoom + 0.1));
+    if (zoomOut) zoomOut.addEventListener("click", () => setZoom(flowZoom - 0.1));
+    if (zoomReset) {
+      zoomReset.addEventListener("click", () => {
+        flowZoom = 1;
+        applyFlowchartTransform();
+        if (viewport) {
+          viewport.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+        }
+      });
+    }
+    document.querySelectorAll("[data-flow-density]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        flowDensity = btn.getAttribute("data-flow-density") === "compact" ? "compact" : "detailed";
+        applyFlowchartTransform();
+        const stageFc = document.getElementById("flowchart-stage-container");
+        if (stageFc && currentDocData) {
+          requestAnimationFrame(() => drawFlowchartCallArcs(stageFc, currentDocData.flowchart));
+        }
+      });
+    });
+
+    if (viewport) {
+      viewport.addEventListener(
+        "wheel",
+        (e) => {
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            setZoom(flowZoom + (e.deltaY < 0 ? 0.08 : -0.08));
+          }
+        },
+        { passive: false }
+      );
+      let panning = false;
+      let startX = 0;
+      let startY = 0;
+      let startScrollL = 0;
+      let startScrollT = 0;
+      viewport.addEventListener("mousedown", (e) => {
+        if (e.button !== 0 || e.target.closest(".flow-node, button, a")) return;
+        panning = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        startScrollL = viewport.scrollLeft;
+        startScrollT = viewport.scrollTop;
+        viewport.classList.add("is-panning");
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (!panning) return;
+        viewport.scrollLeft = startScrollL - (e.clientX - startX);
+        viewport.scrollTop = startScrollT - (e.clientY - startY);
+      });
+      window.addEventListener("mouseup", () => {
+        if (!panning) return;
+        panning = false;
+        viewport.classList.remove("is-panning");
+      });
+    }
+  }
+
   function renderOutline() {
     if (!currentDocData) return;
     const fc = currentDocData.flowchart;
+    const outlineCountEl = document.getElementById("sidebar-outline-count");
+    const fcNodes = fc && Array.isArray(fc.nodes) ? fc.nodes.length : 0;
+    const fcCalls = fc && Array.isArray(fc.edges) ? fc.edges.filter((e) => e.kind === "call").length : 0;
+    if (outlineCountEl) {
+      outlineCountEl.textContent = fcNodes > 0 ? String(fcNodes) : "";
+    }
+    const metaPill = document.getElementById("flowchart-meta-pill");
+    if (metaPill) {
+      const isEn = window.VibeI18n && window.VibeI18n.getLang() === "en";
+      metaPill.textContent = isEn
+        ? `${fcNodes} nodes · ${fcCalls} calls`
+        : `${fcNodes} 节点 · ${fcCalls} 调用`;
+    }
     outlineListEl.innerHTML = window.VibeRendererRegistry.renderFlowchart(fc, "sidebar");
     bindFlowchartClicks(outlineListEl);
 
@@ -1532,6 +1873,8 @@
     if (stageFc) {
       stageFc.innerHTML = window.VibeRendererRegistry.renderFlowchart(fc, "canvas");
       bindFlowchartClicks(stageFc);
+      applyFlowchartTransform();
+      requestAnimationFrame(() => drawFlowchartCallArcs(stageFc, fc));
     }
   }
 
@@ -1834,14 +2177,79 @@
   });
 
   // ---------------------------------------------------------------------------
+  // 4b. 未保存草稿与外部磁盘变更保护横幅 (A13)
+  // ---------------------------------------------------------------------------
+  const draftConflictBanner = document.getElementById("draft-conflict-banner");
+  const draftConflictText = document.getElementById("draft-conflict-text");
+  const draftComparePanel = document.getElementById("draft-compare-panel");
+  const draftCompareLeft = document.getElementById("draft-compare-left");
+  const draftCompareRight = document.getElementById("draft-compare-right");
+
+  function hideDraftConflictBanner() {
+    pendingExternalNotice = null;
+    if (draftConflictBanner) draftConflictBanner.classList.add("hidden");
+    if (draftComparePanel) draftComparePanel.classList.add("hidden");
+  }
+
+  function showDraftConflictBanner(filepath, info) {
+    pendingExternalNotice = { filepath, info: info || {} };
+    if (draftConflictText) {
+      const isEn = window.VibeI18n && window.VibeI18n.getLang() === "en";
+      const src = (info && info.source) || "external";
+      draftConflictText.textContent = isEn
+        ? `Disk file "${filepath}" changed (${src}). Your unsaved draft has been preserved without silent overwrite.`
+        : `磁盘文件「${filepath}」已更新 (${src})，您的未保存草稿已完整保留（未被静默覆盖）。`;
+    }
+    if (draftConflictBanner) draftConflictBanner.classList.remove("hidden");
+  }
+
+  const btnDraftCompare = document.getElementById("btn-draft-compare");
+  if (btnDraftCompare) {
+    btnDraftCompare.addEventListener("click", async () => {
+      if (!pendingExternalNotice || !draftComparePanel) return;
+      captureBlockDraft();
+      const draftVal =
+        activeBlockDraft && activeBlockDraft.value !== activeBlockDraft.segment.raw_text
+          ? activeBlockDraft.value
+          : rawTextarea.value;
+      try {
+        const res = await fetch(`/api/document?path=${encodeURIComponent(pendingExternalNotice.filepath)}`);
+        const disk = await res.json();
+        if (draftCompareLeft) draftCompareLeft.textContent = draftVal;
+        if (draftCompareRight) draftCompareRight.textContent = disk.raw_text || "";
+        draftComparePanel.classList.toggle("hidden");
+      } catch (_e) {
+        draftComparePanel.classList.remove("hidden");
+      }
+    });
+  }
+  const btnDraftKeep = document.getElementById("btn-draft-keep");
+  if (btnDraftKeep) {
+    btnDraftKeep.addEventListener("click", () => hideDraftConflictBanner());
+  }
+  const btnDraftReload = document.getElementById("btn-draft-reload");
+  if (btnDraftReload) {
+    btnDraftReload.addEventListener("click", async () => {
+      if (!pendingExternalNotice) return;
+      const targetPath = pendingExternalNotice.filepath;
+      activeBlockDraft = null;
+      blockModal.classList.add("hidden");
+      rawTextarea.value = currentRawText;
+      hideDraftConflictBanner();
+      await openDocument(targetPath);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // 5. 纯文本无损保存与新建文件
   // ---------------------------------------------------------------------------
   document.getElementById("btn-save-raw").addEventListener("click", async () => {
     if (!currentFile || rawSaving || documentLoading || workspaceLoading || !finishBlockEdit()) return;
-    // 固定全文保存目标，并在刷新前更新基线，避免把已保存内容误判为草稿。
-    // Pin the full-document save target and update its baseline before reloading to avoid false draft warnings.
+    // 固定全文保存目标并携带基线摘要，避免静默覆盖外部修改（A11/A12/A13）。
     const path = currentFile;
     const content = rawTextarea.value;
+    const expectedContent = currentRawText;
+    const expectedDigest = currentBaseDigest;
     const button = document.getElementById("btn-save-raw");
     rawSaving = true;
     rawTextarea.readOnly = true;
@@ -1850,11 +2258,23 @@
       const res = await fetch("/api/document/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path, content }),
+        body: JSON.stringify({
+          path,
+          content,
+          expected_content: expectedContent,
+          expected_base_digest: expectedDigest || undefined,
+          expected_workspace: workspaceProfile && workspaceProfile.path,
+        }),
       });
+      if (res.status === 409) {
+        showDraftConflictBanner(path, { source: "save_conflict" });
+        return;
+      }
       const out = await res.json();
-      if (!res.ok || !out.ok) throw new Error("Document save failed");
+      if (!res.ok || !out.ok) throw new Error(out.error || "Document save failed");
       currentRawText = content;
+      if (out.base_digest) currentBaseDigest = out.base_digest;
+      hideDraftConflictBanner();
       rawSaving = false;
       await openDocument(path);
     } catch (error) {
@@ -1895,9 +2315,10 @@
   });
 
   // ---------------------------------------------------------------------------
-  // 6. 顶部视图模式切换 (架构渲染器 / 流程图目录 / 纯文本无损 / 协作 Lab) 与宿主接口
+  // 6. 顶部视图模式切换 (架构渲染器 / 流程图目录 / 纯文本无损 / 变更审查 / 协作 Lab) 与宿主接口
   // ---------------------------------------------------------------------------
   const viewFlowchartEl = document.getElementById("view-flowchart");
+  const viewReviewEl = document.getElementById("view-review");
   const viewLabEl = document.getElementById("view-lab");
 
   window.VibeDocHost = {
@@ -1906,6 +2327,7 @@
         currentFile,
         currentDocData,
         currentRawText,
+        currentBaseDigest,
         workspaceProfile,
         workspaceFiles,
         workspaceFileMeta,
@@ -1945,9 +2367,19 @@
       const dirtyRaw = rawTextarea.value !== currentRawText;
       return dirtyBlock || dirtyRaw;
     },
-    applyExternalDocumentUpdate(parsed, rawText) {
+    notifyExternalChange(filepath, info) {
+      if (filepath === currentFile && this.hasUnsavedDraft()) {
+        showDraftConflictBanner(filepath, info);
+      }
+    },
+    applyExternalDocumentUpdate(parsed, rawText, baseDigest) {
+      if (this.hasUnsavedDraft()) {
+        showDraftConflictBanner(currentFile, { source: "external_update" });
+        return;
+      }
       currentDocData = parsed;
       currentRawText = rawText;
+      if (baseDigest) currentBaseDigest = baseDigest;
       rawTextarea.value = currentRawText;
       updateStatsPill();
       renderBlockCanvas();
@@ -1963,6 +2395,8 @@
     async reloadCurrentDocument() {
       if (currentFile && !this.hasUnsavedDraft()) {
         await openDocument(currentFile);
+      } else if (currentFile && this.hasUnsavedDraft()) {
+        showDraftConflictBanner(currentFile, { source: "disk_reload" });
       }
     },
     jumpToSegment(segId) {
@@ -1990,18 +2424,36 @@
     },
   };
 
+  if (rawTextarea) {
+    rawTextarea.addEventListener("input", () => updateDirtyIndicator());
+  }
+
   document.querySelectorAll(".mode-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (rawSaving || workspaceLoading) return;
       const mode = btn.dataset.mode;
+      // 切换到变更审查或协作 Lab 时保留人工草稿不丢弃；仅在块/全文互斥切换时提示
       if (mode === "raw" && !finishBlockEdit()) return;
-      if (mode !== "raw" && !discardRawDraft()) return;
-      document.querySelectorAll(".mode-tab").forEach((b) => b.classList.remove("active"));
+      if ((mode === "blocks" || mode === "flowchart") && !discardRawDraft()) return;
+      document.querySelectorAll(".mode-tab").forEach((b) => {
+        b.classList.remove("active");
+        b.setAttribute("aria-selected", "false");
+      });
       btn.classList.add("active");
+      btn.setAttribute("aria-selected", "true");
       viewBlocksEl.style.display = mode === "blocks" ? "flex" : "none";
       if (viewFlowchartEl) viewFlowchartEl.style.display = mode === "flowchart" ? "flex" : "none";
       viewRawEl.style.display = mode === "raw" ? "flex" : "none";
+      if (viewReviewEl) viewReviewEl.style.display = mode === "review" ? "flex" : "none";
       if (viewLabEl) viewLabEl.style.display = mode === "lab" ? "flex" : "none";
+      if (mode === "flowchart" && currentDocData) {
+        const stageFc = document.getElementById("flowchart-stage-container");
+        requestAnimationFrame(() => drawFlowchartCallArcs(stageFc, currentDocData.flowchart));
+      }
+      if (window.VibeReview) {
+        if (mode === "review") window.VibeReview.onActivate();
+        else window.VibeReview.onDeactivate();
+      }
       if (window.VibeCollabLab) {
         if (mode === "lab") window.VibeCollabLab.onActivate();
         else window.VibeCollabLab.onDeactivate();
@@ -2009,9 +2461,14 @@
     });
   });
 
+  if (window.VibeLayout) window.VibeLayout.init();
+  if (window.VibeReview) window.VibeReview.init();
   if (window.VibeCollabLab) window.VibeCollabLab.init();
   if (window.VibeBacklog) window.VibeBacklog.init();
   if (window.VibeGuide) window.VibeGuide.init();
+  if (window.VibeUpdater) window.VibeUpdater.init();
+  if (window.VibeCommandPalette) window.VibeCommandPalette.init();
+  initFlowchartControls();
 
   // 浏览器刷新或关闭时提醒尚未保存的块/全文草稿。
   // Warn before browser reload or close when a block or full-document draft remains unsaved.

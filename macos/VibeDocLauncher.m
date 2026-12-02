@@ -72,20 +72,33 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
         @"core/agent_runner.py",
         @"core/backlog.py",
         @"core/collab.py",
+        @"core/content_adapters.py",
         @"core/languages.py",
         @"core/parser.py",
         @"core/platform_utils.py",
         @"core/project.py",
+        @"core/qc_preview.py",
+        @"core/review_service.py",
+        @"core/review_store.py",
+        @"core/updater.py",
         @"core/watcher.py",
         @"core/workspace_collab.py",
         @"ui/index.html",
+        @"ui/tokens.css",
         @"ui/style.css",
+        @"ui/layout.css",
+        @"ui/review.css",
+        @"ui/icons.js",
         @"ui/themes.js",
         @"ui/theme-studio.js",
         @"ui/renderers.js",
+        @"ui/review.js",
         @"ui/backlog.js",
         @"ui/guide.js",
         @"ui/lab.js",
+        @"ui/layout.js",
+        @"ui/updater.js",
+        @"ui/command-palette.js",
         @"ui/main.js",
         @"ui/icon.png",
     ];
@@ -272,11 +285,12 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
 - (void)renderLoadingPlaceholder {
     NSString *html = @"<!doctype html><html><head><meta charset='utf-8'>"
                       "<style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;"
-                      "background:#f9f6f0;color:#2c2520;font-family:-apple-system,BlinkMacSystemFont,sans-serif;}"
-                      ".box{text-align:center;}.t{font-size:18px;font-weight:600;margin-bottom:8px;}"
-                      ".s{font-size:13px;color:#786f67;}</style></head>"
+                      "background:#f7f7f5;color:#292a30;font-family:-apple-system,BlinkMacSystemFont,sans-serif;}"
+                      "@media(prefers-color-scheme:dark){html,body{background:#17181c;color:#e8e9ed;}.s{color:#9299a4;}}"
+                      ".box{text-align:center;}.t{font-size:17px;font-weight:600;letter-spacing:-0.01em;margin-bottom:6px;}"
+                      ".s{font-size:12.5px;color:#737780;}</style></head>"
                       "<body><div class='box'><div class='t'>VibeDoc</div>"
-                      "<div class='s'>正在启动本地服务 · Starting local workspace…</div></div></body></html>";
+                      "<div class='s'>正在启动本地工作区 · Designed for Human &amp; AI</div></div></body></html>";
     [self.webView loadHTMLString:html baseURL:nil];
 }
 
@@ -325,12 +339,23 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
     [probe resume];
 }
 
+- (void)openCheckForUpdates {
+    [self.window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    if (self.webView) {
+        [self.webView evaluateJavaScript:@"window.VibeUpdater && window.VibeUpdater.openModal({ check: true });"
+                       completionHandler:nil];
+    }
+}
+
 - (void)setupMainMenu {
     NSMenu *mainMenu = [[NSMenu alloc] init];
 
     // App Menu
     NSMenuItem *appMenuItem = [[NSMenuItem alloc] init];
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"VibeDoc"];
+    [appMenu addItemWithTitle:@"检查更新…" action:@selector(openCheckForUpdates) keyEquivalent:@""];
+    [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"重新加载 VibeDoc" action:@selector(reloadWebViewAndFocus) keyEquivalent:@"r"];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"退出 VibeDoc" action:@selector(terminate:) keyEquivalent:@"q"];
