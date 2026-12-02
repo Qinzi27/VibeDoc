@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "dataset_id": "DEMO",
+  "min_features": 200,
+  "max_mito_pct": 15,
+  "mito_unit": "percent",
+  "missing_policy": "error"
+}

@@ -991,8 +991,10 @@ def review_ai_proposal(
                         violations.append(msg)
 
     syntax_ok = True
+    syntax_status = "UNSUPPORTED"
     if filename.lower().endswith(".py"):
         syntax_ok, ast_violations = _check_python_ast_constraints(effective_candidate, all_forbid_imports)
+        syntax_status = "PASS" if syntax_ok else "FAIL"
         for v in ast_violations:
             if v not in seen_c_msgs:
                 seen_c_msgs.add(v)
@@ -1047,6 +1049,26 @@ def review_ai_proposal(
     else:
         verdict = "PASS"
 
+    findings: List[Dict[str, Any]] = []
+    for v in violations:
+        findings.append({"severity": "BLOCKED", "category": "violation", "message": v})
+    for b in scope_drift_blocks:
+        findings.append({
+            "severity": "BLOCKED_UNDER_STRICT_SCOPE",
+            "category": "scope_drift",
+            "object": b.get("signature", ""),
+            "message": f"越界改动（Scope Drift）：{b.get('signature', '')}",
+        })
+    for w in warnings:
+        if "Scope Drift" not in w:
+            findings.append({"severity": "INFO", "category": "advisory", "message": w})
+    if syntax_status == "UNSUPPORTED":
+        findings.append({
+            "severity": "UNSUPPORTED",
+            "category": "syntax",
+            "message": f"当前仅支持 Python 语法检查，{filename} 语法未验证",
+        })
+
     return {
         "ok": True,
         "verdict": verdict,
@@ -1055,12 +1077,14 @@ def review_ai_proposal(
         "has_stubbed_locks": has_stubbed_only,
         "constraint_passed": constraint_passed,
         "syntax_ok": syntax_ok,
+        "syntax_status": syntax_status,
         "edit_modified": edit_modified,
         "scope_clean": len(scope_drift_blocks) == 0,
         "lock_details": lock_results,
         "scope_drift_blocks": scope_drift_blocks,
         "violations": violations,
         "warnings": warnings,
+        "findings": findings,
         "auto_restored_locks": auto_restored_locks,
         "final_text": effective_candidate,
         "diff_lines": diff_lines,

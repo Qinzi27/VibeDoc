@@ -108,7 +108,7 @@ def _compute_touched_blocks(prev_text: str, new_text: str, filename: str) -> Lis
 class EditStep:
     step_num: int
     timestamp: float
-    source: str  # "external_ai" | "human_restore_lock" | "human_revert"
+    source: str  # "external_unknown" | "human_restore_lock" | "human_revert"
     content: str
     content_hash: str
     verdict: str
@@ -117,13 +117,22 @@ class EditStep:
     touched_blocks: List[Dict[str, Any]]
     violations_count: int
     warnings_count: int
+    actor_confirmed: bool = False
+    write_prevented: bool = False
 
     def to_public_dict(self, include_diff: bool = True) -> Dict[str, Any]:
+        is_ext = self.source in ("external_unknown", "external_ai")
         out: Dict[str, Any] = {
             "step_num": self.step_num,
             "timestamp": int(self.timestamp),
             "time_str": _fmt_time(self.timestamp),
             "source": self.source,
+            "actor_identity": "external_unknown" if is_ext else self.source,
+            "actor_confirmed": False if is_ext else True,
+            "actor_label_zh": "外部修改，来源未确认" if is_ext else ("人工恢复保护块" if self.source == "human_restore_lock" else "人工回退"),
+            "actor_label_en": "External change (unconfirmed actor)" if is_ext else self.source,
+            "observation_mode": "post_hoc_disk_observation" if is_ext else "managed_recovery",
+            "write_prevented": False,
             "content_hash": self.content_hash,
             "verdict": self.verdict,
             "step_diff_stats": self.step_diff_stats,
@@ -289,6 +298,11 @@ class CollabWatchManager:
             "timestamp": int(now),
             "time_str": _fmt_time(now),
             "source": source,
+            "actor_identity": "external_unknown" if source in ("external_unknown", "external_ai") else source,
+            "actor_confirmed": False if source in ("external_unknown", "external_ai") else True,
+            "actor_label_zh": "外部修改，来源未确认（事后观测，未阻止落盘）" if source in ("external_unknown", "external_ai") else source,
+            "actor_label_en": "External change, unconfirmed actor (post-hoc observation, not blocked)" if source in ("external_unknown", "external_ai") else source,
+            "write_prevented": False,
             "verdict": review["verdict"],
             "step_added": step_diff_stats["added"],
             "step_removed": step_diff_stats["removed"],
@@ -298,6 +312,21 @@ class CollabWatchManager:
         })
         if len(self._event_feed) > MAX_EVENT_FEED:
             self._event_feed = self._event_feed[:MAX_EVENT_FEED]
+
+        # 事后外部变化同步写入统一审查历史（来源标记为 external_unknown，不伪装成事前审批）
+        if source in ("external_unknown", "external_ai") and self._workspace_dir is not None:
+            try:
+                from core.review_service import get_review_service
+                status_kind = "deleted" if deleted else ("created" if not fstate.existed_at_baseline else "modified")
+                get_review_service(self._workspace_dir).record_external_observation(
+                    rel_path=fstate.rel_path,
+                    before_digest=hashlib.sha256(prev_text.encode("utf-8", errors="replace")).hexdigest(),
+                    after_digest=hashlib.sha256(new_text.encode("utf-8", errors="replace")).hexdigest() if not deleted else "DELETED",
+                    touched_blocks=touched_blocks[:6],
+                    status_kind=status_kind,
+                )
+            except Exception:
+                pass
 
     def poll(
         self,
@@ -349,7 +378,7 @@ class CollabWatchManager:
                         size_bytes=0,
                     )
                     self._files[rel] = fstate
-                    self._record_transition(fstate, new_text, st.st_mtime_ns, st.st_size, source="external_ai")
+                    self._record_transition(fstate, new_text, st.st_mtime_ns, st.st_size, source="external_unknown")
                 else:
                     # 仅当 mtime_ns 或 size 变化（或曾被删除后恢复）时才读盘算哈希
                     if fstate.deleted or st.st_mtime_ns != fstate.mtime_ns or st.st_size != fstate.size_bytes:
@@ -358,21 +387,23 @@ class CollabWatchManager:
                             continue
                         new_hash = _sha16(new_text)
                         if new_hash != fstate.current_hash or fstate.deleted:
-                            self._record_transition(fstate, new_text, st.st_mtime_ns, st.st_size, source="external_ai")
+                            self._record_transition(fstate, new_text, st.st_mtime_ns, st.st_size, source="external_unknown")
                         else:
                             fstate.mtime_ns = st.st_mtime_ns
                             fstate.size_bytes = st.st_size
 
-            # 2. 检测已追踪文件是否被外部 AI 删除
+            # 2. 检测已追踪文件是否被外部程序删除
             for rel, fstate in list(self._files.items()):
                 if rel not in seen_paths and not fstate.deleted:
                     if not (ws / rel).exists():
-                        self._record_transition(fstate, "", 0, 0, source="external_ai", deleted=True)
+                        self._record_transition(fstate, "", 0, 0, source="external_unknown", deleted=True)
 
             return self._build_status_payload(self._focus_file)
 
-    def restore_locks_for_file(self, workspace_dir: Path, rel_path: str) -> Dict[str, Any]:
-        """手术式仅还原被外部 AI 篡改/折叠的 @AI:LOCK 保护块，完整保留其他合法改动。"""
+    def restore_locks_for_file(
+        self, workspace_dir: Path, rel_path: str, expected_current_hash: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """手术式仅还原被外部修改篡改/折叠的 @AI:LOCK 保护块，完整保留其他合法改动。"""
         with self._lock:
             ws = workspace_dir.resolve()
             fstate = self._files.get(rel_path)
@@ -384,6 +415,8 @@ class CollabWatchManager:
                 return {"ok": False, "error": "invalid_target"}
 
             disk_text = target.read_text(encoding="utf-8", errors="replace")
+            if expected_current_hash and _sha16(disk_text) != expected_current_hash:
+                return {"ok": False, "error": "document_conflict", "message": "磁盘文件已再次变化，请刷新后再恢复保护块"}
             restored = review_ai_proposal(
                 fstate.baseline_text, disk_text, filename=rel_path, auto_restore_locks=True
             )
@@ -402,7 +435,9 @@ class CollabWatchManager:
                 "watch": self._build_status_payload(rel_path),
             }
 
-    def revert_file_to_step(self, workspace_dir: Path, rel_path: str, step_num: int = 0) -> Dict[str, Any]:
+    def revert_file_to_step(
+        self, workspace_dir: Path, rel_path: str, step_num: int = 0, expected_current_hash: Optional[str] = None
+    ) -> Dict[str, Any]:
         """将文件精准回退到基线 v0 或编辑轨迹中的任意历史步 vK。"""
         with self._lock:
             ws = workspace_dir.resolve()
@@ -413,6 +448,11 @@ class CollabWatchManager:
             target = (ws / rel_path).resolve()
             if not is_path_within(target, ws):
                 return {"ok": False, "error": "invalid_target"}
+
+            if expected_current_hash and target.is_file():
+                disk_text = target.read_text(encoding="utf-8", errors="replace")
+                if _sha16(disk_text) != expected_current_hash:
+                    return {"ok": False, "error": "document_conflict", "message": "磁盘文件已再次变化，回退已中止，请先比较差异"}
 
             if step_num <= 0:
                 target_text = fstate.baseline_text
@@ -530,6 +570,16 @@ class CollabWatchManager:
             "changed_files": changed_files,
             "event_feed": self._event_feed[:30],
             "focus_detail": focus_detail,
+            "observation_disclaimer_zh": "事后文件观察：仅发现已经落盘的变化，不阻止外部写入，且无法仅凭时间确认修改者身份。",
+            "observation_disclaimer_en": "Post-hoc disk observation: detects written changes only; does not block writes or prove actor identity.",
+            "limits": {
+                "max_watch_files": MAX_WATCH_FILES,
+                "max_watch_file_bytes": MAX_WATCH_FILE_BYTES,
+                "max_steps_per_file": MAX_STEPS_PER_FILE,
+                "max_event_feed": MAX_EVENT_FEED,
+                "write_prevented": False,
+                "persisted_in_review_history": True,
+            },
         }
 
 

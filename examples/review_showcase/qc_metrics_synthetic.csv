@@ -1,0 +1,7 @@
+dataset_id,sample_id,cell_id,n_features,mito_pct
+DEMO,S1,c1,199,5
+DEMO,S1,c2,200,10
+DEMO,S1,c3,500,15
+DEMO,S2,c1,600,8
+DEMO,S2,c2,700,12
+DEMO,S2,c3,900,18

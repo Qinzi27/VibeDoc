@@ -49,3 +49,10 @@ windows/VibeDocLauncher/obj/
 /examples/collab_showcase/*
 !/examples/collab_showcase/README.md
 !/examples/collab_showcase/inference_gateway.py
+!/examples/review_showcase/
+/examples/review_showcase/*
+!/examples/review_showcase/README.md
+!/examples/review_showcase/billing_service.py
+!/examples/review_showcase/qc_config.json
+!/examples/review_showcase/qc_metrics_synthetic.csv
+!/examples/review_showcase/analysis_script.R

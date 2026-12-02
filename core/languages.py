@@ -104,6 +104,16 @@ LANGUAGE_SPECS: List[LanguageSpec] = [
         splitter="none",
         comment_line="#",
     ),
+    LanguageSpec(
+        id="csv",
+        label="CSV Table",
+        tag="CSV",
+        icon="📊",
+        extensions=(".csv",),
+        category="config",
+        splitter="none",
+        comment_line="#",
+    ),
     # ---- 原生内置代码语言 ----
     LanguageSpec(
         id="python",

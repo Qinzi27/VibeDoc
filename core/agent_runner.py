@@ -650,5 +650,15 @@ class AgentRunnerManager:
                 "proposal_text": run["proposal_text"],
                 "proposal_review": run["proposal_review"],
                 "error": run["error"],
+                "is_demo_simulator": run["preset_id"] == "builtin_demo",
+                "not_os_sandbox": True,
+                "control_mode": (
+                    "temp_copy_candidate" if run["mode"] == "sandbox" else "direct_workspace_post_hoc_observation"
+                ),
+                "isolation_notice_zh": (
+                    "临时副本候选模式：可减少误改正式文件，但子进程继承本机用户权限，不构成操作系统级沙盒。"
+                    if run["mode"] == "sandbox"
+                    else "工作区直写与事后观察模式：直接修改磁盘文件，不属于先审后写保证覆盖通道。"
+                ),
             },
         }
