@@ -224,7 +224,7 @@ try {
         if (-not [string]::IsNullOrWhiteSpace($IsccPath)) {
             $IssPath = Join-Path $RootDir "windows\installer.iss"
             Write-Host "==> Building Windows installer with Inno Setup ($IsccPath)..."
-            $ShellDefines = if ($Shell -eq "winui3") { @("/DWinUI3") } else { @() }
+            $ShellDefines = @(if ($Shell -eq "winui3") { "/DWinUI3" })
             & $IsccPath @ShellDefines `
                 "/DAppVersion=$Version" `
                 "/DSourceDir=$StageDir" `
