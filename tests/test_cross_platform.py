@@ -37,9 +37,10 @@ class CrossPlatformRuntimeTests(unittest.TestCase):
         self.assertEqual(plist_data["CFBundleShortVersionString"], version)
         self.assertTrue(plist_data["NSAppTransportSecurity"]["NSAllowsLocalNetworking"])
 
-        csproj_tree = ET.parse(ROOT_DIR / "windows" / "VibeDocLauncher" / "VibeDocLauncher.csproj")
-        csproj_ver = csproj_tree.findtext(".//Version")
-        self.assertEqual(csproj_ver, version)
+        for project in ("VibeDocLauncher", "VibeDocWinUI3"):
+            with self.subTest(project=project):
+                csproj = ROOT_DIR / "windows" / project / f"{project}.csproj"
+                self.assertEqual(ET.parse(csproj).findtext(".//Version"), version)
 
         manifest_tree = ET.parse(ROOT_DIR / "windows" / "VibeDocLauncher" / "app.manifest")
         self.assertIsNotNone(manifest_tree.getroot())
@@ -192,6 +193,10 @@ class CrossPlatformRuntimeTests(unittest.TestCase):
             "macos/BUILD.md",
             "windows/BUILD.md",
             "windows/installer.iss",
+            "windows/VibeDocWinUI3/VibeDocWinUI3.csproj",
+            "windows/VibeDocWinUI3/App.xaml",
+            "windows/VibeDocWinUI3/MainWindow.xaml",
+            "windows/VibeDocWinUI3/SettingsWindow.xaml",
             "windows/VibeDocLauncher/MainForm.cs",
             "windows/VibeDocLauncher/FolderPicker.cs",
             "windows/VibeDocLauncher/JobObject.cs",
