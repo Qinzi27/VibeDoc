@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import csv
 import io
-import math
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -25,7 +25,7 @@ from core.content_adapters import BUILTIN_JSON_SCHEMAS, inspect_raw_bytes, valid
 from core.review_store import canonical_digest, sha256_bytes
 
 CALCULATOR_NAME = "vibedoc_qc_filter"
-CALCULATOR_VERSION = "1.0.1"
+CALCULATOR_VERSION = "1.0.2"
 
 REQUIRED_COLUMNS = ("dataset_id", "sample_id", "cell_id", "n_features", "mito_pct")
 DECLARED_MISSING_TOKENS = ("", "NA", "NaN", "N/A", "NULL", "None")
@@ -117,6 +117,18 @@ def load_qc_metrics_csv(csv_path: Path, rel_path: str = "") -> Dict[str, Any]:
     text = enc["normalized_text"]
     reader = csv.DictReader(io.StringIO(text))
     fieldnames = [f.strip() if isinstance(f, str) else "" for f in (reader.fieldnames or [])]
+    reader.fieldnames = fieldnames
+    duplicate_columns = [name for name, count in Counter(fieldnames).items() if count > 1]
+    if duplicate_columns:
+        return {
+            "ok": False,
+            "error_code": "duplicate_columns",
+            "error": f"CSV 表头包含重复列: {', '.join(duplicate_columns)}",
+            "input_path": rel_path or csv_path.name,
+            "input_digest": input_digest,
+            "records": [],
+            "import_summary": {"columns": fieldnames, "duplicate_columns": duplicate_columns},
+        }
     missing_cols = [c for c in REQUIRED_COLUMNS if c not in fieldnames]
     if missing_cols:
         return {
@@ -133,6 +145,7 @@ def load_qc_metrics_csv(csv_path: Path, rel_path: str = "") -> Dict[str, Any]:
     seen_identities: Dict[IdentityTuple, int] = {}
     duplicate_errors: List[Dict[str, Any]] = []
     invalid_rows: List[Dict[str, Any]] = []
+    has_unit_column = "mito_unit" in fieldnames
     missing_counts = {"n_features": 0, "mito_pct": 0}
     total_rows = 0
 
@@ -188,6 +201,17 @@ def load_qc_metrics_csv(csv_path: Path, rel_path: str = "") -> Dict[str, Any]:
         )
 
         row_invalid = False
+        if has_unit_column:
+            unit = (row.get("mito_unit") or "").strip()
+            if unit != "percent":
+                row_invalid = True
+                invalid_rows.append({
+                    "row": row_idx,
+                    "identity": _identity_dict(ident),
+                    "field": "mito_unit",
+                    "raw_value": unit,
+                    "reason": f"第 {row_idx} 行 mito_unit={unit!r}，当前规则要求单位为 'percent' (0–100)",
+                })
         if nf_state == "invalid":
             row_invalid = True
             invalid_rows.append({
@@ -240,6 +264,7 @@ def load_qc_metrics_csv(csv_path: Path, rel_path: str = "") -> Dict[str, Any]:
         "invalid_count": len(invalid_rows),
         "invalid_rows": invalid_rows,
         "mito_unit_expected": "percent (0-100)",
+        "mito_unit_source": "declared_column" if has_unit_column else "schema_default",
         "read_only": True,
     }
 
@@ -255,10 +280,11 @@ def load_qc_metrics_csv(csv_path: Path, rel_path: str = "") -> Dict[str, Any]:
         }
 
     if invalid_rows:
+        unit_error = next((e for e in invalid_rows if e["field"] == "mito_unit"), None)
         return {
             "ok": False,
-            "error_code": "invalid_input_values",
-            "error": f"输入 CSV 存在 {len(invalid_rows)} 处非法数值：{invalid_rows[0]['reason']}",
+            "error_code": "input_unit_mismatch" if unit_error else "invalid_input_values",
+            "error": (unit_error or invalid_rows[0])["reason"],
             "input_path": rel_path or csv_path.name,
             "input_digest": input_digest,
             "records": [],
@@ -285,7 +311,9 @@ def _format_dec(val: Optional[Decimal]) -> Any:
         return None
     if val == val.to_integral_value():
         return int(val)
-    return float(val)
+    number = float(val)
+    # Preserve the exact threshold-side value when a JSON float would round it away.
+    return number if Decimal(str(number)) == val else str(val)
 
 
 def evaluate_single_config(records: List[Dict[str, Any]], config: Dict[str, Any]) -> Dict[str, Any]:
@@ -460,6 +488,9 @@ def compute_qc_preview(
                 "input_path": cand_load["input_path"],
                 "input_digest": cand_load["input_digest"],
                 "import_summary": cand_load["import_summary"],
+                "baseline_input_path": base_load["input_path"],
+                "baseline_input_digest": base_load["input_digest"],
+                "baseline_import_summary": base_load["import_summary"],
                 "is_synthetic_fixture": is_synthetic_fixture,
             }
     else:
@@ -530,7 +561,7 @@ def compute_qc_preview(
             transition = "newly_retained"
         else:
             transition = "always_excluded"
-        per_record.append({
+        record = {
             "identity": _identity_dict(ident),
             "n_features": cd["n_features"],
             "n_features_missing": cd["n_features_missing"],
@@ -541,7 +572,12 @@ def compute_qc_preview(
             "candidate_passed": cd["passed"],
             "candidate_reasons": cd["exclusion_reasons"],
             "transition": transition,
-        })
+        }
+        if bd["n_features"] != cd["n_features"] or bd["mito_pct"] != cd["mito_pct"]:
+            record["baseline_metrics"] = {
+                key: bd[key] for key in ("n_features", "n_features_missing", "mito_pct", "mito_pct_missing")
+            }
+        per_record.append(record)
 
     # 按样本精确统计
     samples = sorted({ident[1] for ident in common_universe})

@@ -23,11 +23,11 @@ import difflib
 import io
 import json
 import re
-import subprocess
 import tokenize
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from core.candidate_tests import run_candidate_tests
 from core.collab import (
     _build_annotated_diff,
     _extract_block_id,
@@ -734,6 +734,8 @@ def run_source_checks(
     change_groups: List[Dict[str, Any]],
     workspace_dir: Optional[Path] = None,
     run_tests: bool = False,
+    candidate_bytes: Optional[bytes] = None,
+    omit_paths: Tuple[Path, ...] = (),
 ) -> List[Dict[str, Any]]:
     """对源码候选执行逐项结构化检查，严格区分 PASS / FAIL / NOT_RUN / UNSUPPORTED / NOT_APPLICABLE / ERROR。"""
     checks: List[Dict[str, Any]] = []
@@ -1163,96 +1165,15 @@ def run_source_checks(
         "exit_code": 0,
     })
 
-    # 10. 项目测试检查（未运行时显式为 NOT_RUN，不冒充 PASS！A09）
-    test_cmd = policy.get("test_command")
-    require_tests = bool(policy.get("require_tests", False))
-    if run_tests and isinstance(test_cmd, list) and test_cmd and workspace_dir is not None:
-        try:
-            proc = subprocess.run(
-                [str(x) for x in test_cmd],
-                cwd=str(workspace_dir),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=int(policy.get("test_timeout_sec", 60)),
-            )
-            out_txt = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-4000:]
-            passed_t = proc.returncode == 0
-            checks.append({
-                "checker_id": "project_tests",
-                "checker_version": ADAPTER_VERSION,
-                "category": "tests",
-                "status": "PASS" if passed_t else "FAIL",
-                "handling": "ALLOWED" if passed_t else ("BLOCKED" if require_tests else "NEEDS_REVIEW"),
-                "waivable": not require_tests,
-                "scope_desc": " ".join(str(x) for x in test_cmd),
-                "checked_digest": candidate_digest,
-                "summary_zh": "项目测试命令执行通过" if passed_t else f"项目测试失败 (exit={proc.returncode})",
-                "summary_en": "Project tests passed" if passed_t else f"Project tests failed (exit={proc.returncode})",
-                "details": {"command": test_cmd, "returncode": proc.returncode},
-                "output_text": out_txt,
-                "exit_code": proc.returncode,
-            })
-        except subprocess.TimeoutExpired:
-            checks.append({
-                "checker_id": "project_tests",
-                "checker_version": ADAPTER_VERSION,
-                "category": "tests",
-                "status": "ERROR",
-                "handling": "BLOCKED" if require_tests else "NEEDS_REVIEW",
-                "waivable": not require_tests,
-                "scope_desc": " ".join(str(x) for x in test_cmd),
-                "checked_digest": candidate_digest,
-                "summary_zh": "检查错误：项目测试命令执行超时",
-                "summary_en": "Check error: project test command timed out",
-                "details": {"command": test_cmd, "error": "timeout"},
-                "output_text": "TimeoutExpired",
-                "exit_code": None,
-            })
-        except OSError as err:
-            checks.append({
-                "checker_id": "project_tests",
-                "checker_version": ADAPTER_VERSION,
-                "category": "tests",
-                "status": "ERROR",
-                "handling": "BLOCKED" if require_tests else "NEEDS_REVIEW",
-                "waivable": not require_tests,
-                "scope_desc": " ".join(str(x) for x in test_cmd),
-                "checked_digest": candidate_digest,
-                "summary_zh": f"检查错误：无法启动测试命令 ({err})",
-                "summary_en": f"Check error: failed to launch test command ({err})",
-                "details": {"command": test_cmd, "error": str(err)},
-                "output_text": str(err),
-                "exit_code": None,
-            })
-    else:
-        reason_zh = (
-            "未运行：已配置测试命令但尚未在本次修订上执行"
-            if isinstance(test_cmd, list) and test_cmd
-            else "未运行：当前项目策略未配置自动测试命令"
-        )
-        reason_en = (
-            "Not run: configured test command has not been executed on this revision"
-            if isinstance(test_cmd, list) and test_cmd
-            else "Not run: no project test command configured"
-        )
-        checks.append({
-            "checker_id": "project_tests",
-            "checker_version": ADAPTER_VERSION,
-            "category": "tests",
-            "status": "NOT_RUN",
-            "handling": "BLOCKED" if require_tests else "INFO",
-            "waivable": True,
-            "scope_desc": "项目测试套件",
-            "checked_digest": candidate_digest,
-            "summary_zh": reason_zh,
-            "summary_en": reason_en,
-            "details": {"configured_command": test_cmd or [], "require_tests": require_tests},
-            "output_text": "",
-            "exit_code": None,
-        })
-
+    checks.append(run_candidate_tests(
+        workspace_dir=workspace_dir,
+        filename=filename,
+        candidate_bytes=candidate_bytes,
+        candidate_digest=candidate_digest,
+        policy=policy,
+        run_tests=run_tests,
+        omit_paths=omit_paths,
+    ))
     return checks
 
 

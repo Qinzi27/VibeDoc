@@ -32,6 +32,16 @@
 | **JSON 参数 (`.json`)** | 嵌套字段级差异（数组整体对比） | 严格解析：拒绝任意层级重复键（给 JSON 路径）与 `NaN`/`Infinity` | 内置 `qc_filter_v1` Schema（`bool` 不得冒充数字、范围、枚举、禁未知字段）+ 可选确定性 QC 预览 | 未改动字段值与缩进格式保持一致 |
 | **其他源码（如 `.R` / `.js` / `.ts`）** | 行级统一差异 + 块边界映射 | 明确标记 `UNSUPPORTED`（绝不伪装成 `PASS`） | 基于现有通用解析器的 `@AI:LOCK` / `@AI:EDIT` 边界检查 | 需人工确认不支持的语法检查项 |
 
+### 2.1 在候选稿上运行项目测试（Project tests）
+
+在源码提案的「概览」展开 **配置项目测试命令 / Configure project test command**，填入命令与参数的 JSON 数组，例如 `["python3","-m","unittest","discover","-s","tests"]`，然后点击「保存命令」。留空后保存可清除配置。通过 API 设置同一项时，发送 `POST /api/review/proposals/policy`，请求体为 `{"proposal_id":"你的提案 ID","policy_patch":{"test_command":["python3","-m","unittest","discover","-s","tests"]}}`。测试命令中的项目路径应相对项目根目录，使同包导入、测试夹具与被测模块都来自同一份副本。
+
+在「变更审查」中点击 **运行项目测试 / Run project tests**。也可发送 `POST /api/review/proposals/check`，请求体为 `{"proposal_id":"你的提案 ID","run_tests":true}`。VibeDoc 将工作区文件复制到临时目录，在目标路径写入候选快照的原始字节，然后从副本根目录执行命令。回执中的 `details.tested_candidate_digest` 可与修订的 `candidate_digest` 核对，`details.input_tree_digest` 标识本次使用的项目输入。测试退出码为零表示通过，非零表示失败。超时、无法启动、复制失败或检测到原始输入在运行期间改变，均记为 `ERROR`。未执行项目测试的修订显示 `NOT_RUN`。
+
+测试输入使用普通文件和目录，会跳过 `.git`、`.venv`、Python 字节码、常见缓存和当前审查存储目录。遇到纳入复制范围的符号链接时，检查会报错。临时目录隔开测试产生的相对路径写入，测试进程仍拥有当前用户的系统权限。请仅在信任项目测试代码、候选稿及配置命令时运行，并为需要系统级隔离的代码另行准备运行环境。
+
+同一修订与策略下，**运行静态检查 / Run static checks** 会保留已有的候选测试回执。批准和应用前，VibeDoc 会重新核对项目输入摘要。若依赖、测试脚本或其他纳入快照的文件发生变化，原回执显示 `STALE`。v0.7.0 已执行的项目测试记录也会显示 `STALE`。要继续批准或应用这类提案，需要在当前候选稿上重新运行项目测试，并根据新证据作出决定。
+
 ---
 
 ## 3. 旧写回入口迁移与人工编辑保护
@@ -60,10 +70,11 @@
 
 ---
 
-## 5. 内置示例与合成 QC 夹具
+## 5. 公开 PBMC3K 案例与合成 QC 夹具
 
-位于 `examples/review_showcase/`（可直接在「变更审查」→「+ 新建提案」→「内置验收示例 / 合成 QC」一键载入）：
+位于 `examples/review_showcase/`（可直接在「变更审查」→「+ 新建提案」→「公开数据与内置示例」一键载入）：
 
+- **PBMC3K** 使用 10x 健康供体单细胞指标。点击「审查 QC 阈值」，可按变化方向查看完整 barcode、指标值和原因，并在「导出完整变化清单」下载或复制 CSV。对随附的两套规则，`VERIFIED` 表示 VibeDoc 已把每个细胞的去留与独立 R 参考表核对。修改阈值后，VibeDoc 继续计算当前条件下的结果，并显示参考表的适用范围。百分比列声明为 `fraction` 时会阻止预览。旧五列 CSV 的百分比假设列在导入摘要中。[数据来源、算法和 R 复算步骤](../examples/review_showcase/pbmc3k/README.md)
 - `examples/review_showcase/billing_service.py`：含 `@AI:LOCK`、`@AI:EDIT`、`@AI:CONSTRAINT`、`@AI:CONTEXT`、`@AI:SKIP` 与未授权辅助函数，演示合规提案与越界+LOCK 混合拦截/部分接受。
 - `examples/review_showcase/qc_config.json` & `qc_metrics_synthetic.csv`：6 行合成 QC 指标（固定三元组 `(dataset_id, sample_id, cell_id)` 标识与闭区间 `n_features >= min_features` 且 `mito_pct <= max_mito_pct`）：
   - **合成候选 1**（`max_mito_pct: 15 → 10`）：基线 4 → 候选 2，新排除 `DEMO/S1/c3`、`DEMO/S2/c2`，原始 CSV 只读不改。
@@ -84,3 +95,5 @@ python3 -m unittest discover -s tests -v
 # 仅运行统一变更审查测试集
 python3 -m unittest tests/test_change_review.py -v
 ```
+
+命令行也可以导入候选稿、读取审查详情、查看门禁结果和导出证据。用法见 [Review CLI](REVIEW_CLI.md)。

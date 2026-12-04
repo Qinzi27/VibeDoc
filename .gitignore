@@ -56,3 +56,10 @@ windows/VibeDocLauncher/obj/
 !/examples/review_showcase/qc_config.json
 !/examples/review_showcase/qc_metrics_synthetic.csv
 !/examples/review_showcase/analysis_script.R
+!/examples/review_showcase/pbmc3k/
+/examples/review_showcase/pbmc3k/*
+!/examples/review_showcase/pbmc3k/README.md
+!/examples/review_showcase/pbmc3k/qc_config.json
+!/examples/review_showcase/pbmc3k/qc_metrics.csv
+!/examples/review_showcase/pbmc3k/reference_membership.csv
+!/examples/review_showcase/pbmc3k/reproduce.R

@@ -149,6 +149,11 @@
         }
         break;
       }
+      case "file:import-protocol":
+        if (window.VibeProtocolImport && window.VibeProtocolImport.open) {
+          window.VibeProtocolImport.open();
+        }
+        break;
       case "file:save":
         triggerSave();
         break;
@@ -332,6 +337,8 @@
           { id: "file:new", label: txt("新建文档", "New Document"), kbd: `${m}N` },
           { id: "file:open-folder", label: txt("打开项目文件夹…", "Open Folder…"), kbd: `${m}O` },
           { id: "file:paste-path", label: txt("输入 / 粘贴项目路径", "Open Path…") },
+          { type: "sep" },
+          { id: "file:import-protocol", label: txt("一键导入 @AI 协作规范…", "Import @AI:* Protocol Rules…") },
           { type: "sep" },
           { id: "file:save", label: txt("保存当前修改", "Save"), kbd: `${m}S` },
           { id: "file:reload-doc", label: txt("重新加载当前文档", "Revert / Reload Document") },
@@ -1061,6 +1068,14 @@
     }
 
     function open(tab, opts) {
+      const nativeBridge = window.VibeNativeShellBridge || window.VibeSwiftUIBridge;
+      if (nativeBridge && nativeBridge.isActive && nativeBridge.isActive()) {
+        if (opts && opts.checkUpdates && window.VibeUpdater && window.VibeUpdater.checkNow) {
+          window.VibeUpdater.checkNow({ force: true, async: true });
+        }
+        nativeBridge.openNativeSettings(tab || activeTab || "general");
+        return;
+      }
       const modal = document.getElementById("settings-modal");
       if (!modal) return;
       if (tab && TAB_META[tab]) activeTab = tab;

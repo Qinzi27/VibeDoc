@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -330,6 +330,10 @@ CREATE INDEX IF NOT EXISTS idx_history_ws_created
 CREATE INDEX IF NOT EXISTS idx_history_target
     ON history_events(workspace_key, target_path, created_at DESC);
 """
+
+
+class ReviewStateChanged(ValueError):
+    """A completed check run lost its revision or policy before it could be saved."""
 
 
 class ReviewStore:
@@ -865,10 +869,42 @@ class ReviewStore:
     # -------------------------------------------------------------------------
     # CheckResults
     # -------------------------------------------------------------------------
-    def replace_check_results(self, proposal_id: str, revision: int, checks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def replace_check_results(
+        self, proposal_id: str, revision: int, checks: List[Dict[str, Any]],
+        *, checked_revision: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
         ts = now_ts()
         saved: List[Dict[str, Any]] = []
         with self._connect() as conn:
+            if checked_revision is not None:
+                # Publish results and their approval binding together, only if the
+                # original revision, policy and evidence are still current.
+                state = checked_revision
+                updated = conn.execute(
+                    """
+                    UPDATE proposals SET updated_at = ?,
+                        status = CASE WHEN status = 'draft' THEN 'reviewed' ELSE status END
+                    WHERE proposal_id = ? AND workspace_key = ? AND current_revision = ? AND policy_id = ?
+                        AND EXISTS (SELECT 1 FROM proposal_revisions
+                                    WHERE proposal_id = ? AND revision = ? AND binding_digest = ?)
+                    """,
+                    (ts, proposal_id, self.workspace_key, revision, state["policy_id"],
+                     proposal_id, revision, state["previous_binding"]),
+                )
+                if updated.rowcount != 1:
+                    raise ReviewStateChanged("Proposal revision, policy or check results changed")
+                conn.execute(
+                    """
+                    UPDATE proposal_revisions SET policy_id = ?, policy_digest = ?, selected_groups_json = ?,
+                        change_groups_json = ?, diff_payload_json = ?, required_evidence_ids_json = ?,
+                        required_evidence_digest = ?, checker_versions_json = ?, binding_digest = ?
+                    WHERE proposal_id = ? AND revision = ?
+                    """,
+                    (state["policy_id"], state["policy_digest"], canonical_json(state["selected_groups"]),
+                     canonical_json(state["change_groups"]), canonical_json(state["diff_payload"]),
+                     canonical_json(state["required_evidence_ids"]), state["required_evidence_digest"],
+                     canonical_json(state["checker_versions"]), state["binding_digest"], proposal_id, revision),
+                )
             conn.execute(
                 "DELETE FROM check_results WHERE proposal_id = ? AND revision = ?",
                 (proposal_id, revision),
@@ -892,7 +928,7 @@ class ReviewStore:
                     "details": chk.get("details") if isinstance(chk.get("details"), dict) else {},
                     "output_text": str(chk.get("output_text", "")),
                     "exit_code": chk.get("exit_code"),
-                    "created_at": ts,
+                    "created_at": chk.get("created_at", ts),
                 }
                 conn.execute(
                     """
@@ -919,10 +955,12 @@ class ReviewStore:
                         canonical_json(rec["details"]),
                         rec["output_text"],
                         rec["exit_code"],
-                        ts,
+                        rec["created_at"],
                     ),
                 )
                 saved.append(rec)
+            if checked_revision is not None:
+                self.append_history_event(connection=conn, **checked_revision["history_event"])
             conn.commit()
         return saved
 
@@ -1463,10 +1501,11 @@ class ReviewStore:
         summary_zh: str = "",
         summary_en: str = "",
         payload: Optional[Dict[str, Any]] = None,
+        connection: Optional[sqlite3.Connection] = None,
     ) -> Dict[str, Any]:
         eid = f"evt_{uuid.uuid4().hex[:14]}"
         ts = now_ts()
-        with self._connect() as conn:
+        with (self._connect() if connection is None else nullcontext(connection)) as conn:
             conn.execute(
                 """
                 INSERT INTO history_events(
@@ -1491,7 +1530,8 @@ class ReviewStore:
                     ts,
                 ),
             )
-            conn.commit()
+            if connection is None:
+                conn.commit()
         return {
             "event_id": eid,
             "workspace_key": self.workspace_key,

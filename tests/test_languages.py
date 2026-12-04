@@ -795,6 +795,141 @@ clean <- function(df) { nrow(df) }
             self.assertNotIn("\x00", joined, f"Leaked placeholder in {res['filename']}")
             self.assertTrue(len(joined.strip()) > 0)
 
+    def test_commonjs_cjs_readability_splitting_exports_and_deps(self):
+        """验收 CommonJS (.cjs) 专属语言识别、多行 require、exports/module.exports 分块、流程图导出/依赖边及前端渲染。"""
+        from core.workspace_collab import scan_workspace_collab_index
+
+        cjs_source = """#!/usr/bin/env node
+'use strict';
+
+/**
+ * Payment & Webhook CommonJS Worker
+ */
+const fs = require('node:fs');
+const path = require('path');
+const {
+  readConfig,
+  validateToken,
+} = require('./config.cjs');
+const logger = require('./utils').createLogger('worker');
+require('./bootstrap.cjs');
+
+// Format billing receipt
+const formatReceipt = function (orderId, total) {
+  return `${orderId}:${total}`;
+};
+
+// Parse incoming webhook payload
+exports.parsePayload = async (raw) => {
+  const cfg = readConfig();
+  return formatReceipt(raw.id, cfg.rate);
+};
+
+// @AI:LOCK
+module.exports.verifyWebhook = function verifyWebhook(req) {
+  return validateToken(req.headers.token);
+};
+// @AI:END
+
+async function runWorker(input) {
+  if (!module.exports.verifyWebhook(input)) {
+    return null;
+  }
+  return exports.parsePayload(input);
+}
+
+if (require.main === module) {
+  runWorker({ id: 'ord_1', headers: { token: 'ok' } });
+}
+
+module.exports = {
+  runWorker,
+  formatReceipt,
+  parsePayload: exports.parsePayload,
+};
+"""
+        spec = get_language_by_filename("worker.cjs")
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec.id, "commonjs")
+        self.assertEqual(spec.tag, "CJS")
+
+        parsed = parse_document(cjs_source, filename="worker.cjs")
+        segs = parsed["segments"]
+        self.assertEqual(parsed["counts"]["LOCK"], 1)
+        # 应拆分为 Header + formatReceipt + parsePayload + verifyWebhook(LOCK) + runWorker + CLI Entry + module.exports
+        self.assertGreaterEqual(len(segs), 7)
+
+        header_seg = segs[0]
+        self.assertEqual(header_seg["start_line"], 1)
+        self.assertIn("require('./config.cjs')", header_seg["raw_text"])
+        self.assertIn("require('./bootstrap.cjs')", header_seg["raw_text"])
+
+        sigs = [s["signature"] for s in segs]
+        self.assertTrue(any("CLI Entry" in s for s in sigs), f"Missing CLI Entry signature in {sigs}")
+        self.assertTrue(
+            any("module.exports" in s and "runWorker" in s and "formatReceipt" in s for s in sigs),
+            f"Missing summarized module.exports signature in {sigs}",
+        )
+
+        # 流程图应包含 require 相对依赖边、函数调用边及 module.exports 导出边
+        call_labels = {e["label"] for e in parsed["flowchart"]["edges"] if e["kind"] == "call"}
+        self.assertIn("require ./config.cjs", call_labels)
+        self.assertIn("require ./bootstrap.cjs", call_labels)
+        self.assertIn("调用 formatReceipt()", call_labels)
+        self.assertIn("调用 verifyWebhook()", call_labels)
+        self.assertIn("调用 parsePayload()", call_labels)
+        self.assertIn("导出 runWorker", call_labels)
+        self.assertIn("导出 formatReceipt", call_labels)
+
+        # 前端渲染验证：COMMONJS + NODE CLI + USE STRICT + 内置/本地 require 胶囊 + CLI ENTRY + EXPORT 接口胶囊
+        res = _run_frontend_renderer_check([
+            {"filename": "worker.cjs", "segments": segs, "flowchart": parsed["flowchart"]}
+        ])[0]
+        self.assertEqual(res["meta"]["id"], "commonjs")
+        self.assertEqual(res["meta"]["tag"], "CJS")
+        html = "\n".join(res["rendered"])
+        self.assertNotIn("<span <span", html)
+        self.assertNotIn("\x00", html)
+        self.assertIn("COMMONJS", html)
+        self.assertIn("NODE CLI", html)
+        self.assertIn("USE STRICT", html)
+        self.assertIn("cjs-req-builtin", html)
+        self.assertIn('data-vibe-href="./config.cjs"', html)
+        self.assertIn("CLI ENTRY", html)
+        self.assertIn("cjs-exports-row", html)
+        self.assertIn("cjs-export-pill", html)
+        self.assertIn("flow-node-cjs", res["flowchartHtml"])
+
+        # 无损写回验证
+        target_seg = next(s for s in segs if "formatReceipt = function" in s["raw_text"])
+        edited = update_segment_in_document(
+            cjs_source,
+            target_seg["start_line"],
+            target_seg["end_line"],
+            target_seg["raw_text"].replace("${orderId}:${total}", "${orderId}#${total}"),
+        )
+        self.assertIn("${orderId}#${total}", edited)
+        self.assertIn("require('./config.cjs')", edited)
+        self.assertIn("module.exports = {", edited)
+
+        # 工作区跨文件 CommonJS 无后缀解析（./config -> config.cjs, ./utils -> utils/index.cjs, ./meta -> meta.json）
+        with tempfile.TemporaryDirectory(prefix="vibedoc-cjs-ws-") as tmp:
+            ws = Path(tmp)
+            (ws / "utils").mkdir()
+            (ws / "worker.cjs").write_text(
+                "const cfg = require('./config');\nconst util = require('./utils');\nconst meta = require('./meta');\n",
+                encoding="utf-8",
+            )
+            (ws / "config.cjs").write_text("module.exports = { rate: 1 };\n", encoding="utf-8")
+            (ws / "utils" / "index.cjs").write_text("exports.createLogger = () => console;\n", encoding="utf-8")
+            (ws / "meta.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+            files = scan_workspace_files(ws, ws / "__non_root__")
+            idx = scan_workspace_collab_index(ws, files)
+            targets = {e["to"] for e in idx["edges"] if e["from"] == "worker.cjs"}
+            self.assertIn("config.cjs", targets)
+            self.assertIn("utils/index.cjs", targets)
+            self.assertIn("meta.json", targets)
+
 
 if __name__ == "__main__":
     unittest.main()

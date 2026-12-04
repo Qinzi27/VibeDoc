@@ -1445,19 +1445,24 @@ body {
 }
 
 /* ============================================================================
-   JavaScript (.js / .mjs / .cjs) 专属头文件卡片与语法高亮
+   JavaScript (.js / .mjs) 与 CommonJS (.cjs) 专属头文件卡片、导出胶囊与语法高亮
    ============================================================================ */
-.js-header-card {
+.js-header-card,
+.cjs-header-card,
+.cjs-module-card {
   border-left-color: var(--lang-js);
 }
 
-.ai-badge-js {
+.ai-badge-js,
+.ai-badge-cjs,
+.cjs-badge-mod {
   background: color-mix(in srgb, var(--lang-js) 15%, transparent);
   color: var(--lang-js);
   border: 1px solid color-mix(in srgb, var(--lang-js) 32%, transparent);
 }
 
-.flow-node-js {
+.flow-node-js,
+.flow-node-cjs {
   border-left-color: var(--lang-js);
   background: var(--bg-surface);
 }

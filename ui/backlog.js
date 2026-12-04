@@ -381,7 +381,16 @@ window.VibeBacklog = (function () {
       `确定清理当前文件夹下的 ${state.summary.done} 条已完成事项吗？`,
       `Clear ${state.summary.done} completed items for this folder?`
     );
-    if (!window.confirm(msg)) return;
+    const confirmed =
+      window.VibeDialog && window.VibeDialog.confirm
+        ? await window.VibeDialog.confirm({
+            title: txt("清理已完成事项", "Clear Completed Items"),
+            message: msg,
+            confirmLabel: txt("确认清理", "Clear"),
+            tone: "danger",
+          })
+        : window.confirm(msg);
+    if (!confirmed) return;
     state.saving = true;
     try {
       const res = await fetch("/api/backlog/clear_done", {

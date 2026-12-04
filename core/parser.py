@@ -86,6 +86,9 @@ SIGNATURE_RE = re.compile(
     r"(?:export\s+(?:default\s+)?)?(?:declare\s+)?type\s+[a-zA-Z_$]\w*(?:<[^>]*>)?\s*=.*|"
     r"(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:const\s+)?enum\s+[a-zA-Z_$]\w*.*|"
     r"(?:export\s+)?(?:const|let|var)\s+[a-zA-Z_$]\w*(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\(.*?\)|[a-zA-Z_$]\w*)(?:\s*:\s*[^=]+)?\s*=>.*|"
+    r"(?:export\s+)?(?:const|let|var)\s+[a-zA-Z_$]\w*(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s+)?function\b.*|"
+    r"(?:module\.)?exports\.[a-zA-Z_$]\w*\s*=\s*(?:async\s+)?(?:function\b|class\b|\([^)]*\)\s*=>|[a-zA-Z_$]\w*\s*=>).*|"
+    r"module\.exports\s*=\s*(?:async\s+)?(?:function\b|class\b|\{).*|"
     r"function\s+[a-zA-Z_][a-zA-Z0-9_-]*\s*(?:\(\s*\))?\s*\{|"
     r"[a-zA-Z_][a-zA-Z0-9_-]*\s*\(\s*\)\s*\{|"
     r"(?:(?:public|private|fileprivate|internal|open|final|indirect|nonisolated|static|class|override|mutating|nonmutating|convenience|required|async)\s+)*func\s+(?:\([^)]*\)\s*)?[a-zA-Z_]\w*.*|"
@@ -888,9 +891,9 @@ def _split_python_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]
 
 def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
     """
-    将未加 @AI:* 注释的 JS/TS/TSX/JSX/ESM 文件自动拆分为：
-    1. 顶部 Header 模块 (文件头注释 + 多行 import / import type / require 块)
-    2. 顶层函数、React 组件、类、interface / type / enum、export 导出块与独立逻辑模块
+    将未加 @AI:* 注释的 JS/CJS/TS/TSX/JSX/ESM 文件自动拆分为：
+    1. 顶部 Header 模块 (文件头注释 + 单行/多行 import / import type / require 块)
+    2. 顶层函数、React 组件、类、interface / type / enum、CommonJS exports / module.exports 导出块与 CLI 入口段
     """
     js_top_decl_re = re.compile(
         r"^(?:"
@@ -901,9 +904,29 @@ def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
         r"(?:declare\s+)?type\s+[a-zA-Z_$]\w*(?:<[^>]*>)?\s*=|"
         r"(?:declare\s+)?(?:const\s+)?enum\b|"
         r"(?:declare\s+)?namespace\b|"
-        r"module\.exports\b"
+        r"(?:const|let|var)\s+[a-zA-Z_$]\w*\s*=\s*(?:async\s+)?function\b|"
+        r"module\.exports\b|"
+        r"exports\.[a-zA-Z_$]\w*\s*=|"
+        r"Object\.defineProperty\s*\(\s*(?:module\.)?exports\b|"
+        r"if\s*\(\s*require\.main\s*===\s*module\s*\)"
         r")"
     )
+
+    def _find_multiline_require_end(lines_list: List[str], start_idx: int) -> Optional[int]:
+        """探测多行解构 require（如 const {\n  a,\n  b\n} = require('./x');）的结束行索引。"""
+        first = lines_list[start_idx].strip()
+        if not re.match(r"^(?:const|let|var)\s*\{", first):
+            return None
+        if re.search(r"=\s*require(?:\.resolve)?\s*\(", first):
+            return start_idx
+        limit = min(len(lines_list), start_idx + 28)
+        for probe in range(start_idx + 1, limit):
+            ps = lines_list[probe].strip()
+            if re.search(r"\}\s*=\s*require(?:\.resolve)?\s*\(", ps):
+                return probe
+            if ps.endswith(";") and "require" not in ps:
+                return None
+        return None
 
     result: List[ParsedSegment] = []
     for seg in segments:
@@ -982,13 +1005,18 @@ def _split_js_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
                         in_block_comment = True
                     i += 1
                     continue
-                if re.match(r"^(?:import\b|(?:const|let|var)\s+.+?=\s*require\()", s):
+                if re.match(r"^(?:import\b|(?:const|let|var)\s+.+?=\s*require(?:\.resolve)?\(|require\s*\(\s*['\"])", s):
                     header_end = i
                     if s.startswith("import") and "{" in s and "}" not in s:
                         in_multiline_import = True
                     elif re.match(r"^import\s+(?:type\s+)?\{", s) and not re.search(r"\bfrom\s+['\"]", s):
                         in_multiline_import = True
                     i += 1
+                    continue
+                ml_req_end = _find_multiline_require_end(lines, i)
+                if ml_req_end is not None:
+                    header_end = ml_req_end
+                    i = ml_req_end + 1
                     continue
                 break
 
@@ -2158,6 +2186,96 @@ def _split_txt_segments(segments: List[ParsedSegment]) -> List[ParsedSegment]:
     return result
 
 
+def _extract_cjs_exports(raw_text: str) -> List[str]:
+    """从 CommonJS 片段中提取对外导出的符号名列表（支持 module.exports = {...} / exports.foo = ... / module.exports = fn）。"""
+    names: List[str] = []
+    seen: set = set()
+
+    def _add(name: str) -> None:
+        cleaned = (name or "").strip()
+        if cleaned and cleaned not in seen and cleaned not in ("default", "function", "class", "async"):
+            seen.add(cleaned)
+            names.append(cleaned)
+
+    # 1. module.exports.foo = ... / exports.foo = ...
+    for m in re.finditer(r"(?m)^\s*(?:module\.)?exports\.([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=", raw_text):
+        _add(m.group(1))
+
+    # 2. module.exports = { ... } 顶层键值提取（仅追踪对象第一层深度）
+    obj_m = re.search(r"(?m)^\s*module\.exports\s*=\s*\{", raw_text)
+    if obj_m:
+        body = raw_text[obj_m.end():]
+        depth = 1
+        top_chars: List[str] = []
+        in_str: Optional[str] = None
+        escaped = False
+        idx = 0
+        blen = len(body)
+        while idx < blen and depth > 0:
+            ch = body[idx]
+            nxt = body[idx + 1] if idx + 1 < blen else ""
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == in_str:
+                    in_str = None
+                idx += 1
+                continue
+            if ch == "/" and nxt == "/":
+                while idx < blen and body[idx] != "\n":
+                    idx += 1
+                continue
+            if ch == "/" and nxt == "*":
+                idx += 2
+                while idx + 1 < blen and not (body[idx] == "*" and body[idx + 1] == "/"):
+                    idx += 1
+                idx += 2
+                continue
+            if ch in ("'", '"', "`"):
+                in_str = ch
+                idx += 1
+                continue
+            if ch == "{":
+                depth += 1
+                idx += 1
+                continue
+            if ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+                idx += 1
+                continue
+            if depth == 1:
+                top_chars.append(ch)
+            idx += 1
+
+        top_level = "".join(top_chars)
+        for entry in top_level.split(","):
+            item = entry.strip()
+            if not item or item.startswith("..."):
+                continue
+            key_m = re.match(r"^(?:async\s+)?(?:get\s+|set\s+)?['\"]?([a-zA-Z_$][a-zA-Z0-9_$]*)['\"]?\s*(?::|\(|$)", item)
+            if key_m:
+                _add(key_m.group(1))
+
+    # 3. module.exports = class Foo / function bar / singleIdentifier
+    if not names:
+        single_m = re.search(
+            r"(?m)^\s*module\.exports\s*=\s*(?:async\s+)?(?:class|function)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)",
+            raw_text,
+        )
+        if single_m:
+            _add(single_m.group(1))
+        else:
+            id_m = re.search(r"(?m)^\s*module\.exports\s*=\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*;?\s*$", raw_text)
+            if id_m:
+                _add(id_m.group(1))
+
+    return names
+
+
 def _enrich_text_segment_meta(seg: ParsedSegment, filename: str) -> None:
     """为普通模块段落 (kind == 'text') 提取标题签名、说明摘要与 SHA-256 指纹，供快速编辑弹窗与卡片使用"""
     seg.block_hash = compute_block_hash(seg.raw_text)
@@ -2238,10 +2356,32 @@ def _enrich_text_segment_meta(seg: ParsedSegment, filename: str) -> None:
     extracted = extract_signature_and_purpose(raw_lines or seg.raw_text.splitlines())
     sig = extracted.get("signature") or non_empty[0][:64]
     purpose = extracted.get("purpose_comment") or ""
+
+    if splitter == "js":
+        first_code = next(
+            (l for l in non_empty if not l.startswith(("//", "/*", "*", "#!"))),
+            "",
+        )
+        if re.match(r"^if\s*\(\s*require\.main\s*===\s*module\s*\)", first_code):
+            seg.signature = "CLI Entry · require.main === module"
+            seg.purpose_comment = purpose or "CommonJS 直接执行入口 (require.main === module)"
+            return
+        if re.match(r"^module\.exports\s*=\s*\{", first_code):
+            exported = _extract_cjs_exports(seg.raw_text)
+            if exported:
+                preview = ", ".join(exported[:5]) + ("…" if len(exported) > 5 else "")
+                seg.signature = f"module.exports {{ {preview} }}"
+                seg.purpose_comment = purpose or f"CommonJS 导出接口（共 {len(exported)} 项）"
+                return
+
     if seg.start_line == 1 and lang_spec and lang_spec.category == "code" and not _extract_func_name(sig):
         base_name = filename.split("/")[-1]
         if sig.startswith(('"""', "'''")) and not purpose:
             purpose = sig.strip("\"' ")
+        if splitter == "js" and not purpose:
+            req_cnt = len(re.findall(r"\brequire(?:\.resolve)?\s*\(\s*['\"][^'\"]+['\"]\s*\)", seg.raw_text))
+            if req_cnt > 0:
+                purpose = f"CommonJS 模块头 · {req_cnt} 项 require 依赖"
         sig = f"{base_name} · Header"
     seg.signature = sig
     seg.purpose_comment = purpose
@@ -2603,13 +2743,23 @@ def _extract_func_name(signature: str) -> Optional[str]:
     m_macro = re.search(r"\bmacro_rules!\s+([a-zA-Z_]\w*)", signature)
     if m_macro:
         return m_macro.group(1)
-    # 箭头函数优先匹配（避免参数中含类型关键字干扰）
+    # CommonJS 具名属性导出: exports.foo = ... / module.exports.foo = ...
+    m_cjs_exp = re.match(r"^\s*(?:module\.)?exports\.([a-zA-Z_$]\w*)\s*=", signature)
+    if m_cjs_exp:
+        return m_cjs_exp.group(1)
+    # 箭头函数与函数表达式优先匹配（避免参数中含类型关键字干扰）
     m_arrow = re.search(
         r"\b(?:const|let|var)\s+([a-zA-Z_$]\w*)(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\([^)]*\)|[a-zA-Z_$]\w*)(?:\s*:\s*[^=]+)?\s*=>",
         signature,
     )
     if m_arrow:
         return m_arrow.group(1)
+    m_js_fn_expr = re.search(
+        r"\b(?:const|let|var)\s+([a-zA-Z_$]\w*)(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s+)?function\b",
+        signature,
+    )
+    if m_js_fn_expr:
+        return m_js_fn_expr.group(1)
     # R 函数赋值: name <- function(...) 或 name = function(...)
     m_r = re.match(r"^\s*([a-zA-Z_.][a-zA-Z0-9_.]*)\s*(?:<-|=)\s*function\s*\(", signature)
     if m_r:
@@ -2933,6 +3083,45 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
             if not l.strip().startswith(("#", "//", "--", "/*", "*"))
         ]
         body_to_scan = "\n".join(body_lines_no_comment)
+
+        # CommonJS / JS 本地相对路径 require('./...') 依赖边（点击徽章可直接打开目标文件）
+        if is_js:
+            seen_cjs_reqs: set = set()
+            for req_m in re.finditer(r"\brequire(?:\.resolve)?\s*\(\s*['\"](\.[^'\"]+)['\"]\s*\)", body_to_scan):
+                req_target = req_m.group(1).strip()
+                if req_target and req_target not in seen_cjs_reqs:
+                    seen_cjs_reqs.add(req_target)
+                    edges.append({
+                        "from": from_node_id,
+                        "to": req_target,
+                        "kind": "call",
+                        "label": f"require {req_target}",
+                    })
+
+            # CommonJS module.exports = { ... } 指向文件内部已定义函数的导出边
+            if re.search(r"(?m)^\s*module\.exports\s*=", body_to_scan):
+                exported_syms = _extract_cjs_exports(body_to_scan)
+                for exp_sym in exported_syms:
+                    target_nid = func_map.get(exp_sym)
+                    if target_nid and target_nid != from_node_id:
+                        edges.append({
+                            "from": from_node_id,
+                            "to": target_nid,
+                            "kind": "call",
+                            "label": f"导出 {exp_sym}",
+                        })
+                # 同时识别 `alias: internalFn` / `alias: exports.internalFn` 的值引用
+                for val_m in re.finditer(r":\s*(?:(?:module\.)?exports\.)?([a-zA-Z_$]\w*)\b", body_to_scan):
+                    val_sym = val_m.group(1)
+                    target_nid = func_map.get(val_sym)
+                    if target_nid and target_nid != from_node_id and val_sym not in exported_syms:
+                        edges.append({
+                            "from": from_node_id,
+                            "to": target_nid,
+                            "kind": "call",
+                            "label": f"导出 {val_sym}",
+                        })
+
         own_func = _extract_func_name(seg.signature or "")
         for fname, target_node_id in func_map.items():
             if fname != own_func and target_node_id != from_node_id:

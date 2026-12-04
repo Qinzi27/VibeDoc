@@ -77,7 +77,7 @@ _MAX_INDEX_FILE_BYTES = 300_000
 
 _PY_IMPORT_RE = re.compile(r"^\s*(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.,\s]+))")
 _JS_IMPORT_RE = re.compile(
-    r"""(?:import\s+(?:[^'"]+\s+from\s+)?|export\s+[^'"]+\s+from\s+|require\s*\(\s*)['"]([^'"]+)['"]"""
+    r"""(?:import\s+(?:[^'"]+\s+from\s+)?|export\s+[^'"]+\s+from\s+|require(?:\.resolve)?\s*\(\s*)['"]([^'"]+)['"]"""
 )
 _MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#?\s]+)")
 _INLINE_PATH_RE = re.compile(
@@ -236,9 +236,11 @@ def _resolve_workspace_reference(
             continue
         candidates.append(base)
         if "." not in base.rsplit("/", 1)[-1]:
-            for ext in (".py", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".md", ".txt", ".sh"):
+            for ext in (".py", ".cjs", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".json", ".md", ".txt", ".sh"):
                 candidates.append(base + ext)
+            candidates.append(base + "/index.cjs")
             candidates.append(base + "/index.js")
+            candidates.append(base + "/index.mjs")
             candidates.append(base + "/index.ts")
             candidates.append(base + "/__init__.py")
 

@@ -451,9 +451,47 @@
       try { navigator.clipboard && navigator.clipboard.writeText(json); } catch (e) { /* ignore */ }
       toast(L("已导出到文本框（并尝试复制）", "Exported (copied if allowed)"));
     },
-    import: () => {
+    import: async () => {
       const ta = panel.querySelector("#ts-json");
       try {
+        const info = R().inspectThemeImport ? R().inspectThemeImport(ta.value) : null;
+        if (info && info.invalidFonts.length > 0) {
+          toast(L("远程字体仅支持 https:// 地址：", "Only https:// font URLs are allowed: ") + info.invalidFonts[0]);
+          return;
+        }
+        if (info && (info.hasCss || info.fonts.length > 0)) {
+          const parts = [];
+          if (info.hasCss) {
+            const snippet = info.cssText.length > 260 ? `${info.cssText.slice(0, 260)}…` : info.cssText;
+            parts.push(
+              L(
+                `包含自定义 CSS（共 ${info.cssText.length} 字符，可能修改或隐藏 @AI:LOCK 等界面标识）：\n${snippet}`,
+                `Contains custom CSS (${info.cssText.length} chars; can restyle or hide @AI:LOCK badges):\n${snippet}`
+              )
+            );
+          }
+          if (info.fonts.length > 0) {
+            parts.push(
+              L(
+                `将加载以下外部 HTTPS 字体样式：\n${info.fonts.join("\n")}`,
+                `Will load external HTTPS font stylesheets:\n${info.fonts.join("\n")}`
+              )
+            );
+          }
+          const ok = window.VibeDialog
+            ? await window.VibeDialog.confirm({
+                title: L("确认导入包含自定义 CSS / 外部字体的主题？", "Confirm Theme with Custom CSS / External Fonts?"),
+                message: parts.join("\n\n"),
+                confirmText: L("确认导入", "Import Theme"),
+                cancelText: L("取消", "Cancel"),
+                tone: "danger",
+              })
+            : true;
+          if (!ok) {
+            toast(L("已取消导入主题", "Theme import cancelled"));
+            return;
+          }
+        }
         const th = R().importTheme(ta.value);
         R().apply(th.id);
         loadFrom(th.id);

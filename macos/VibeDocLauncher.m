@@ -71,12 +71,16 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
         @"app.py",
         @"core/agent_runner.py",
         @"core/backlog.py",
+        @"core/candidate_tests.py",
         @"core/collab.py",
         @"core/content_adapters.py",
+        @"core/flowchart_blueprint.py",
         @"core/languages.py",
         @"core/parser.py",
+        @"core/pbmc_reference.py",
         @"core/platform_utils.py",
         @"core/project.py",
+        @"core/protocol_import.py",
         @"core/qc_preview.py",
         @"core/review_service.py",
         @"core/review_store.py",
@@ -88,18 +92,22 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
         @"ui/style.css",
         @"ui/layout.css",
         @"ui/review.css",
+        @"ui/flowchart-studio.css",
         @"ui/icons.js",
         @"ui/themes.js",
         @"ui/theme-studio.js",
         @"ui/renderers.js",
+        @"ui/flowchart-studio.js",
         @"ui/review.js",
         @"ui/backlog.js",
         @"ui/guide.js",
         @"ui/lab.js",
         @"ui/layout.js",
         @"ui/updater.js",
+        @"ui/protocol-import.js",
         @"ui/command-palette.js",
         @"ui/settings-menu.js",
+        @"ui/desktop-ux.js",
         @"ui/main.js",
         @"ui/icon.png",
     ];
@@ -407,6 +415,8 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
     [self addActionItemToMenu:fileMenu title:@"新建文档" actionId:@"file:new" key:@"n" mask:NSEventModifierFlagCommand];
     [self addActionItemToMenu:fileMenu title:@"打开项目文件夹…" actionId:@"file:open-folder" key:@"o" mask:NSEventModifierFlagCommand];
     [self addActionItemToMenu:fileMenu title:@"输入 / 粘贴项目路径" actionId:@"file:paste-path" key:@"" mask:0];
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    [self addActionItemToMenu:fileMenu title:@"一键导入 @AI 协作规范…" actionId:@"file:import-protocol" key:@"" mask:0];
     [fileMenu addItem:[NSMenuItem separatorItem]];
     [self addActionItemToMenu:fileMenu title:@"保存当前修改" actionId:@"file:save" key:@"s" mask:NSEventModifierFlagCommand];
     [self addActionItemToMenu:fileMenu title:@"重新加载当前文档" actionId:@"file:reload-doc" key:@"" mask:0];

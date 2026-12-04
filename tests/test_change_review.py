@@ -1059,6 +1059,31 @@ class TestReviewHttpEndpoints(unittest.TestCase):
             handler.do_POST()
         return captured["status"], captured["body"]
 
+    def test_http_versioned_import_matches_cli_preconditions(self):
+        target = self.ws / "review_showcase" / "billing_service.py"
+        original = target.read_bytes()
+        envelope = {
+            "protocol_version": 1, "target_path": "review_showcase/billing_service.py",
+            "base_digest": sha256_bytes(original), "candidate_text": original.decode().replace("0.15", "0.18"),
+            "source": "codex",
+        }
+        route = "/api/review/proposals/import"
+        status, accepted = self._call("POST", route, envelope)
+        self.assertEqual(status, 200)
+        self.assertEqual(accepted["revision"]["base_digest"], envelope["base_digest"])
+        self.assertFalse(accepted["proposal"]["verified_by_host"])
+        self.assertFalse(accepted["gate"]["can_apply"])
+        for unexpected in ({"protocol_version": 2}, {"approved": True}, {"policy_overrides": {"test_command": []}}):
+            with self.subTest(unexpected=unexpected):
+                status, rejected = self._call("POST", route, {**envelope, **unexpected})
+                self.assertEqual(status, 400)
+                self.assertFalse(rejected["ok"])
+        target.write_bytes(original + b"\n")
+        status, rejected = self._call("POST", route, envelope)
+        self.assertEqual(status, 409)
+        self.assertEqual(rejected["error_code"], "base_digest_mismatch")
+        self.assertEqual(rejected["details"]["actual_base_digest"], sha256_bytes(target.read_bytes()))
+
     def test_http_json_qc_apply_revert_and_save_409_guard(self):
         # 1. Capabilities & policy
         st, caps = self._call("GET", "/api/review/capabilities")

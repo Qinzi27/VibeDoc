@@ -1,6 +1,10 @@
-# VibeDoc 变更审查示例与合成验收夹具 (Change Review & Synthetic QC Fixtures)
+# VibeDoc 变更审查示例 · Change review examples
 
 > **边界声明**：本目录下的 `qc_metrics_synthetic.csv` 与 `qc_config.json` 均为**合成验收数据 (Synthetic Fixture)**，仅用于验证 VibeDoc 的 JSON 参数审查、确定性筛选集合代数与证据绑定行为，**不构成任何真实测序数据或科研阈值建议**。
+
+## 公开单细胞数据 · Public PBMC3K
+
+在 2,700 个细胞中比较两套 QC 阈值，按 barcode 导出新增保留和新增排除清单。随附的 R 脚本可从原始矩阵重建指标与参考结果。The application compares the preset against these reference calls offline. [PBMC3K 案例与数据署名](pbmc3k/README.md)
 
 ## 包含文件
 

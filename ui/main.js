@@ -112,34 +112,68 @@
     if (host) host.focus({ preventScroll: true });
   }
 
+  function uiConfirm(message, opts) {
+    if (window.VibeDialog && window.VibeDialog.confirm) {
+      return window.VibeDialog.confirm(Object.assign({ message }, opts || {}));
+    }
+    return Promise.resolve(window.confirm(message));
+  }
+
+  function uiNotify(message, kind) {
+    if (window.VibeToast && window.VibeToast.show) {
+      window.VibeToast.show(message, { kind: kind || "info" });
+    } else if (kind === "err") {
+      alert(message);
+    }
+  }
+
   // 离开草稿前处理未保存内容；保存期间禁止导航，避免写回目标错位。
   // Handle unsaved drafts before leaving; block navigation during saves to keep the target fixed.
-  function finishBlockEdit() {
+  async function finishBlockEdit() {
     captureBlockDraft();
     if (!activeBlockDraft) return true;
     if (activeBlockDraft.saving) return false;
-    if (activeBlockDraft.value !== activeBlockDraft.segment.raw_text && !window.confirm(editText("inline_discard"))) return false;
+    if (activeBlockDraft.value !== activeBlockDraft.segment.raw_text) {
+      const ok = await uiConfirm(editText("inline_discard"), {
+        title: window.VibeI18n && window.VibeI18n.getLang() === "en" ? "Discard Unsaved Changes?" : "放弃未保存修改？",
+        confirmLabel: window.VibeI18n && window.VibeI18n.getLang() === "en" ? "Discard" : "放弃并继续",
+        tone: "warn",
+      });
+      if (!ok) return false;
+    }
     closeBlockEditor();
     return true;
   }
 
-  function discardRawDraft() {
+  async function discardRawDraft() {
     if (rawTextarea.value === currentRawText) return true;
-    if (!window.confirm(editText("raw_discard"))) return false;
+    const ok = await uiConfirm(editText("raw_discard"), {
+      title: window.VibeI18n && window.VibeI18n.getLang() === "en" ? "Discard Source Changes?" : "放弃全文未保存修改？",
+      confirmLabel: window.VibeI18n && window.VibeI18n.getLang() === "en" ? "Discard" : "放弃并继续",
+      tone: "warn",
+    });
+    if (!ok) return false;
     rawTextarea.value = currentRawText;
+    updateDirtyIndicator();
     return true;
   }
 
-  function canLeaveDocument() {
+  async function canLeaveDocument() {
     if (rawSaving || workspaceLoading) return false;
     if (window.VibeCollabLab && window.VibeCollabLab.hasPendingSandboxChanges && window.VibeCollabLab.hasPendingSandboxChanges()) {
-      const msg =
-        window.VibeI18n && window.VibeI18n.getLang() === "en"
-          ? "Lab sandbox has unapplied boundary changes. Discard them and continue?"
-          : "协作 Lab 沙盒中有尚未写回的权限边界变更，放弃并继续？";
-      if (!window.confirm(msg)) return false;
+      const en = window.VibeI18n && window.VibeI18n.getLang() === "en";
+      const msg = en
+        ? "Lab sandbox has unapplied boundary changes. Discard them and continue?"
+        : "协作 Lab 沙盒中有尚未写回的权限边界变更，放弃并继续？";
+      const ok = await uiConfirm(msg, {
+        title: en ? "Discard Sandbox Changes?" : "放弃协作沙盒变更？",
+        confirmLabel: en ? "Discard" : "放弃并继续",
+        tone: "warn",
+      });
+      if (!ok) return false;
     }
-    return finishBlockEdit() && discardRawDraft();
+    if (!(await finishBlockEdit())) return false;
+    return await discardRawDraft();
   }
 
   function syncTooltipToggleButton() {
@@ -226,14 +260,38 @@
     renderWorkspaceTabs();
   }
 
-  function closeWorkspaceTab(filepath) {
+  async function closeWorkspaceTab(filepath) {
     const idx = openTabs.indexOf(filepath);
     if (idx === -1 || openTabs.length <= 1) return;
-    if (filepath === currentFile && !canLeaveDocument()) return;
+    if (filepath === currentFile && !(await canLeaveDocument())) return;
     openTabs.splice(idx, 1);
     if (filepath === currentFile) {
       const next = openTabs[Math.min(idx, openTabs.length - 1)] || openTabs[0];
       if (next) openDocument(next);
+    } else {
+      renderWorkspaceTabs();
+    }
+  }
+
+  async function closeOtherWorkspaceTabs(keepPath) {
+    if (!openTabs.includes(keepPath)) return;
+    if (currentFile !== keepPath && !(await canLeaveDocument())) return;
+    openTabs = [keepPath];
+    if (currentFile !== keepPath) {
+      await openDocument(keepPath);
+    } else {
+      renderWorkspaceTabs();
+    }
+  }
+
+  async function closeWorkspaceTabsToRight(anchorPath) {
+    const idx = openTabs.indexOf(anchorPath);
+    if (idx === -1 || idx >= openTabs.length - 1) return;
+    const removed = openTabs.slice(idx + 1);
+    if (removed.includes(currentFile) && !(await canLeaveDocument())) return;
+    openTabs = openTabs.slice(0, idx + 1);
+    if (removed.includes(currentFile)) {
+      await openDocument(anchorPath);
     } else {
       renderWorkspaceTabs();
     }
@@ -391,8 +449,16 @@
 
   function refreshThemeSelect(selectedId) {
     const list = window.VibeThemeRegistry.list();
+    const esc = (s) =>
+      window.VibeRendererRegistry && window.VibeRendererRegistry.escapeHtml
+        ? window.VibeRendererRegistry.escapeHtml(String(s == null ? "" : s))
+        : String(s == null ? "" : s)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
     themeSelect.innerHTML = list
-      .map((t) => `<option value="${t.id}" ${t.id === selectedId ? "selected" : ""}>${t.custom ? "✦ " : ""}${t.displayName || t.name}</option>`)
+      .map((t) => `<option value="${esc(t.id)}" ${t.id === selectedId ? "selected" : ""}>${t.custom ? "✦ " : ""}${esc(t.displayName || t.name)}</option>`)
       .join("");
   }
 
@@ -1098,7 +1164,7 @@
   }
 
   async function switchWorkspace(targetPath) {
-    if (!canLeaveDocument()) return;
+    if (!(await canLeaveDocument())) return;
     // 工作区切换时冻结旧文档，防止异步响应把草稿和路径错配。
     // Freeze the old document during workspace changes to prevent drafts from being paired with a new path.
     workspaceLoading = true;
@@ -1114,7 +1180,7 @@
       });
       const data = await res.json();
       if (!data.ok) {
-        alert(data.error || "Failed to open folder");
+        uiNotify(data.error || "Failed to open folder", "err");
         return;
       }
       treeSearchQuery = "";
@@ -1153,11 +1219,63 @@
     currentDocData = null;
     currentRawText = "";
     rawTextarea.value = "";
-    viewBlocksEl.replaceChildren();
+    const en = window.VibeI18n && window.VibeI18n.getLang() === "en";
+    viewBlocksEl.innerHTML = `
+      <div class="doc-state-card">
+        <div class="doc-state-ico">${ico("folder-open", 20)}</div>
+        <div class="doc-state-title">${en ? "No documents in this workspace" : "当前目录暂无可渲染文档"}</div>
+        <div class="doc-state-desc">${en ? "Create a new @AI-annotated document or switch to another local project folder." : "你可以直接新建一份支持 @AI:* 协议的文档，或切换到其他本地项目目录。"}</div>
+        <div class="doc-state-actions">
+          <button type="button" class="btn btn-primary" data-empty-act="new">${ico("file-plus", 13)}<span>${en ? "New Document" : "新建文档"}</span></button>
+          <button type="button" class="btn" data-empty-act="open">${ico("folder-open", 13)}<span>${en ? "Open Folder…" : "打开其他文件夹…"}</span></button>
+        </div>
+      </div>
+    `;
+    const newBtn = viewBlocksEl.querySelector('[data-empty-act="new"]');
+    const openBtn = viewBlocksEl.querySelector('[data-empty-act="open"]');
+    if (newBtn) newBtn.addEventListener("click", () => document.getElementById("btn-new-file").click());
+    if (openBtn) openBtn.addEventListener("click", () => document.getElementById("btn-pick-folder").click());
     outlineListEl.replaceChildren();
     document.getElementById("flowchart-stage-container").replaceChildren();
     currentFilePill.textContent = "—";
     currentStatsPill.textContent = "";
+  }
+
+  function renderDocumentLoadingSkeleton() {
+    viewBlocksEl.innerHTML = `
+      <div class="doc-skeleton-wrap" aria-busy="true">
+        <div class="doc-skeleton-card">
+          <div class="doc-skeleton-line" style="width:38%"></div>
+          <div class="doc-skeleton-line" style="width:76%"></div>
+        </div>
+        <div class="doc-skeleton-card">
+          <div class="doc-skeleton-line" style="width:28%"></div>
+          <div class="doc-skeleton-line" style="width:92%"></div>
+          <div class="doc-skeleton-line" style="width:64%"></div>
+        </div>
+        <div class="doc-skeleton-card">
+          <div class="doc-skeleton-line" style="width:34%"></div>
+          <div class="doc-skeleton-line" style="width:84%"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDocumentErrorState(filepath, reason) {
+    const esc = window.VibeRendererRegistry.escapeHtml;
+    const en = window.VibeI18n && window.VibeI18n.getLang() === "en";
+    viewBlocksEl.innerHTML = `
+      <div class="doc-state-card is-error" role="alert">
+        <div class="doc-state-ico">${ico("alert-triangle", 20)}</div>
+        <div class="doc-state-title">${en ? "Unable to load document" : "文档加载失败"}</div>
+        <div class="doc-state-desc">${esc(filepath || "")}${reason ? ` · ${esc(reason)}` : ""}</div>
+        <div class="doc-state-actions">
+          <button type="button" class="btn btn-primary" data-err-retry="1">${ico("refresh-cw", 13)}<span>${en ? "Retry" : "重试"}</span></button>
+        </div>
+      </div>
+    `;
+    const retryBtn = viewBlocksEl.querySelector("[data-err-retry]");
+    if (retryBtn && filepath) retryBtn.addEventListener("click", () => openDocument(filepath));
   }
 
   function initProjectReaderControls() {
@@ -1167,7 +1285,7 @@
 
     if (btnPick) {
       btnPick.addEventListener("click", async () => {
-        if (!canLeaveDocument()) return;
+        if (!(await canLeaveDocument())) return;
         if (window.__VIBEDOC_NATIVE_APP__) {
           const curDir = (workspaceProfile && workspaceProfile.path) || "";
           const pickedPath = window.prompt("__VIBEDOC_PICK_FOLDER__", curDir);
@@ -1191,7 +1309,7 @@
           const data = await res.json();
           if (data.cancelled) return;
           if (!data.ok) {
-            alert(data.error || "Folder picker failed");
+            uiNotify(data.error || "Folder picker failed", "err");
             return;
           }
           treeSearchQuery = "";
@@ -1279,15 +1397,21 @@
   }
 
   async function openDocument(filepath, targetAnchorOrLine) {
-    if (!canLeaveDocument()) return false;
+    if (!(await canLeaveDocument())) return false;
     // 只应用最后一次读取响应；等待期间不允许基于旧文档新建草稿。
     // Apply only the latest read response; do not start drafts against the old document while loading.
     const requestId = ++documentRequestId;
     documentLoading = true;
     rawTextarea.readOnly = true;
     document.getElementById("btn-save-raw").disabled = true;
+    const skeletonTimer = window.setTimeout(() => {
+      if (documentLoading && requestId === documentRequestId) {
+        renderDocumentLoadingSkeleton();
+      }
+    }, 120);
     try {
       const res = await fetch(`/api/document?path=${encodeURIComponent(filepath)}`);
+      window.clearTimeout(skeletonTimer);
       if (requestId !== documentRequestId) return false;
       if (!res.ok) {
         const fallback =
@@ -1296,7 +1420,8 @@
         if (fallback && filepath !== fallback) {
           return openDocument(fallback);
         }
-        return;
+        renderDocumentErrorState(filepath, `HTTP ${res.status}`);
+        return false;
       }
       const data = await res.json();
       if (requestId !== documentRequestId) return false;
@@ -1363,7 +1488,14 @@
         viewBlocksEl.scrollTop = 0;
       }
       return true;
+    } catch (err) {
+      window.clearTimeout(skeletonTimer);
+      if (requestId === documentRequestId) {
+        renderDocumentErrorState(filepath, err && err.message ? err.message : "");
+      }
+      return false;
     } finally {
+      window.clearTimeout(skeletonTimer);
       if (requestId === documentRequestId) {
         documentLoading = false;
         rawTextarea.readOnly = rawSaving;
@@ -1402,16 +1534,30 @@
     cleanRef = cleanRef.replace(/^\.\//, "");
     if (!cleanRef) return null;
 
-    // 1. 相对于当前打开文档所在目录解析 (支持 ./、../ 以及同级子目录如 references/xxx.md)
+    const tryMatchWithExts = (basePath) => {
+      if (!basePath) return null;
+      if (workspaceFiles.includes(basePath)) return basePath;
+      const tail = basePath.split("/").pop() || "";
+      if (!tail.includes(".")) {
+        const suffixes = [".cjs", ".js", ".mjs", ".json", ".ts", ".tsx", ".jsx", "/index.cjs", "/index.js", "/index.mjs", "/index.ts"];
+        for (const ext of suffixes) {
+          const cand = basePath + ext;
+          if (workspaceFiles.includes(cand)) return cand;
+        }
+      }
+      return null;
+    };
+
+    // 1. 相对于当前打开文档所在目录解析 (支持 ./、../ 以及 CommonJS 无后缀 require('./config'))
     const curDir = currentFile.includes("/") ? currentFile.slice(0, currentFile.lastIndexOf("/")) : "";
     if (curDir) {
-      const relCandidate = normalizeRelativePath(curDir, cleanRef);
-      if (workspaceFiles.includes(relCandidate)) return relCandidate;
+      const relMatch = tryMatchWithExts(normalizeRelativePath(curDir, cleanRef));
+      if (relMatch) return relMatch;
     }
 
     // 2. 直接相对于工作区根目录匹配
-    const rootCandidate = normalizeRelativePath("", cleanRef);
-    if (workspaceFiles.includes(rootCandidate)) return rootCandidate;
+    const rootMatch = tryMatchWithExts(normalizeRelativePath("", cleanRef));
+    if (rootMatch) return rootMatch;
 
     // 3. 后缀模糊匹配（例如在根 README 引用某个子技能内的文件）
     const suffixMatch = workspaceFiles.find(
@@ -1882,14 +2028,17 @@
   // 4. 行内与弹窗编辑共享草稿和保存流程。
   // 4. Inline and popup editors share their draft and save flow.
   // ---------------------------------------------------------------------------
-  function openBlockEditor(seg) {
+  async function openBlockEditor(seg, forcedMode) {
     if (documentLoading || rawSaving || workspaceLoading) return;
     captureBlockDraft();
     if (activeBlockDraft && activeBlockDraft.segment.id === seg.id) {
+      if (forcedMode === "inline" || forcedMode === "modal") {
+        activeBlockDraft.mode = forcedMode;
+      }
       showBlockEditor();
       return;
     }
-    if (!canLeaveDocument()) return;
+    if (!(await canLeaveDocument())) return;
     activeBlockDraft = {
       segment: seg,
       path: currentFile,
@@ -1898,7 +2047,7 @@
       value: seg.raw_text,
       tag: seg.kind === "ai_block" ? seg.tag : "NONE",
       unlocked: false,
-      mode: blockEditMode,
+      mode: forcedMode === "inline" || forcedMode === "modal" ? forcedMode : blockEditMode,
       saving: false,
       errorKey: "",
     };
@@ -2244,7 +2393,7 @@
   // 5. 纯文本无损保存与新建文件
   // ---------------------------------------------------------------------------
   document.getElementById("btn-save-raw").addEventListener("click", async () => {
-    if (!currentFile || rawSaving || documentLoading || workspaceLoading || !finishBlockEdit()) return;
+    if (!currentFile || rawSaving || documentLoading || workspaceLoading || !(await finishBlockEdit())) return;
     // 固定全文保存目标并携带基线摘要，避免静默覆盖外部修改（A11/A12/A13）。
     const path = currentFile;
     const content = rawTextarea.value;
@@ -2277,8 +2426,12 @@
       hideDraftConflictBanner();
       rawSaving = false;
       await openDocument(path);
+      uiNotify(
+        window.VibeI18n && window.VibeI18n.getLang() === "en" ? `Saved ${path}` : `已保存 ${path}`,
+        "ok"
+      );
     } catch (error) {
-      alert(editText("inline_save_error"));
+      uiNotify(editText("inline_save_error"), "err");
     } finally {
       rawSaving = false;
       rawTextarea.readOnly = false;
@@ -2287,9 +2440,31 @@
   });
 
   document.getElementById("btn-new-file").addEventListener("click", async () => {
-    if (!canLeaveDocument()) return;
-    const name = prompt("输入新建文件名（建议 .txt 或 .md）：", "examples/new_module.txt");
-    if (!name) return;
+    if (!(await canLeaveDocument())) return;
+    const en = window.VibeI18n && window.VibeI18n.getLang() === "en";
+    const name =
+      window.VibeDialog && window.VibeDialog.prompt
+        ? await window.VibeDialog.prompt({
+            title: en ? "Create New Document" : "新建文档",
+            message: en
+              ? "Enter a relative file path inside the current workspace (e.g. .md, .txt, .py):"
+              : "请输入当前项目内的相对文件路径（建议使用 .txt、.md 或 .py）：",
+            defaultValue: "examples/new_module.txt",
+            placeholder: "examples/new_module.txt",
+            confirmLabel: en ? "Create" : "创建并打开",
+            selectStem: true,
+            validator(v) {
+              const trimmed = String(v || "").trim();
+              if (!trimmed) return en ? "Filename cannot be empty." : "文件名不能为空";
+              if (trimmed.includes("..") || trimmed.startsWith("/")) {
+                return en ? "Path must stay inside the current workspace." : "请输入工作区内的相对路径";
+              }
+              return "";
+            },
+          })
+        : prompt("输入新建文件名（建议 .txt 或 .md）：", "examples/new_module.txt");
+    if (!name || !name.trim()) return;
+    const cleanName = name.trim();
     const template = [
       "# @AI:CONTEXT",
       "# 新建架构模板文档，打开即是纯文本。",
@@ -2306,12 +2481,22 @@
       "",
     ].join("\n");
 
-    await fetch("/api/document/save", {
+    const res = await fetch("/api/document/save", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: name, content: template }),
+      body: JSON.stringify({
+        path: cleanName,
+        content: template,
+        allow_create: true,
+        expected_workspace: workspaceProfile && workspaceProfile.path,
+      }),
     });
-    await openDocument(name);
+    if (!res.ok) {
+      uiNotify(en ? `Failed to create ${cleanName}` : `新建文档失败：${cleanName}`, "err");
+      return;
+    }
+    await openDocument(cleanName);
+    uiNotify(en ? `Created ${cleanName}` : `已新建文档 ${cleanName}`, "ok");
   });
 
   // ---------------------------------------------------------------------------
@@ -2360,6 +2545,9 @@
     },
     refreshWorkspaceIndex() {
       return refreshWorkspaceIndex();
+    },
+    refreshWorkspaceFiles() {
+      return loadFileList();
     },
     hasUnsavedDraft() {
       captureBlockDraft();
@@ -2422,6 +2610,29 @@
       }
       if (labTab) labTab.click();
     },
+    redrawDocumentFlowchart() {
+      if (currentDocData) {
+        const stageFc = document.getElementById("flowchart-stage-container");
+        if (stageFc) drawFlowchartCallArcs(stageFc, currentDocData.flowchart);
+      }
+    },
+    getOpenTabs() {
+      return openTabs.slice();
+    },
+    closeTab(filepath) {
+      return closeWorkspaceTab(filepath);
+    },
+    closeOtherTabs(filepath) {
+      return closeOtherWorkspaceTabs(filepath);
+    },
+    closeTabsToRight(filepath) {
+      return closeWorkspaceTabsToRight(filepath);
+    },
+    openBlockEditorById(segId, forcedMode) {
+      if (!currentDocData || !Array.isArray(currentDocData.segments)) return;
+      const seg = currentDocData.segments.find((s) => s.id === segId);
+      if (seg) openBlockEditor(seg, forcedMode);
+    },
   };
 
   if (rawTextarea) {
@@ -2429,12 +2640,16 @@
   }
 
   document.querySelectorAll(".mode-tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       if (rawSaving || workspaceLoading) return;
       const mode = btn.dataset.mode;
-      // 切换到变更审查或协作 Lab 时保留人工草稿不丢弃；仅在块/全文互斥切换时提示
-      if (mode === "raw" && !finishBlockEdit()) return;
-      if ((mode === "blocks" || mode === "flowchart") && !discardRawDraft()) return;
+      // 切换到变更审查或协作 Lab 时保留人工草稿不丢弃；仅在块/全文互斥切换且存在未保存草稿时弹窗确认
+      if (mode === "raw" && activeBlockDraft) {
+        if (!(await finishBlockEdit())) return;
+      }
+      if ((mode === "blocks" || mode === "flowchart") && rawTextarea.value !== currentRawText) {
+        if (!(await discardRawDraft())) return;
+      }
       document.querySelectorAll(".mode-tab").forEach((b) => {
         b.classList.remove("active");
         b.setAttribute("aria-selected", "false");
@@ -2450,6 +2665,10 @@
         const stageFc = document.getElementById("flowchart-stage-container");
         requestAnimationFrame(() => drawFlowchartCallArcs(stageFc, currentDocData.flowchart));
       }
+      if (window.VibeFlowchartStudio) {
+        if (mode === "flowchart") window.VibeFlowchartStudio.onActivate();
+        else window.VibeFlowchartStudio.onDeactivate();
+      }
       if (window.VibeReview) {
         if (mode === "review") window.VibeReview.onActivate();
         else window.VibeReview.onDeactivate();
@@ -2462,14 +2681,20 @@
   });
 
   if (window.VibeLayout) window.VibeLayout.init();
+  if (window.VibeFlowchartStudio) window.VibeFlowchartStudio.init();
   if (window.VibeReview) window.VibeReview.init();
   if (window.VibeCollabLab) window.VibeCollabLab.init();
   if (window.VibeBacklog) window.VibeBacklog.init();
   if (window.VibeGuide) window.VibeGuide.init();
   if (window.VibeUpdater) window.VibeUpdater.init();
+  if (window.VibeProtocolImport) window.VibeProtocolImport.init();
   if (window.VibeCommandPalette) window.VibeCommandPalette.init();
   if (window.VibeMenuBar) window.VibeMenuBar.init();
   if (window.VibeSettings) window.VibeSettings.init();
+  if (window.VibeContextMenu) window.VibeContextMenu.init();
+  if (window.VibeTooltip) window.VibeTooltip.init();
+  if (window.VibeNativeShellBridge) window.VibeNativeShellBridge.init();
+  else if (window.VibeSwiftUIBridge) window.VibeSwiftUIBridge.init();
   initFlowchartControls();
 
   // 浏览器刷新或关闭时提醒尚未保存的块/全文草稿。

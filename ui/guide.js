@@ -973,7 +973,39 @@ window.VibeGuide = (function () {
 
     const ico = (name, size) => (window.VibeIcons ? window.VibeIcons.svg(name, { size: size || 12 }) : "");
     const tagIconName = { "tag-lock": "lock", "tag-edit": "edit", "tag-constraint": "shield", "tag-context": "book-open", "tag-skip": "skip" };
+    const protoSt =
+      window.VibeProtocolImport && window.VibeProtocolImport.getStatus
+        ? window.VibeProtocolImport.getStatus()
+        : null;
+    const protoInstalled = Boolean(protoSt && protoSt.initialized);
+    const protoSummary = protoInstalled
+      ? txt(
+          `当前目录已接入 ${protoSt.installed_count}/${protoSt.total_targets} 个 AI 工具规范文件（支持随时预览 Diff 更新）`,
+          `${protoSt.installed_count}/${protoSt.total_targets} AI rule file(s) active in this folder`
+        )
+      : txt(
+          "智能探测当前目录与本机已装 Agent（AGENTS.md / Claude / Gemini / Cursor / Windsurf / Copilot / Cline），以单一真相源 + 精简指针幂等写入",
+          "Auto-detect active agents (AGENTS.md, Claude, Gemini, Cursor, Windsurf, Copilot, Cline) and import safely with Single Source + Pointers"
+        );
     return `
+      <div class="guide-proto-import-card">
+        <div class="guide-proto-import-info">
+          <div class="guide-proto-import-title">
+            ${ico("shield-check", 13)}
+            <span>${esc(
+              protoInstalled
+                ? txt("当前目录已接入 @AI 规范", "@AI:* Protocol Installed")
+                : txt("新目录一键导入 @AI 规范", "Import @AI:* Rules to Folder")
+            )}</span>
+          </div>
+          <div class="guide-proto-import-sub">${esc(protoSummary)}</div>
+        </div>
+        <button type="button" id="guide-open-proto-import" class="btn btn-xs btn-primary">
+          ${ico("sparkles", 12)}
+          <span>${esc(protoInstalled ? txt("管理 / 更新…", "Manage…") : txt("一键导入…", "Import…"))}</span>
+        </button>
+      </div>
+
       <section class="guide-section">
         <div class="guide-section-title">${ico("tag", 13)} ${txt("五大 @AI:* 语义标签 + @AI:END", "Core @AI:* Tags & @AI:END")}</div>
         <div class="guide-tag-list">
@@ -1169,6 +1201,15 @@ window.VibeGuide = (function () {
         showToast(ok ? txt("已复制 @AI:* 协议示例", "Copied @AI:* snippet") : txt("复制失败", "Copy failed"));
       });
     }
+
+    const openProtoImportBtn = root.querySelector("#guide-open-proto-import");
+    if (openProtoImportBtn) {
+      openProtoImportBtn.addEventListener("click", () => {
+        if (window.VibeProtocolImport && window.VibeProtocolImport.open) {
+          window.VibeProtocolImport.open();
+        }
+      });
+    }
   }
 
   function setOpen(nextOpen, tabOverride) {
@@ -1211,6 +1252,10 @@ window.VibeGuide = (function () {
 
     window.addEventListener("vibedoc:lang-changed", () => {
       if (isVisibleInLayout()) render();
+    });
+
+    window.addEventListener("vibedoc:protocol-status", () => {
+      if (isVisibleInLayout() && state.activeTab === "protocol") render();
     });
 
     applyDrawerDom();

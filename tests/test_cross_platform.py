@@ -105,10 +105,41 @@ class CrossPlatformRuntimeTests(unittest.TestCase):
                 platform_utils.ensure_default_workspace(bundle)
                 self.assertEqual(installed.read_text(encoding="utf-8"), "{}")
                 installed.write_text('{"custom": true}', encoding="utf-8")
+                pbmc_config = review.parent / "pbmc3k" / "qc_config.json"
+                pbmc_config.parent.mkdir()
+                pbmc_config.write_text('{"dataset_id": "PBMC3K"}', encoding="utf-8")
+                pbmc_metrics = pbmc_config.with_name("qc_metrics.csv")
+                pbmc_metrics.write_text("cell_id,mito_pct\nc001,5\n", encoding="utf-8")
+                platform_utils.ensure_default_workspace(bundle)
+                installed_pbmc = installed.parent / "pbmc3k" / "qc_config.json"
+                self.assertEqual(installed_pbmc.read_bytes(), pbmc_config.read_bytes())
+                self.assertEqual(installed_pbmc.with_name("qc_metrics.csv").read_bytes(), pbmc_metrics.read_bytes())
+                installed_pbmc.write_text('{"my": "analysis"}', encoding="utf-8")
                 platform_utils.ensure_default_workspace(bundle)
             self.assertEqual(installed.read_text(encoding="utf-8"), '{"custom": true}')
+            self.assertEqual(installed_pbmc.read_text(encoding="utf-8"), '{"my": "analysis"}')
             old_example = workspace / "examples" / "collab_showcase" / "inference_gateway.py"
             self.assertEqual(old_example.read_text(encoding="utf-8"), "edited locally")
+
+    def test_upgrade_skips_nested_link_to_user_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case = root / "app" / "examples" / "review_showcase" / "pbmc3k"
+            case.mkdir(parents=True)
+            (case / "qc_config.json").write_text("{}", encoding="utf-8")
+            outside = root / "my_project"
+            outside.mkdir()
+            workspace = root / "workspace"
+            examples = workspace / "examples"
+            examples.mkdir(parents=True)
+            try:
+                (examples / "review_showcase").symlink_to(outside, target_is_directory=True)
+            except OSError as err:
+                self.skipTest(f"Directory symlinks unavailable: {err}")
+            env = {"VIBEDOC_PACKAGED": "1", "VIBEDOC_WORKSPACE_DIR": str(workspace)}
+            with mock.patch.dict(os.environ, env):
+                self.assertEqual(platform_utils.ensure_default_workspace(root / "app"), workspace.resolve())
+            self.assertFalse((outside / "pbmc3k").exists())
 
     def test_windows_env_enrichment_and_browser_detection(self):
         with tempfile.TemporaryDirectory(prefix="vibedoc-win-env-") as tmp:
@@ -153,6 +184,11 @@ class CrossPlatformRuntimeTests(unittest.TestCase):
             "packaging/build_windows.ps1",
             "packaging/generate_icons.py",
             "macos/VibeDocLauncher.m",
+            "macos/VibeDocSwiftUI/AppState.swift",
+            "macos/VibeDocSwiftUI/BackendManager.swift",
+            "macos/VibeDocSwiftUI/WebViewContainer.swift",
+            "macos/VibeDocSwiftUI/SettingsView.swift",
+            "macos/VibeDocSwiftUI/VibeDocApp.swift",
             "macos/BUILD.md",
             "windows/BUILD.md",
             "windows/installer.iss",

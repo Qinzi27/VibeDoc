@@ -437,10 +437,14 @@ window.VibeLayout = (function () {
       const isEditingText = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
       if (e.key === "Escape") {
-        if (window.VibeMenuBar && window.VibeMenuBar.isOpen && window.VibeMenuBar.isOpen()) {
+        if (
+          (window.VibeDialog && window.VibeDialog.isOpen && window.VibeDialog.isOpen()) ||
+          (window.VibeContextMenu && window.VibeContextMenu.isOpen && window.VibeContextMenu.isOpen()) ||
+          (window.VibeMenuBar && window.VibeMenuBar.isOpen && window.VibeMenuBar.isOpen())
+        ) {
           return;
         }
-        const topModalIds = ["command-palette-modal", "settings-modal", "update-modal", "block-modal"];
+        const topModalIds = ["vibe-dialog-modal", "command-palette-modal", "settings-modal", "update-modal", "block-modal"];
         for (const mid of topModalIds) {
           const m = document.getElementById(mid);
           if (m && !m.classList.contains("hidden")) {

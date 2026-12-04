@@ -538,10 +538,15 @@ window.VibeCollabLab = (function () {
     const snap = state.lastUndoSnapshot;
     if (!snap) return;
     try {
+      const host = window.VibeDocHost && window.VibeDocHost.getState ? window.VibeDocHost.getState() : null;
       const res = await fetch("/api/document/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: snap.path, content: snap.rawText }),
+        body: JSON.stringify({
+          path: snap.path,
+          content: snap.rawText,
+          expected_workspace: host && host.workspaceProfile && host.workspaceProfile.path,
+        }),
       });
       const out = await res.json();
       if (res.ok && out.ok) {

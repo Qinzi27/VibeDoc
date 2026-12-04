@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import stat
 import tempfile
 import threading
@@ -21,6 +22,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.candidate_tests import PROJECT_TEST_VERSION, project_inputs_match
 from core.content_adapters import (
     ADAPTER_VERSION,
     BUILTIN_JSON_SCHEMAS,
@@ -40,8 +42,10 @@ from core.content_adapters import (
     run_source_checks,
 )
 from core.platform_utils import is_path_within
+from core.pbmc_reference import compare_reference, reference_is_current
 from core.qc_preview import CALCULATOR_NAME, CALCULATOR_VERSION, compute_qc_preview
 from core.review_store import (
+    ReviewStateChanged,
     ReviewStore,
     canonical_digest,
     canonical_json,
@@ -57,6 +61,7 @@ CHECK_STATUS_LABELS = {
     "UNSUPPORTED": {"zh": "不支持", "en": "UNSUPPORTED"},
     "NOT_APPLICABLE": {"zh": "不适用", "en": "NOT_APPLICABLE"},
     "ERROR": {"zh": "检查错误", "en": "ERROR"},
+    "STALE": {"zh": "测试记录已过期", "en": "STALE"},
 }
 
 POLICY_OUTCOME_LABELS = {
@@ -94,6 +99,7 @@ SOURCE_KIND_LABELS = {
     "imported": {"zh": "外部导入（未验证来源）", "en": "Imported (Unverified)"},
     "rule": {"zh": "确定性规则提示", "en": "Deterministic Rule"},
     "model": {"zh": "外部模型调用", "en": "Model Call"},
+    "local_api": {"zh": "经本地接口", "en": "Local API"},
     "external_unknown": {"zh": "外部修改，来源未确认", "en": "External (Unconfirmed Actor)"},
 }
 
@@ -145,8 +151,9 @@ def compute_binding_digest(
     policy_digest: str,
     checker_versions: Dict[str, str],
     required_evidence_digest: str,
+    project_test_digest: str = "",
 ) -> str:
-    return canonical_digest({
+    fields = {
         "schema": 1,
         "proposal_id": proposal_id,
         "revision": revision,
@@ -158,7 +165,55 @@ def compute_binding_digest(
         "policy_digest": policy_digest,
         "checker_versions": checker_versions,
         "required_evidence_digest": required_evidence_digest,
+    }
+    if project_test_digest:
+        fields["project_test_digest"] = project_test_digest
+    return canonical_digest(fields)
+
+
+def _project_test_digest(check: Optional[Dict[str, Any]]) -> str:
+    if not check or check["status"] == "NOT_RUN":
+        return ""
+    return canonical_digest({
+        key: check[key] for key in (
+            "check_id", "checker_version", "checked_digest", "status", "handling",
+            "waivable", "details", "output_text", "exit_code",
+        )
     })
+
+
+def _checked_binding(
+    target_path: str, rev: Dict[str, Any], policy: Dict[str, Any],
+    checks: List[Dict[str, Any]], evidence_digest: str,
+) -> str:
+    project_test = next((c for c in checks if c["checker_id"] == "project_tests"), None)
+    return compute_binding_digest(
+        proposal_id=rev["proposal_id"], revision=rev["revision"], target_path=target_path,
+        base_digest=rev["base_digest"], candidate_digest=rev["candidate_digest"],
+        candidate_canonical_digest=rev["candidate_canonical_digest"],
+        policy_id=policy["policy_id"], policy_digest=policy["policy_digest"],
+        checker_versions={c["checker_id"]: c["checker_version"] for c in checks},
+        required_evidence_digest=evidence_digest, project_test_digest=_project_test_digest(project_test),
+    )
+
+
+def _project_tests_stale(
+    prop: Dict[str, Any], rev: Dict[str, Any], checks: List[Dict[str, Any]],
+) -> bool:
+    if prop["content_kind"] == "json_config" or not checks:
+        return False
+    check = next((c for c in checks if c["checker_id"] == "project_tests"), None)
+    if not check or check["checked_digest"] != rev["candidate_digest"]:
+        return True
+    if check["status"] != "NOT_RUN" and check["checker_version"] != PROJECT_TEST_VERSION:
+        return True
+    if check["status"] == "PASS":
+        details = check["details"]
+        if details.get("tested_candidate_digest") != rev["candidate_digest"] or not details.get("input_tree_digest"):
+            return True
+    return rev["binding_digest"] != _checked_binding(
+        prop["target_path"], rev, rev, checks, rev["required_evidence_digest"],
+    )
 
 
 def _evidence_binding_digest(evidence_list: List[Dict[str, Any]]) -> str:
@@ -183,11 +238,13 @@ def _evidence_binding_digest(evidence_list: List[Dict[str, Any]]) -> str:
 class ReviewService:
     """工作区级变更审查服务，封装提案、检查、证据、授权、决定、应用与历史。"""
 
-    def __init__(self, workspace_dir: Path, data_dir: Optional[Path] = None) -> None:
+    def __init__(
+        self, workspace_dir: Path, data_dir: Optional[Path] = None, *, reconcile_on_init: bool = True,
+    ) -> None:
         self.workspace_dir = workspace_dir.resolve()
         self.store = ReviewStore(self.workspace_dir, data_dir=data_dir)
         # 启动或重新加载时自动核查是否存在中断的写入操作（A15/A25）
-        self.reconciled_on_init = self.store.reconcile_pending_operations()
+        self.reconciled_on_init = self.store.reconcile_pending_operations() if reconcile_on_init else []
 
     # -------------------------------------------------------------------------
     # 路径安全与磁盘快照
@@ -240,6 +297,7 @@ class ReviewService:
             "require_per_revision_approval": False,
             "require_tests": False,
             "test_command": [],
+            "test_timeout_sec": 60,
             "require_syntax_check_all_languages": False,
             "require_human_for_natural_constraints": False,
             "json_schema_id": "",
@@ -313,8 +371,8 @@ class ReviewService:
             target_path=norm_paths[0] if len(norm_paths) == 1 else "*",
             event_type="authorization_granted",
             actor_kind=host_actor,
-            source_kind="human",
-            verified_by_host=True,
+            source_kind="human" if host_actor == "human_ui" else host_actor,
+            verified_by_host=(host_actor == "human_ui"),
             summary_zh=f"已授予任务级授权「{auth['title']}」({operation})",
             summary_en=f"Granted task authorization '{auth['title']}' ({operation})",
             payload={"auth_id": auth["auth_id"], "scope": scope, "policy_id": policy_id},
@@ -330,8 +388,8 @@ class ReviewService:
             target_path="*",
             event_type="authorization_revoked",
             actor_kind=host_actor,
-            source_kind="human",
-            verified_by_host=True,
+            source_kind="human" if host_actor == "human_ui" else host_actor,
+            verified_by_host=(host_actor == "human_ui"),
             summary_zh=f"已撤销任务级授权「{auth['title']}」",
             summary_en=f"Revoked task authorization '{auth['title']}'",
             payload={"auth_id": auth_id},
@@ -449,9 +507,17 @@ class ReviewService:
         template_kind: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
         run_checks_now: bool = True,
+        expected_base_digest: Optional[str] = None,
     ) -> Dict[str, Any]:
         """创建新变更提案（支持源码全文候选或 JSON 结构化字段更新）。"""
         norm_path, _target, base_bytes, base_meta = self._read_disk_snapshot(target_path)
+        if expected_base_digest is not None:
+            actual_base_digest = sha256_bytes(base_bytes)
+            if actual_base_digest != expected_base_digest:
+                raise ReviewError(
+                    "base_digest_mismatch", "工作区基线与提交记录不符 / Workspace baseline digest changed",
+                    409, {"expected_base_digest": expected_base_digest, "actual_base_digest": actual_base_digest},
+                )
         content_kind = detect_content_kind(norm_path)
         tpl = template_kind or default_template_for_kind(content_kind)
         base_text = base_meta["normalized_text"] if base_meta["encoding_supported"] else ""
@@ -589,13 +655,46 @@ class ReviewService:
             return self.run_checks(proposal_id)
         return self.get_proposal_detail(proposal_id)
 
-    def import_untrusted_proposal(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    @staticmethod
+    def _validate_versioned_import(payload: Dict[str, Any]) -> None:
+        required = {"protocol_version", "target_path", "base_digest", "candidate_text"}
+        optional = {"source", "title", "reason"}
+        missing = sorted(required - payload.keys())
+        unknown = sorted(payload.keys() - required - optional)
+        if missing or unknown:
+            raise ReviewError("invalid_fields", "Invalid proposal fields / 提案字段无效",
+                              details={"missing": missing, "unknown": unknown})
+        if type(payload["protocol_version"]) is not int or payload["protocol_version"] != 1:
+            raise ReviewError("unsupported_protocol", "Expected protocol_version 1 / 需要协议版本 1")
+        for key, value in payload.items():
+            if key == "protocol_version":
+                continue
+            if not isinstance(value, str):
+                raise ReviewError("invalid_field_type", f"{key} must be a string / 需要字符串")
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError as err:
+                raise ReviewError("invalid_input", f"{key} contains invalid Unicode / 包含无效字符") from err
+        if not payload["target_path"].strip() or "\x00" in payload["target_path"]:
+            raise ReviewError("invalid_path", "Invalid target path / 目标路径无效")
+        if not re.fullmatch(r"[0-9a-f]{64}", payload["base_digest"]):
+            raise ReviewError("invalid_base_digest", "Expected a lowercase SHA-256 digest / 需要小写 SHA-256 摘要")
+
+    def import_untrusted_proposal(
+        self, payload: Dict[str, Any], *, require_versioned: bool = False,
+    ) -> Dict[str, Any]:
         """
         导入外部提案 JSON（计划书第 6.3 节）：
         - 忽略外部 JSON 声称的 approved / passed / verified_by_host / task_authorization / check_results
         - 来源一律标记为 imported 或 external_unknown 且 verified_by_host=False
         - 由宿主重新基于磁盘真实基线执行检查
         """
+        if not isinstance(payload, dict):
+            raise ReviewError("invalid_import", "Expected a JSON object / 需要 JSON 对象")
+        expected_base_digest = None
+        if require_versioned or "protocol_version" in payload:
+            self._validate_versioned_import(payload)
+            expected_base_digest = payload["base_digest"]
         target_path = str(payload.get("target") or payload.get("target_path") or "").strip()
         if not target_path:
             raise ReviewError("invalid_import", "导入提案缺少 target / target_path", 400)
@@ -622,6 +721,7 @@ class ReviewService:
             task_auth_id="",  # 绝不导入外部授权！
             metadata=ext_meta,
             run_checks_now=True,
+            expected_base_digest=expected_base_digest,
         )
 
     def revise_proposal(
@@ -893,6 +993,8 @@ class ReviewService:
         base_text = base_meta["normalized_text"] if base_meta["encoding_supported"] else ""
         cand_text = cand_meta["normalized_text"] if cand_meta["encoding_supported"] else ""
 
+        previous_checks = self.store.list_check_results(proposal_id, rev["revision"])
+        previous_test = next((c for c in previous_checks if c["checker_id"] == "project_tests"), None)
         # 重新基于当前有效策略计算修改组范围标记（例如策略允许范围刚被修改）
         if prop["content_kind"] == "json_config":
             groups, diff_payload = extract_json_change_groups(
@@ -928,72 +1030,58 @@ class ReviewService:
                 change_groups=groups,
                 workspace_dir=self.workspace_dir,
                 run_tests=run_tests,
+                candidate_bytes=cand_bytes,
+                omit_paths=(self.store.root_dir,),
             )
+            project_test = next(c for c in checks if c["checker_id"] == "project_tests")
+            if project_test["status"] == "NOT_RUN":
+                if _project_tests_stale(prop, rev, previous_checks):
+                    raise ReviewError(
+                        "project_tests_stale",
+                        "请配置并运行候选版本的项目测试 / Configure and run project tests on the candidate",
+                        409,
+                    )
+                if previous_test and previous_test["status"] != "NOT_RUN" and rev["policy_id"] == policy_rec["policy_id"]:
+                    # A static refresh did not produce new project-test evidence.
+                    checks[checks.index(project_test)] = previous_test
+            else:
+                project_test["check_id"] = f"chk_{uuid.uuid4().hex}"
 
-        saved_checks = self.store.replace_check_results(proposal_id, rev["revision"], checks)
-        checker_versions = {c["checker_id"]: c["checker_version"] for c in saved_checks}
-
-        # 更新当前修订的策略绑定与修改组快照
         valid_ev = self._get_matching_valid_evidence(prop, rev, policy_data)
         req_ev_ids = [e["evidence_id"] for e in valid_ev]
         req_ev_digest = _evidence_binding_digest(valid_ev)
-
-        new_binding = compute_binding_digest(
-            proposal_id=proposal_id,
-            revision=rev["revision"],
-            target_path=prop["target_path"],
-            base_digest=rev["base_digest"],
-            candidate_digest=rev["candidate_digest"],
-            candidate_canonical_digest=rev["candidate_canonical_digest"],
-            policy_id=policy_rec["policy_id"],
-            policy_digest=policy_rec["policy_digest"],
-            checker_versions=checker_versions,
-            required_evidence_digest=req_ev_digest,
+        new_binding = _checked_binding(
+            prop["target_path"], rev, policy_rec, checks, req_ev_digest,
         )
-
-        # 保存更新后的 change_groups / diff_payload / bindings
-        self.store.save_proposal_revision(
-            proposal_id=proposal_id,
-            revision=rev["revision"],
-            base_snapshot_id=rev["base_snapshot_id"],
-            base_digest=rev["base_digest"],
-            base_canonical_digest=rev["base_canonical_digest"],
-            candidate_snapshot_id=rev["candidate_snapshot_id"],
-            candidate_digest=rev["candidate_digest"],
-            candidate_canonical_digest=rev["candidate_canonical_digest"],
-            policy_id=policy_rec["policy_id"],
-            policy_digest=policy_rec["policy_digest"],
-            selected_groups=[g["group_id"] for g in groups],
-            change_groups=groups,
-            diff_payload=diff_payload,
-            required_evidence_ids=req_ev_ids,
-            required_evidence_digest=req_ev_digest,
-            checker_versions=checker_versions,
-            binding_digest=new_binding,
-            parent_revision=rev["parent_revision"],
-            mutation_note=rev["mutation_note"],
+        pass_cnt = sum(1 for c in checks if c["status"] == "PASS")
+        fail_cnt = sum(1 for c in checks if c["status"] in ("FAIL", "ERROR"))
+        history_payload = {
+            "policy_digest": policy_rec["policy_digest"], "binding_digest": new_binding,
+            "statuses": {c["checker_id"]: c["status"] for c in checks},
+        }
+        if previous_test and previous_test["status"] != "NOT_RUN" and previous_test not in checks:
+            history_payload["superseded_project_test"] = previous_test
+        history_event = dict(
+            target_path=prop["target_path"], proposal_id=proposal_id, revision=rev["revision"],
+            event_type="checks_run", actor_kind="system", source_kind="host_checker", verified_by_host=True,
+            summary_zh=f"已执行 {len(checks)} 项检查（通过 {pass_cnt}，失败/错误 {fail_cnt}）",
+            summary_en=f"Executed {len(checks)} check(s) (pass={pass_cnt}, fail/error={fail_cnt})",
+            payload=history_payload,
         )
-        if prop["status"] == "draft":
-            self.store.update_proposal_fields(proposal_id, status="reviewed")
+        try:
+            with _get_resource_lock(self.workspace_dir / prop["target_path"]):
+                self.store.replace_check_results(proposal_id, rev["revision"], checks, checked_revision={
+                    "previous_binding": rev["binding_digest"],
+                    "policy_id": policy_rec["policy_id"], "policy_digest": policy_rec["policy_digest"],
+                    "selected_groups": [g["group_id"] for g in groups], "change_groups": groups,
+                    "diff_payload": diff_payload, "required_evidence_ids": req_ev_ids,
+                    "required_evidence_digest": req_ev_digest,
+                    "checker_versions": {c["checker_id"]: c["checker_version"] for c in checks},
+                    "binding_digest": new_binding, "history_event": history_event,
+                })
+        except ReviewStateChanged as err:
+            raise ReviewError("review_changed", "审查内容已变化，请重试 / Review changed while checks ran", 409) from err
 
-        pass_cnt = sum(1 for c in saved_checks if c["status"] == "PASS")
-        fail_cnt = sum(1 for c in saved_checks if c["status"] in ("FAIL", "ERROR"))
-        self.store.append_history_event(
-            target_path=prop["target_path"],
-            proposal_id=proposal_id,
-            revision=rev["revision"],
-            event_type="checks_run",
-            actor_kind="system",
-            source_kind="host_checker",
-            verified_by_host=True,
-            summary_zh=f"已执行 {len(saved_checks)} 项检查（通过 {pass_cnt}，失败/错误 {fail_cnt}）",
-            summary_en=f"Executed {len(saved_checks)} check(s) (pass={pass_cnt}, fail/error={fail_cnt})",
-            payload={
-                "policy_digest": policy_rec["policy_digest"],
-                "binding_digest": new_binding,
-                "statuses": {c["checker_id"]: c["status"] for c in saved_checks},
-            },
-        )
         return self.get_proposal_detail(proposal_id)
 
     def compute_proposal_qc_preview(
@@ -1053,6 +1141,19 @@ class ReviewService:
             baseline_csv_rel_path=base_csv_rel,
             is_synthetic_fixture=synth_flag,
         )
+        reference = compare_reference(preview)
+        if reference:
+            preview["reference_check"] = reference
+            if reference["metrics_match"] and synth_flag:
+                synth_flag = False
+                preview.update(is_synthetic_fixture=False, fixture_notice_zh="10x Genomics 公开 PBMC3K 指标。",
+                               fixture_notice_en="Public 10x Genomics PBMC3K metrics.")
+            if reference["status"] == "REFERENCE_UNAVAILABLE":
+                preview.update(ok=False, approvable=False, error_code="pbmc_reference_unavailable",
+                               error="PBMC3K 的 R 参考清单缺失或文件摘要不符 / R reference missing or changed")
+            elif reference["status"] == "MISMATCH":
+                preview.update(ok=False, approvable=False, error_code="pbmc_reference_mismatch",
+                               error="细胞清单与独立 R 结果不符 / Cell membership differs from the R reference")
 
         # 即便预览被缺失值或输入错误阻断，也持久化证据记录，但不标记为 approvable
         summary = {
@@ -1067,6 +1168,8 @@ class ReviewService:
             "rules_spec": preview.get("rules_spec", {}),
             "facts": preview.get("facts", {}),
         }
+        if reference:
+            summary["reference_check"] = reference
 
         ev = self.store.save_evidence(
             proposal_id=proposal_id,
@@ -1240,6 +1343,10 @@ class ReviewService:
                 elif ev.get("calculator_version") != CALCULATOR_VERSION:
                     status = "STALE"
                     reasons.append("QC 计算规则已更新，请重新计算预览")
+                elif (summary.get("reference_check", {}).get("status") == "VERIFIED"
+                      and not reference_is_current(summary["reference_check"])):
+                    status = "STALE"
+                    reasons.append("独立 R 参考清单已变化或无法读取 / Independent R reference changed or missing")
 
             # 4. 如果策略指定了不同的 qc_metrics_path
             pol_csv = (policy_data.get("qc_metrics_path") or "").strip()
@@ -1286,6 +1393,12 @@ class ReviewService:
         prop = detail["proposal"]
         rev = detail["revision"]
         gate = detail["gate"]
+        if gate["project_tests_stale"] and decision in ("approved", "waiver"):
+            raise ReviewError(
+                "project_test_inputs_changed" if gate["project_test_inputs_changed"] else "project_tests_stale",
+                "请先重新运行候选版本的项目测试 / Run project tests on the candidate before approval",
+                409,
+            )
 
         # 豁免检查仅限 waivable=True 的检查项，禁止豁免完整性/基线/越界/语法等硬性阻塞！
         valid_waivers: List[str] = []
@@ -1346,8 +1459,8 @@ class ReviewService:
             revision=rev["revision"],
             event_type="decision_recorded",
             actor_kind=host_actor,
-            source_kind="human",
-            verified_by_host=True,
+            source_kind="human" if host_actor == "human_ui" else host_actor,
+            verified_by_host=(host_actor == "human_ui"),
             summary_zh=f"{dec_zh}" + (f"：{reason}" if reason else ""),
             summary_en=f"Recorded decision `{decision}`" + (f": {reason}" if reason else ""),
             payload={
@@ -1416,6 +1529,7 @@ class ReviewService:
         evaluated_evidence: List[Dict[str, Any]],
         decisions: List[Dict[str, Any]],
         task_auth: Optional[Dict[str, Any]],
+        *, manifest_cache: Optional[Dict] = None,
     ) -> Dict[str, Any]:
         policy_data = policy_rec["policy"]
         blocking_reasons: List[Dict[str, str]] = []
@@ -1466,11 +1580,35 @@ class ReviewService:
                 "message_zh": "当前修订尚未执行机器检查（禁止沿用旧修订状态）",
                 "message_en": "Checks have not been executed on this revision",
             })
+        stale_tests = _project_tests_stale(prop, rev, checks)
+        changed_test_inputs = False
+        if stale_tests:
+            blocking_reasons.append({
+                "code": "project_tests_stale",
+                "message_zh": "项目测试记录未绑定到当前候选版本。请重新运行项目测试并审查结果。",
+                "message_en": "Project-test evidence is unbound. Re-run the tests on the candidate and review the results.",
+            })
+        else:
+            project_test = next((c for c in checks if c["checker_id"] == "project_tests"), None)
+            if project_test and project_test["status"] in ("PASS", "FAIL"):
+                changed_test_inputs = not project_inputs_match(
+                    workspace_dir=self.workspace_dir, filename=prop["target_path"], candidate_digest=rev["candidate_digest"],
+                    expected_input_digest=project_test["details"].get("input_tree_digest", ""),
+                    omit_paths=(self.store.root_dir,),
+                    manifest_cache=manifest_cache,
+                )
+            if changed_test_inputs:
+                stale_tests = True
+                blocking_reasons.append({
+                    "code": "project_test_inputs_changed",
+                    "message_zh": "项目输入自测试后已变化，请重新运行候选测试并审查结果。",
+                    "message_en": "Project inputs changed after testing. Re-run candidate tests and review the results.",
+                })
 
         # 4. 收集绑定到当前 binding_digest 的有效决定与可豁免检查集合
         valid_decisions = [
             d for d in decisions
-            if d["revision"] == rev["revision"]
+            if not stale_tests and d["revision"] == rev["revision"]
             and d["binding_digest"] == rev["binding_digest"]
             and d.get("verified_by_host")
         ]
@@ -1501,6 +1639,8 @@ class ReviewService:
             st = chk["status"]
             hd = chk["handling"]
             is_waived = chk.get("waivable") and cid in waived_ids
+            if cid == "project_tests" and policy_data.get("require_tests"):
+                is_waived = False
             if hd == "BLOCKED" and not is_waived:
                 blocking_reasons.append({
                     "code": f"check_blocked:{cid}",
@@ -1518,6 +1658,14 @@ class ReviewService:
         require_qc = bool(policy_data.get("require_qc_preview", False))
         qc_evidences = [e for e in evaluated_evidence if e["evidence_type"] == "qc_preview"]
         valid_qc = [e for e in qc_evidences if e["validity_status"] == "VALID"]
+        # A new disagreement on the same input supersedes an earlier successful comparison.
+        metrics_path = policy_data.get("qc_metrics_path")
+        latest_matching = next((e for e in qc_evidences if e["revision"] == rev["revision"]
+                                and (not metrics_path or e["input_path"] == metrics_path)), None)
+        if latest_matching and latest_matching["summary"].get("error_code") in (
+            "pbmc_reference_mismatch", "pbmc_reference_unavailable",
+        ):
+            valid_qc = []
 
         if require_qc:
             if valid_qc:
@@ -1644,6 +1792,8 @@ class ReviewService:
             "current_disk_digest": current_disk_digest,
             "current_disk_text": current_disk_text if baseline_status == "CONFLICT" else "",
             "policy_changed": policy_changed,
+            "project_tests_stale": stale_tests,
+            "project_test_inputs_changed": changed_test_inputs,
             "evidence_status": evidence_status,
             "evidence_status_label": EVIDENCE_STATUS_LABELS.get(evidence_status, {"zh": evidence_status, "en": evidence_status}),
             "policy_outcome": policy_outcome,
@@ -1673,21 +1823,29 @@ class ReviewService:
         if not policy_rec:
             raise ReviewError("policy_not_found", "未找到策略", 404)
         checks = self.store.list_check_results(proposal_id, rev["revision"])
-        for c in checks:
-            c["status_label"] = CHECK_STATUS_LABELS.get(c["status"], {"zh": c["status"], "en": c["status"]})
-            c["handling_label"] = POLICY_OUTCOME_LABELS.get(c["handling"], {"zh": c["handling"], "en": c["handling"]})
-
         raw_evidence = self.store.list_evidence(proposal_id=proposal_id, include_artifact=include_evidence_artifacts)
         evaluated_evidence = [
             self._evaluate_single_evidence(e, rev=rev, policy_data=policy_rec["policy"]) for e in raw_evidence
         ]
         decisions = self.store.list_decisions(proposal_id)
-        for d in decisions:
-            d["applies_to_current"] = (
-                d["revision"] == rev["revision"] and d["binding_digest"] == rev["binding_digest"]
-            )
         task_auth = self.store.get_task_authorization(prop["task_auth_id"]) if prop.get("task_auth_id") else None
         gate = self.evaluate_proposal_gate(prop, rev, policy_rec, checks, evaluated_evidence, decisions, task_auth)
+        for c in checks:
+            if c["checker_id"] == "project_tests":
+                if policy_rec["policy"].get("require_tests"):
+                    c["waivable"] = False
+                if gate["project_tests_stale"]:
+                    c["recorded_status"] = c["status"]
+                    c.update(status="STALE", handling="BLOCKED", waivable=False,
+                             summary_zh="请重新运行当前候选版本的项目测试",
+                             summary_en="Re-run project tests on the current candidate")
+            c["status_label"] = CHECK_STATUS_LABELS.get(c["status"], {"zh": c["status"], "en": c["status"]})
+            c["handling_label"] = POLICY_OUTCOME_LABELS.get(c["handling"], {"zh": c["handling"], "en": c["handling"]})
+        for d in decisions:
+            d["applies_to_current"] = (
+                not gate["project_tests_stale"] and d["revision"] == rev["revision"]
+                and d["binding_digest"] == rev["binding_digest"]
+            )
         receipts = self.store.list_apply_operations(proposal_id=proposal_id)
         observations = self.store.list_observations(proposal_id=proposal_id)
         history = self.store.list_history_events(proposal_id=proposal_id, limit=80)
@@ -1742,6 +1900,7 @@ class ReviewService:
     def list_proposals(self, target_path: Optional[str] = None) -> List[Dict[str, Any]]:
         props = self.store.list_proposals(target_path=target_path, limit=80)
         items: List[Dict[str, Any]] = []
+        manifest_cache = {}
         for p in props:
             rev = self.store.get_proposal_revision(p["proposal_id"], p["current_revision"])
             pol = self.store.get_policy(p["policy_id"])
@@ -1752,7 +1911,7 @@ class ReviewService:
             eval_ev = [self._evaluate_single_evidence(e, rev=rev, policy_data=pol["policy"]) for e in raw_ev]
             decs = self.store.list_decisions(p["proposal_id"])
             auth = self.store.get_task_authorization(p["task_auth_id"]) if p.get("task_auth_id") else None
-            gate = self.evaluate_proposal_gate(p, rev, pol, checks, eval_ev, decs, auth)
+            gate = self.evaluate_proposal_gate(p, rev, pol, checks, eval_ev, decs, auth, manifest_cache=manifest_cache)
             items.append({
                 "proposal_id": p["proposal_id"],
                 "target_path": p["target_path"],

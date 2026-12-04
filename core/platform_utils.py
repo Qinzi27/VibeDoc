@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ import time
 import webbrowser
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 
 DEFAULT_VERSION = "0.7.0"
@@ -91,6 +93,28 @@ def get_state_file_path() -> Path:
         return Path(tempfile.gettempdir()) / "vibedoc_active_workspace.txt"
 
 
+def _seed_example_directories(source: Path, destination: Path) -> None:
+    """Install a missing example tree atomically, including new cases inside existing projects."""
+    try:
+        current = destination.lstat()
+    except FileNotFoundError:
+        with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+            staged = Path(staging) / source.name
+            shutil.copytree(source, staged)
+            try:
+                staged.rename(destination)
+            except OSError:
+                if not os.path.lexists(destination):
+                    raise
+        return
+
+    if not stat.S_ISDIR(current.st_mode) or getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return
+    for child in source.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            _seed_example_directories(child, destination / child.name)
+
+
 def ensure_default_workspace(app_root: Path) -> Path:
     """
     返回默认工作区目录：
@@ -109,22 +133,8 @@ def ensure_default_workspace(app_root: Path) -> Path:
         ws_dir.mkdir(parents=True, exist_ok=True)
         src_examples = resolved_root / "examples"
         dst_examples = ws_dir / "examples"
-        if src_examples.is_dir() and not dst_examples.exists():
-            shutil.copytree(src_examples, dst_examples, dirs_exist_ok=True)
-        elif src_examples.is_dir() and dst_examples.is_dir() and not dst_examples.is_symlink():
-            # An upgrade can add a whole example project to the existing starter workspace.
-            for project in src_examples.iterdir():
-                destination = dst_examples / project.name
-                if not project.is_dir() or os.path.lexists(destination):
-                    continue
-                with tempfile.TemporaryDirectory(dir=dst_examples) as staging:
-                    staged_project = Path(staging) / project.name
-                    shutil.copytree(project, staged_project)
-                    try:
-                        staged_project.rename(destination)
-                    except OSError:
-                        if not os.path.lexists(destination):
-                            raise
+        if src_examples.is_dir():
+            _seed_example_directories(src_examples, dst_examples)
 
         src_readme = resolved_root / "README.md"
         dst_readme = ws_dir / "README.md"
@@ -314,8 +324,36 @@ def pick_folder_native(
         return ("error", None, f"当前环境不支持原生文件夹弹窗，请直接粘贴路径: {err}")
 
 
+EXTERNAL_URL_SCHEMES = ("http", "https", "mailto")
+
+
+def is_safe_external_url(url: str) -> bool:
+    """
+    只允许交给系统打开的外部链接：http(s)://host/... 与 mailto:。
+    本地路径、file://、UNC 共享 (\\\\host\\share)、应用 bundle、自定义 URL scheme 等一律拒绝——
+    macOS `open` 会直接启动 .app，Windows `os.startfile` 会直接运行 .exe/.bat。
+    """
+    if not isinstance(url, str):
+        return False
+    text = url.strip()
+    if not text or text != url or any(ord(ch) < 0x20 or ch == "\x7f" for ch in text):
+        return False
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return False
+    scheme = parts.scheme.lower()
+    if scheme not in EXTERNAL_URL_SCHEMES:
+        return False
+    if scheme == "mailto":
+        return bool(parts.path)
+    return bool(parts.hostname)
+
+
 def open_external_url(url: str) -> None:
-    """使用系统默认程序打开外部链接或文档。"""
+    """使用系统默认程序打开外部 http(s) / mailto 链接（其他目标一律拒绝）。"""
+    if not is_safe_external_url(url):
+        raise ValueError("Only http(s) and mailto links can be opened externally")
     if sys.platform == "darwin":
         subprocess.Popen(["/usr/bin/open", url])
         return

@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "dataset_id": "PBMC3K",
+  "min_features": 200,
+  "max_mito_pct": 5,
+  "mito_unit": "percent",
+  "missing_policy": "error"
+}

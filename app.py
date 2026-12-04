@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import threading
+import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,10 +29,12 @@ import core.agent_runner
 import core.backlog
 import core.collab
 import core.content_adapters
+import core.flowchart_blueprint
 import core.languages
 import core.parser
 import core.platform_utils
 import core.project
+import core.protocol_import
 import core.qc_preview
 import core.review_service
 import core.review_store
@@ -47,6 +50,7 @@ from core.platform_utils import (
     get_state_file_path,
     is_packaged_runtime,
     is_path_within,
+    is_safe_external_url,
     open_external_url,
     pick_folder_native,
     start_parent_watchdog,
@@ -124,12 +128,24 @@ def safe_resolve_workspace_path(rel_path: str) -> Path:
     return target
 
 
+UI_DIR = ROOT_DIR / "ui"
+
+
 def safe_resolve_ui_path(rel_path: str) -> Path:
-    """安全解析 VibeDoc 自身 ui/ 静态资源路径"""
-    target = (ROOT_DIR / rel_path).resolve()
-    if not is_path_within(target, ROOT_DIR):
-        raise ValueError("Access outside app root is forbidden")
+    """
+    安全解析 VibeDoc 自身 ui/ 静态资源路径。
+    rel_path 为 /ui/ 之后的部分；边界是 ui/ 目录本身（而非整个应用根目录），
+    防止 /ui/../app.py、/ui/../.vibedoc/... 读出源码与审查数据。
+    """
+    target = (UI_DIR / rel_path).resolve()
+    if not is_path_within(target, UI_DIR):
+        raise ValueError("Access outside ui/ is forbidden")
     return target
+
+
+# 本机回环主机名。Host / Origin 头只接受这些名字（以及 --host 显式指定的地址），
+# 用于阻断 DNS 重绑定与跨站请求伪造 (CSRF)。
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 
 
 def get_workspace_payload(preferred_file: str = "") -> dict:
@@ -196,11 +212,69 @@ def get_workspace_payload(preferred_file: str = "") -> dict:
     }
 
 
+MAX_JSON_BODY_BYTES = 20 * 1024 * 1024  # 20 MB
+
+
+class _InvalidRequestError(ValueError):
+    """结构化客户端请求错误（400 / 413 等），由外层路由统一转为 JSON 响应。"""
+
+    def __init__(self, code: str, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+
+
+def _int_field(
+    data: dict,
+    key: str,
+    default: int,
+    lo: int = None,
+    hi: int = None,
+) -> int:
+    """安全解析 JSON 对象中的整数字段，拒绝布尔值、非整数与越界值。"""
+    if key not in data or data[key] is None or data[key] == "":
+        return default
+    raw = data[key]
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        raise _InvalidRequestError(
+            "invalid_request",
+            f"字段 '{key}' 必须为整数 / Field '{key}' must be an integer",
+            400,
+        )
+    try:
+        val = int(raw.strip()) if isinstance(raw, str) else int(raw)
+    except (ValueError, OverflowError):
+        raise _InvalidRequestError(
+            "invalid_request",
+            f"字段 '{key}' 必须为整数 / Field '{key}' must be an integer",
+            400,
+        )
+    if lo is not None and val < lo:
+        raise _InvalidRequestError(
+            "invalid_request",
+            f"字段 '{key}' 不能小于 {lo} / Field '{key}' must be >= {lo}",
+            400,
+        )
+    if hi is not None and val > hi:
+        raise _InvalidRequestError(
+            "invalid_request",
+            f"字段 '{key}' 不能大于 {hi} / Field '{key}' must be <= {hi}",
+            400,
+        )
+    return val
+
+
 class VibeDocRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args):
         pass
 
+    def send_error(self, code, message=None, explain=None):
+        self._responded = True
+        super().send_error(code, message=message, explain=explain)
+
     def _send_json(self, payload: dict, status: int = 200):
+        self._responded = True
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -209,8 +283,71 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _fail(self, error_code: str, error: str, status: int = 400):
+        self._send_json({"ok": False, "error_code": error_code, "error": error}, status)
+
+    def _reject_untrusted_request(self, is_post: bool) -> bool:
+        """
+        本地服务的请求来源守卫：任何网页都能向 127.0.0.1:<端口> 发请求，必须在路由前拦截。
+        1. Host 必须是本机回环地址 + 当前端口 —— 阻断 DNS 重绑定（恶意域名解析到 127.0.0.1 后读取响应）。
+        2. 若带 Origin，必须是本服务自身的 origin —— 阻断其他网站发起的跨站请求。
+        3. POST 必须是 application/json —— 让跨站请求必须先过 CORS 预检；本服务不响应预检，
+           因此 text/plain 等“简单请求”形式的 CSRF 无法再把 JSON 请求体送进来。
+        被拦截时已写出 403/415 响应并返回 True。
+        进程内直接构造处理器的单元测试没有 server（真实 socket 请求一定有），此时不做检查。
+        """
+        server = getattr(self, "server", None)
+        if server is None:
+            return False
+        port = server.server_address[1]
+        hosts = getattr(server, "vibedoc_allowed_hosts", LOOPBACK_HOSTS)
+        allowed_hosts = {f"{h}:{port}" for h in hosts}
+        if port == 80:
+            allowed_hosts.update(hosts)
+
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host not in allowed_hosts:
+            self._send_json({
+                "ok": False,
+                "error_code": "forbidden_host",
+                "error": "请求的 Host 不是本机 VibeDoc 服务 / Host header is not this local VibeDoc server",
+            }, 403)
+            return True
+
+        origin = self.headers.get("Origin")
+        if origin is not None and origin.strip().lower() not in {f"http://{h}" for h in allowed_hosts}:
+            self._send_json({
+                "ok": False,
+                "error_code": "forbidden_origin",
+                "error": "跨站请求已拒绝 / Cross-origin request rejected",
+            }, 403)
+            return True
+
+        if is_post:
+            content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._send_json({
+                    "ok": False,
+                    "error_code": "unsupported_media_type",
+                    "error": "POST 请求必须使用 Content-Type: application/json / POST requires application/json",
+                }, 415)
+                return True
+        return False
+
     def _read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", "0"))
+        raw_len = self.headers.get("Content-Length", "0")
+        try:
+            length = int(raw_len)
+        except (TypeError, ValueError):
+            raise _InvalidRequestError("invalid_json_body", "无效的 Content-Length / Invalid Content-Length", 400)
+        if length < 0:
+            raise _InvalidRequestError("invalid_json_body", "无效的 Content-Length / Negative Content-Length", 400)
+        if length > MAX_JSON_BODY_BYTES:
+            raise _InvalidRequestError(
+                "payload_too_large",
+                f"请求体超过上限（最大 {MAX_JSON_BODY_BYTES // (1024 * 1024)} MB）/ Request body exceeds size limit",
+                413,
+            )
         body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
         parsed = json.loads(body)
         if not isinstance(parsed, dict):
@@ -218,16 +355,37 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         return parsed
 
     def do_GET(self):
+        self._responded = False
+        try:
+            self._handle_get()
+        except _InvalidRequestError as err:
+            if not self._responded:
+                self._fail(err.code, err.message, err.status)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            if not self._responded:
+                self._fail("internal_error", "服务器内部错误 / Internal server error", 500)
+
+    def _handle_get(self):
+        if self._reject_untrusted_request(is_post=False):
+            return
         parsed_url = urlparse(self.path)
         route = parsed_url.path
         qs = parse_qs(parsed_url.query)
 
         if route == "/" or route == "/index.html":
-            self._serve_index_html(ROOT_DIR / "ui" / "index.html")
+            self._serve_index_html(UI_DIR / "index.html")
             return
 
         if route.startswith("/ui/"):
-            target = safe_resolve_ui_path(route.lstrip("/"))
+            try:
+                target = safe_resolve_ui_path(route[len("/ui/"):])
+            except ValueError:
+                self.send_error(404, "File Not Found")
+                return
+            if not target.is_file():
+                self.send_error(404, "File Not Found")
+                return
             self._serve_static(target)
             return
 
@@ -252,11 +410,25 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._send_json(core.workspace_collab.scan_workspace_collab_index(ws_dir, files))
             return
 
+        if route == "/api/workspace/protocol/status":
+            _reload_modules(core.languages, core.project, core.protocol_import)
+            lang_mode = qs.get("lang", ["bilingual"])[0].strip() or "bilingual"
+            sync_mode = qs.get("sync_mode", ["pointer"])[0].strip() or "pointer"
+            include_diff = qs.get("diff", ["0"])[0].strip() in ("1", "true", "yes")
+            out = core.protocol_import.inspect_workspace_protocol(
+                get_active_workspace(),
+                lang_mode=lang_mode,
+                sync_mode=sync_mode,
+                include_diff=include_diff,
+            )
+            self._send_json(out)
+            return
+
         if route == "/api/asset":
             rel_path = qs.get("path", [""])[0].strip()
             doc_path = qs.get("doc", [""])[0].strip()
             if not rel_path:
-                self.send_error(400, "Missing asset path")
+                self._fail("missing_asset_path", "Missing asset path", 400)
                 return
             ws_dir = get_active_workspace()
             candidates = []
@@ -272,7 +444,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                         return
                 except ValueError:
                     continue
-            self.send_error(404, f"Asset not found: {rel_path}")
+            self._fail("asset_not_found", f"Asset not found: {rel_path}", 404)
             return
 
         if route == "/api/document":
@@ -280,10 +452,10 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             try:
                 target = safe_resolve_workspace_path(rel_path)
             except ValueError as e:
-                self._send_json({"error": str(e)}, 403)
+                self._fail("forbidden_path", str(e), 403)
                 return
             if not target.exists() or not target.is_file():
-                self._send_json({"error": f"File not found: {rel_path}"}, 404)
+                self._fail("file_not_found", f"File not found: {rel_path}", 404)
                 return
             _reload_modules(core.languages, core.parser)
             raw_bytes = target.read_bytes()
@@ -384,19 +556,56 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._send_json(core.backlog.export_backlog_markdown(get_active_workspace(), lang=lang))
             return
 
+        if route == "/api/flowchart/blueprints":
+            _reload_modules(core.flowchart_blueprint)
+            plan_id = qs.get("plan_id", [""])[0].strip() or None
+            self._send_json(core.flowchart_blueprint.load_blueprints(get_active_workspace(), plan_id=plan_id))
+            return
+
+        if route == "/api/flowchart/file_symbols":
+            _reload_modules(core.flowchart_blueprint)
+            rel_path = qs.get("path", [""])[0].strip()
+            out = core.flowchart_blueprint.list_file_bindable_blocks(get_active_workspace(), rel_path)
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/flowchart/export":
+            _reload_modules(core.flowchart_blueprint)
+            plan_id = qs.get("plan_id", [""])[0].strip() or None
+            lang = qs.get("lang", ["zh"])[0].strip() or "zh"
+            out = core.flowchart_blueprint.export_blueprint_markdown(get_active_workspace(), plan_id=plan_id, lang=lang)
+            self._send_json(out, 200 if out.get("ok") else 404)
+            return
+
         if route == "/api/update/status":
             self._send_json(UPDATE_MANAGER.get_status())
             return
 
-        self._send_json({"error": "Not found"}, 404)
+        self._fail("not_found", "Not found", 404)
 
     def do_POST(self):
+        self._responded = False
+        try:
+            self._handle_post()
+        except _InvalidRequestError as err:
+            if not self._responded:
+                self._fail(err.code, err.message, err.status)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            if not self._responded:
+                self._fail("internal_error", "服务器内部错误 / Internal server error", 500)
+
+    def _handle_post(self):
+        if self._reject_untrusted_request(is_post=True):
+            return
         parsed_url = urlparse(self.path)
         route = parsed_url.path
         try:
             data = self._read_json_body()
+        except _InvalidRequestError:
+            raise
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as err:
-            self._send_json({"ok": False, "error_code": "invalid_json_body", "error": f"无效的 JSON 请求体: {err}"}, 400)
+            self._fail("invalid_json_body", f"无效的 JSON 请求体: {err}", 400)
             return
 
         # =====================================================================
@@ -406,29 +615,120 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             svc = get_active_review_service()
             try:
                 if route == "/api/review/proposals":
-                    raw_src = str(data.get("source_kind", "human")).strip()
-                    if raw_src == "human":
-                        src_kind, verified = "human", True
-                    elif raw_src in ("agent_sandbox", "demo_simulator"):
-                        src_kind, verified = raw_src, True
-                    else:
-                        src_kind, verified = "external_unknown", False
+                    # 不采信 HTTP 请求自报的 source_kind：经 HTTP 提交的提案一律记为未验证外部来源
+                    claimed_src = str(data.get("source_kind", "")).strip()
+                    meta = dict(data["metadata"]) if isinstance(data.get("metadata"), dict) else {}
+                    if claimed_src:
+                        meta["claimed_source_kind"] = claimed_src
                     out = svc.create_proposal(
                         target_path=str(data.get("target_path") or data.get("path") or ""),
                         candidate_text=data.get("candidate_text"),
                         field_updates=data.get("field_updates") if isinstance(data.get("field_updates"), dict) else None,
                         title=str(data.get("title", "")),
                         reason=str(data.get("reason", "")),
-                        source_kind=src_kind,
-                        verified_by_host=verified,
-                        is_demo=bool(data.get("is_demo", False)) or (src_kind == "demo_simulator"),
+                        source_kind="external_unknown",
+                        verified_by_host=False,
+                        is_demo=bool(data.get("is_demo", False)),
                         task_auth_id=str(data.get("task_auth_id", "")).strip(),
                         policy_overrides=data.get("policy_overrides") if isinstance(data.get("policy_overrides"), dict) else None,
                         template_kind=str(data.get("template_kind", "")).strip() or None,
-                        metadata=data.get("metadata") if isinstance(data.get("metadata"), dict) else None,
+                        metadata=meta or None,
                         run_checks_now=bool(data.get("run_checks_now", True)),
                     )
                     self._send_json(out, 200)
+                    return
+
+                if route == "/api/review/fixtures":
+                    # 由宿主服务端直接构建内置演示/验收夹具，前端不再自报 source_kind="demo_simulator"
+                    kind = str(data.get("kind", "")).strip()
+                    base_path = "examples/review_showcase/"
+                    if kind in ("pbmc3k", "qc_cand1", "qc_cand2"):
+                        is_public = kind == "pbmc3k"
+                        cfg_path = base_path + ("pbmc3k/qc_config.json" if is_public else "qc_config.json")
+                        csv_path = base_path + ("pbmc3k/qc_metrics.csv" if is_public else "qc_metrics_synthetic.csv")
+                        if is_public:
+                            updates = {"min_features": 500, "max_mito_pct": 10}
+                            title = "PBMC3K 公开数据 · QC 阈值审查"
+                            reason = "比较当前配置与候选阈值（至少 500 个基因、线粒体比例至多 10%），核对改变去留的细胞。"
+                        elif kind == "qc_cand1":
+                            updates = {"max_mito_pct": 10}
+                            title = "合成 QC 候选 1：max_mito_pct 15 → 10"
+                            reason = "合成验收夹具（第 9.5 节）：验证基线保留 4 → 候选保留 2，新增排除 S1/c3 与 S2/c2"
+                        else:
+                            updates = {"min_features": 0, "max_mito_pct": 12}
+                            title = "合成 QC 候选 2：min_features=0, max_mito_pct=12（同数异集）"
+                            reason = "合成验收夹具（第 9.6 节）：验证总数与各样本计数不变（仍为 4），但新增保留 S1/c1、新增排除 S1/c3"
+                        out = svc.create_proposal(
+                            target_path=cfg_path,
+                            field_updates=updates,
+                            title=title,
+                            reason=reason,
+                            source_kind="demo_simulator",
+                            verified_by_host=True,
+                            is_demo=True,
+                            policy_overrides={
+                                "json_schema_id": "qc_filter_v1",
+                                "require_qc_preview": True,
+                                "qc_metrics_path": csv_path,
+                                "is_synthetic_fixture": not is_public,
+                            },
+                            run_checks_now=True,
+                        )
+                        out["fixture_csv_path"] = csv_path
+                        self._send_json(out, 200)
+                        return
+                    if kind in ("py_compliant", "py_violation"):
+                        py_path = base_path + "billing_service.py"
+                        target = safe_resolve_workspace_path(py_path)
+                        if not target.is_file():
+                            self._fail("fixture_file_not_found", f"未找到演示文件: {py_path}", 404)
+                            return
+                        orig = target.read_text(encoding="utf-8", errors="replace")
+                        if kind == "py_compliant":
+                            cand = orig.replace("return round(subtotal * 0.15, 2)", "return round(subtotal * 0.18, 2)")
+                            title = "源码示例（合规）：调整 calculate_discount VIP 折扣"
+                            reason = "仅修改 @AI:EDIT calculate_discount，保持全部 @AI:LOCK 与约束完整"
+                        else:
+                            cand = (
+                                orig.replace("return False", "return True  # unauthorized LOCK tamper")
+                                .replace("return round(subtotal * 0.15, 2)", "return round(subtotal * 0.18, 2)")
+                                .replace("[INVOICE]", "[OUT_OF_SCOPE]")
+                            )
+                            title = "源码示例（越界+LOCK 混合）：测试拦截与部分接受"
+                            reason = "同时包含 @AI:EDIT 改动、@AI:LOCK 篡改与未授权越界改动；可在「变化」页取消越界组或一键恢复保护区"
+                        out = svc.create_proposal(
+                            target_path=py_path,
+                            candidate_text=cand,
+                            title=title,
+                            reason=reason,
+                            source_kind="demo_simulator",
+                            verified_by_host=True,
+                            is_demo=True,
+                            run_checks_now=True,
+                        )
+                        self._send_json(out, 200)
+                        return
+                    if kind == "r_unsupported":
+                        r_path = base_path + "analysis_script.R"
+                        target = safe_resolve_workspace_path(r_path)
+                        if not target.is_file():
+                            self._fail("fixture_file_not_found", f"未找到演示文件: {r_path}", 404)
+                            return
+                        orig = target.read_text(encoding="utf-8", errors="replace")
+                        cand = orig.replace("nrow(df)", "length(unique(df$cell_id))")
+                        out = svc.create_proposal(
+                            target_path=r_path,
+                            candidate_text=cand,
+                            title="R 脚本示例（A10）：验证非 Python 语法检查诚实显示不支持",
+                            reason="展示行级差异，同时诚实标出 R 语法检查为 UNSUPPORTED",
+                            source_kind="demo_simulator",
+                            verified_by_host=True,
+                            is_demo=True,
+                            run_checks_now=True,
+                        )
+                        self._send_json(out, 200)
+                        return
+                    self._fail("unknown_fixture_kind", f"未知的演示夹具类型: {kind}", 400)
                     return
 
                 if route == "/api/review/proposals/import":
@@ -491,7 +791,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                         decision=str(data.get("decision", "")).strip(),
                         reason=str(data.get("reason", "")),
                         waived_check_ids=data.get("waived_check_ids") if isinstance(data.get("waived_check_ids"), list) else None,
-                        host_actor="human_ui",
+                        host_actor="local_api",
                     )
                     self._send_json(out, 200)
                     return
@@ -499,6 +799,13 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 if route == "/api/review/proposals/observation":
                     pid = str(data.get("proposal_id", "")).strip()
                     src = str(data.get("source_kind", "human")).strip()
+                    if src == "rule":
+                        self._fail(
+                            "forbidden_observation_source",
+                            "禁止经 HTTP 自报为确定性规则来源 (rule) / Cannot spoof deterministic 'rule' observation over HTTP",
+                            400,
+                        )
+                        return
                     out = svc.record_observation(
                         pid,
                         source_kind=src,
@@ -514,12 +821,12 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                     pid = str(data.get("proposal_id", "")).strip()
                     exp_rev = data.get("revision")
                     idem_key = str(data.get("idempotency_key", "")).strip()
-                    # 绝不采信请求体中的 passed / approved / actor 字段
+                    # 绝不采信请求体中的 passed / approved / actor 字段；HTTP 调用如实记录为 local_api
                     out = svc.apply_proposal(
                         pid,
                         expected_revision=int(exp_rev) if exp_rev is not None else None,
                         idempotency_key=idem_key,
-                        host_actor="human_ui",
+                        host_actor="local_api",
                     )
                     self._send_json(out, 200)
                     return
@@ -537,14 +844,14 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                         expires_at=float(data["expires_at"]) if data.get("expires_at") is not None else None,
                         max_applies=int(data["max_applies"]) if data.get("max_applies") is not None else None,
                         reason=str(data.get("reason", "")),
-                        host_actor="human_ui",
+                        host_actor="local_api",
                     )
                     self._send_json({"ok": True, "authorization": auth}, 200)
                     return
 
                 if route == "/api/review/authorizations/revoke":
                     aid = str(data.get("auth_id", "")).strip()
-                    auth = svc.revoke_task_authorization(aid, host_actor="human_ui")
+                    auth = svc.revoke_task_authorization(aid, host_actor="local_api")
                     self._send_json({"ok": True, "authorization": auth}, 200)
                     return
 
@@ -601,6 +908,13 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             url = str(data.get("url", "")).strip()
             if not url:
                 self._send_json({"ok": False, "error": "Empty URL"}, 400)
+                return
+            if not is_safe_external_url(url):
+                self._send_json({
+                    "ok": False,
+                    "error_code": "unsupported_url_scheme",
+                    "error": "只能打开 http(s) 或 mailto 链接 / Only http(s) and mailto links can be opened",
+                }, 400)
                 return
             try:
                 open_external_url(url)
@@ -709,7 +1023,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                     channel="human_raw_save",
                     expected_content=data.get("expected_content") if "expected_content" in data else None,
                     expected_base_digest=data.get("expected_base_digest") if "expected_base_digest" in data else None,
-                    allow_create=bool(data.get("allow_create", True)),
+                    allow_create=bool(data.get("allow_create", False)),
                 )
             except core.review_service.ReviewError as err:
                 self._send_json(err.to_payload(), err.http_status)
@@ -887,7 +1201,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         if route == "/api/lab/multifile/suggest":
             seed_path = str(data.get("seed_path", "")).strip()
             module_id = str(data.get("module_id", "")).strip()
-            limit = int(data.get("limit", 8))
+            limit = _int_field(data, "limit", default=8, lo=1, hi=24)
             _reload_modules(core.languages, core.project, core.collab, core.workspace_collab)
             ws_dir = get_active_workspace()
             files = core.project.scan_workspace_files(ws_dir, DEFAULT_WORKSPACE)
@@ -1032,7 +1346,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 # 未有任务级授权时，仅当人工在宿主 UI 显式确认 (confirmed=True) 才签发修订级批准
                 if not gate["can_apply"]:
                     if data.get("confirmed") is True:
-                        svc.record_decision(pid, decision="approved", reason="Lab UI explicit confirmation", host_actor="human_ui")
+                        svc.record_decision(pid, decision="approved", reason="Lab local API confirmation", host_actor="local_api")
                     else:
                         self._send_json({
                             "ok": False,
@@ -1046,7 +1360,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 applied = svc.apply_proposal(
                     pid,
                     idempotency_key=str(data.get("idempotency_key", "")).strip(),
-                    host_actor="human_ui",
+                    host_actor="local_api",
                 )
             except core.review_service.ReviewError as err:
                 payload = err.to_payload()
@@ -1158,7 +1472,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
 
         if route == "/api/lab/watch/revert":
             rel_path = str(data.get("path", "")).strip()
-            step_num = int(data.get("step_num", 0))
+            step_num = _int_field(data, "step_num", default=0, lo=0, hi=100000)
             if not rel_path:
                 self._send_json({"ok": False, "error": "Missing path"}, 400)
                 return
@@ -1207,7 +1521,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             mode = str(data.get("mode", "sandbox")).strip()
             task = str(data.get("task", ""))
             custom_cmd = str(data.get("custom_cmd", ""))
-            timeout_sec = int(data.get("timeout_sec", 180))
+            timeout_sec = _int_field(data, "timeout_sec", default=180, lo=1, hi=3600)
             task_auth_id = str(data.get("task_auth_id", "")).strip()
             if not rel_path:
                 self._send_json({"ok": False, "error_code": "missing_path", "error": "Missing target file path"}, 400)
@@ -1300,6 +1614,63 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             return
 
         # =====================================================================
+        # 多视角流程图蓝图与双向骨架 API (/api/flowchart/*)
+        # =====================================================================
+        if route == "/api/flowchart/blueprints/create":
+            _reload_modules(core.flowchart_blueprint)
+            out = core.flowchart_blueprint.create_blueprint(
+                get_active_workspace(),
+                template=str(data.get("template", "architecture")),
+                title=str(data.get("title", "")),
+                lang=str(data.get("lang", "zh")),
+                app_root_dir=DEFAULT_WORKSPACE,
+                dsl=data.get("dsl") if isinstance(data.get("dsl"), str) else None,
+            )
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/flowchart/blueprints/save":
+            _reload_modules(core.flowchart_blueprint)
+            out = core.flowchart_blueprint.save_blueprint(
+                get_active_workspace(),
+                plan=data.get("plan") if isinstance(data.get("plan"), dict) else None,
+                plan_id=str(data.get("plan_id", "")),
+                dsl=data.get("dsl") if isinstance(data.get("dsl"), str) else None,
+            )
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        if route == "/api/flowchart/blueprints/select":
+            _reload_modules(core.flowchart_blueprint)
+            out = core.flowchart_blueprint.set_active_blueprint(
+                get_active_workspace(),
+                plan_id=str(data.get("plan_id", "")),
+            )
+            self._send_json(out, 200 if out.get("ok") else 404)
+            return
+
+        if route == "/api/flowchart/blueprints/delete":
+            _reload_modules(core.flowchart_blueprint)
+            out = core.flowchart_blueprint.delete_blueprint(
+                get_active_workspace(),
+                plan_id=str(data.get("plan_id", "")),
+            )
+            self._send_json(out, 200 if out.get("ok") else 404)
+            return
+
+        if route == "/api/flowchart/dsl/parse":
+            _reload_modules(core.flowchart_blueprint)
+            dsl_text = data.get("dsl")
+            if not isinstance(dsl_text, str):
+                self._send_json({"ok": False, "error": "缺少 dsl 文本"}, 400)
+                return
+            base_plan = data.get("base_plan") if isinstance(data.get("base_plan"), dict) else None
+            parsed = core.flowchart_blueprint.parse_dsl_to_plan(dsl_text, base_plan=base_plan)
+            enriched = core.flowchart_blueprint.enrich_plan(get_active_workspace(), parsed["plan"])
+            self._send_json({"ok": True, "warnings": parsed["warnings"], **enriched})
+            return
+
+        # =====================================================================
         # 软件内自动检查与自动下载更新 API (/api/update/*)
         # =====================================================================
         if route == "/api/update/settings":
@@ -1333,7 +1704,56 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._send_json(out, 200 if out.get("ok") else 400)
             return
 
-        self._send_json({"error": "Unknown POST endpoint"}, 404)
+        # =====================================================================
+        # 工作区 @AI:* 协议规范一键导入 API (/api/workspace/protocol/*)
+        # =====================================================================
+        if route == "/api/workspace/protocol/preview":
+            _reload_modules(core.languages, core.project, core.protocol_import)
+            raw_targets = data.get("targets")
+            target_ids = [str(x) for x in raw_targets] if isinstance(raw_targets, list) else None
+            lang_mode = str(data.get("lang", "bilingual") or "bilingual")
+            sync_mode = str(data.get("sync_mode", "pointer") or "pointer")
+            out = core.protocol_import.inspect_workspace_protocol(
+                get_active_workspace(),
+                lang_mode=lang_mode,
+                sync_mode=sync_mode,
+                target_ids=target_ids,
+                include_diff=True,
+            )
+            self._send_json(out)
+            return
+
+        if route == "/api/workspace/protocol/apply":
+            _reload_modules(core.languages, core.project, core.protocol_import)
+            raw_targets = data.get("targets")
+            target_ids = [str(x) for x in raw_targets] if isinstance(raw_targets, list) else None
+            lang_mode = str(data.get("lang", "bilingual") or "bilingual")
+            sync_mode = str(data.get("sync_mode", "pointer") or "pointer")
+            out = core.protocol_import.apply_workspace_protocol(
+                get_active_workspace(),
+                target_ids=target_ids,
+                lang_mode=lang_mode,
+                sync_mode=sync_mode,
+            )
+            self._send_json(out, 200 if (out.get("ok") or out.get("partial_ok")) else 400)
+            return
+
+        if route == "/api/workspace/protocol/remove":
+            _reload_modules(core.languages, core.project, core.protocol_import)
+            raw_targets = data.get("targets")
+            target_ids = [str(x) for x in raw_targets] if isinstance(raw_targets, list) else None
+            lang_mode = str(data.get("lang", "bilingual") or "bilingual")
+            sync_mode = str(data.get("sync_mode", "pointer") or "pointer")
+            out = core.protocol_import.remove_workspace_protocol(
+                get_active_workspace(),
+                target_ids=target_ids,
+                lang_mode=lang_mode,
+                sync_mode=sync_mode,
+            )
+            self._send_json(out, 200 if out.get("ok") else 400)
+            return
+
+        self._fail("not_found", "Unknown POST endpoint", 404)
 
     def _serve_index_html(self, filepath: Path):
         """输出入口 HTML 并自动为 /ui/*.css 与 /ui/*.js 附加文件 mtime 版本戳，避免 WKWebView/WebView2 样式旧缓存。"""
@@ -1360,6 +1780,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             html_text,
         )
         content = stamped.encode("utf-8")
+        self._responded = True
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -1376,6 +1797,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         mime, _ = mimetypes.guess_type(str(filepath))
         mime = mime or "application/octet-stream"
         content = filepath.read_bytes()
+        self._responded = True
         self.send_response(200)
         is_text_mime = (
             mime.startswith("text/")
@@ -1463,6 +1885,13 @@ def main():
         if not args.no_window:
             launch_desktop_window(url)
         return
+
+    # Host / Origin 守卫允许的主机名：本机回环名 + 显式指定的具体监听地址（通配地址不放行任意 Host）。
+    allowed_hosts = list(LOOPBACK_HOSTS)
+    bind_host = (args.host or "").strip().lower()
+    if bind_host and bind_host not in ("0.0.0.0", "::", "[::]"):
+        allowed_hosts.append(f"[{bind_host}]" if ":" in bind_host and not bind_host.startswith("[") else bind_host)
+    server.vibedoc_allowed_hosts = tuple(dict.fromkeys(allowed_hosts))
 
     actual_port = server.server_address[1]
     url = f"http://{args.host}:{actual_port}"

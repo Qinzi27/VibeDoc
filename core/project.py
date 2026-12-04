@@ -297,7 +297,7 @@ def detect_project_profile(workspace_dir: Path, rel_files: List[str], app_root_d
         for spec in LANGUAGE_SPECS:
             if not spec.project_markers or not spec.project_type:
                 continue
-            if spec.id in ("python", "javascript"):
+            if spec.id in ("python", "javascript", "commonjs"):
                 continue
             for marker in spec.project_markers:
                 if marker.startswith("*."):
@@ -314,7 +314,7 @@ def detect_project_profile(workspace_dir: Path, rel_files: List[str], app_root_d
                 break
 
         ts_count = lang_counts.get("typescript", 0) + lang_counts.get("tsx", 0)
-        js_count = lang_counts.get("javascript", 0) + lang_counts.get("jsx", 0)
+        js_count = lang_counts.get("javascript", 0) + lang_counts.get("commonjs", 0) + lang_counts.get("jsx", 0)
         py_count = lang_counts.get("python", 0)
 
         if matched_spec is not None:

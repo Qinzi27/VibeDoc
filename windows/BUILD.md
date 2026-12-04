@@ -28,3 +28,7 @@ To skip the installer and only build the portable ZIP:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1 -SkipInstaller
 ```
+
+## WinUI 3 Native Shell Handoff
+
+For building the next-generation native Windows 11/10 **WinUI 3 + WebView2** shell (matching `macos/VibeDocSwiftUI/`, using the already-wired `window.VibeNativeShellBridge` & `data-vibe-shell="winui3"` frontend bridge), see [WINUI3_HANDOFF.md](WINUI3_HANDOFF.md).

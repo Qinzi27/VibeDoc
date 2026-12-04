@@ -472,6 +472,9 @@ window.VibeUpdater = (function () {
     renderPrefsSection();
     renderTopbarAndStatusbar();
     renderModal();
+    try {
+      window.dispatchEvent(new CustomEvent("vibedoc:update-status", { detail: statusData }));
+    } catch (_) {}
   }
 
   function openModal(opts) {
@@ -610,6 +613,7 @@ window.VibeUpdater = (function () {
     init,
     openModal,
     closeModal,
+    refreshStatus: fetchStatus,
     checkNow,
     startDownload,
     cancelDownload,

@@ -29,9 +29,11 @@ Read annotated source as blocks, follow function calls, and review proposed edit
 
 Created and maintained by **Zhenyu He (@Qinzi27)**. Copyright © 2026 Zhenyu He.
 
-VibeDoc（含 v0.5.0）按 GNU 通用公共许可证第 3 版发布。商业使用可按 GPL 条款进行。如需其他许可条款，请联系作者。
+VibeDoc 软件代码（含 v0.5.0）按 GNU 通用公共许可证第 3 版发布。商业使用可按 GPL 条款进行。如需其他许可条款，请联系作者。
 
-VibeDoc, including v0.5.0, is licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). For alternative commercial licensing of code controlled by the author, contact the maintainer. [License](LICENSE) · [Licensing inquiries](https://github.com/Qinzi27/VibeDoc/issues/new)
+VibeDoc source code, including v0.5.0, is licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). For alternative commercial licensing of code controlled by the author, contact the maintainer. [License](LICENSE) · [Licensing inquiries](https://github.com/Qinzi27/VibeDoc/issues/new)
+
+PBMC3K 示例中的两份 CSV 派生自 10x Genomics 的公开数据，采用 CC BY 4.0。The two derived PBMC3K data tables carry the original dataset’s CC BY 4.0 attribution. [数据来源与复算方法 / Dataset credits](examples/review_showcase/pbmc3k/README.md)
 
 [下载 Windows / macOS · Desktop downloads](https://github.com/Qinzi27/VibeDoc/releases/latest)
 
@@ -77,7 +79,9 @@ python3 -m experiments.preflight_lab demo
 
 ### 统一变更审查与确定性 QC 参数预览（Unified Change Review）
 
-在顶栏切换到 **「变更审查」(`⌘4` / `Ctrl+4`)**，可在离线状态下完成 **Python 源码修改** 与 **JSON 参数修改** 的完整受控审查闭环：内容感知差异（支持按修改组部分接受）、机器检查（区分 `PASS / FAIL / NOT_RUN / UNSUPPORTED / ERROR`）、合成 QC 数据的精确对象集合变化预览（`(dataset_id, sample_id, cell_id)`，含「同数异集」识别）、任务级授权与逐修订人工批准分离、冲突保护与原子写回，以及持久化历史与回退提案。内置示例位于 [`examples/review_showcase/`](examples/review_showcase/README.md)，完整设计与信任边界说明见 [`docs/CHANGE_REVIEW.md`](docs/CHANGE_REVIEW.md)。
+在顶栏切换到 **变更审查**（`⌘4` / `Ctrl+4`），可离线审阅 Python 源码或 JSON 参数的候选修改，查看逐项检查、决定和写回记录。选择「新建提案 → 公开数据与内置示例 → PBMC3K → 审查 QC 阈值」，可查看哪些细胞因阈值变化而新保留或新排除，并导出带 barcode、指标值和原因的清单。[审查说明](docs/CHANGE_REVIEW.md)
+
+The PBMC3K example compares QC decisions on 2,700 barcodes with an independent R reference. The six-row synthetic example also demonstrates how two filters can keep equal numbers of cells while selecting different cells. [Example guide](examples/review_showcase/README.md)
 
 ### 可迁移约束校验试作
 

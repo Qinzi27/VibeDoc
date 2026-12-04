@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/ui/style.css" />
   <link rel="stylesheet" href="/ui/layout.css" />
   <link rel="stylesheet" href="/ui/review.css" />
+  <link rel="stylesheet" href="/ui/flowchart-studio.css" />
 </head>
 <body>
   <!-- 顶部桌面应用菜单栏 (File / Edit / View / Window / Help + Settings) -->
@@ -344,6 +345,7 @@
             <button type="button" id="btn-load-path" class="btn btn-primary btn-xs" data-i18n="btn_load_path">读取</button>
           </div>
           <div id="project-profile-card" class="project-profile-card"></div>
+          <div id="protocol-onboarding-banner" class="proto-onboarding-banner hidden" role="region" aria-label="Protocol Setup"></div>
         </div>
 
         <!-- 左侧栏视图切换：文件 / 大纲 / 上下双区 -->
@@ -449,38 +451,157 @@
         <!-- 模式 1: 架构渲染器视图 -->
         <div id="view-blocks" class="canvas-container"></div>
 
-        <!-- 模式 2: 全宽交互流程图视图 -->
+        <!-- 模式 2: 多视角流程图规划与单文件执行流视图 -->
         <div id="view-flowchart" class="canvas-container" style="display:none;">
           <div class="panel-box flowchart-stage-panel">
             <div class="panel-header flowchart-toolbar">
-              <div class="flowchart-toolbar-title">
-                <div class="panel-title-row">
-                  <span data-icon="flowchart" data-icon-size="15"></span>
-                  <strong data-i18n="flowchart_stage_title">文档架构流程图</strong>
-                  <span id="flowchart-meta-pill" class="meta-subtle-pill"></span>
+              <div class="flowchart-toolbar-left">
+                <div class="flowchart-toolbar-top-row">
+                  <div class="flow-mode-switch" role="group" aria-label="Flowchart Mode">
+                    <button type="button" class="flow-mode-btn active" data-flow-mode="blueprint" aria-pressed="true">
+                      <span data-icon="layers" data-icon-size="13"></span>
+                      <span class="flow-mode-label">规划蓝图</span>
+                    </button>
+                    <button type="button" class="flow-mode-btn" data-flow-mode="document" aria-pressed="false">
+                      <span data-icon="flowchart" data-icon-size="13"></span>
+                      <span class="flow-mode-label">当前文件流</span>
+                    </button>
+                  </div>
+
+                  <div id="bp-plan-picker-wrap" class="bp-plan-picker-wrap">
+                    <select id="bp-plan-select" class="bp-plan-select" aria-label="Select Blueprint"></select>
+                    <div id="bp-new-menu-wrap" class="bp-new-menu-wrap">
+                      <button type="button" id="btn-bp-new-plan" class="bp-toolbar-btn bp-btn-primary">
+                        <span data-icon="plus" data-icon-size="12"></span>
+                        <span id="lbl-bp-new">新建</span>
+                      </button>
+                      <div id="bp-new-dropdown" class="bp-new-dropdown hidden" role="menu"></div>
+                    </div>
+                    <span id="bp-stats-pill" class="meta-subtle-pill" style="display:none;"></span>
+                  </div>
+
+                  <div id="doc-flow-title-wrap" class="panel-title-row" style="display:none;">
+                    <span data-icon="flowchart" data-icon-size="15"></span>
+                    <strong data-i18n="flowchart_stage_title">文档架构流程图</strong>
+                    <span id="flowchart-meta-pill" class="meta-subtle-pill"></span>
+                  </div>
                 </div>
-                <div class="panel-desc" data-i18n="flowchart_stage_desc">自动提取章节、@AI:* 语义块与函数调用链路，点击节点即可定位或编辑</div>
+                <div id="flowchart-stage-desc" class="panel-desc">多视角规划模块化框架：画布轻编辑与骨架文本实时双向同步，节点可直连真实源码与 @AI:* 区块</div>
               </div>
+
               <div class="flowchart-toolbar-controls" role="toolbar" aria-label="Flowchart Controls">
-                <div class="flow-density-seg">
-                  <button type="button" id="btn-flow-detailed" class="flow-ctrl-seg active" data-flow-density="detailed" data-i18n="flow_detailed">详览</button>
-                  <button type="button" id="btn-flow-compact" class="flow-ctrl-seg" data-flow-density="compact" data-i18n="flow_compact">紧凑</button>
+                <!-- 规划蓝图控制组 -->
+                <div id="bp-controls-bar" class="bp-controls-bar">
+                  <div class="flow-density-seg" role="group" aria-label="Blueprint Perspective Projection">
+                    <button type="button" class="flow-ctrl-seg active" data-bp-projection="lanes">泳道分层</button>
+                    <button type="button" class="flow-ctrl-seg" data-bp-projection="flow">依赖拓扑</button>
+                    <button type="button" class="flow-ctrl-seg" data-bp-projection="status">开发治理</button>
+                  </div>
+                  <button type="button" id="btn-bp-toggle-dsl" class="bp-toolbar-btn" title="切换极简骨架文本双向编辑器">
+                    <span data-icon="code" data-icon-size="12"></span>
+                    <span id="lbl-bp-dsl">骨架文本</span>
+                  </button>
+                  <button type="button" id="btn-bp-add-lane" class="bp-toolbar-btn" title="新增泳道分组">
+                    <span data-icon="columns" data-icon-size="12"></span>
+                    <span id="lbl-bp-add-lane">泳道</span>
+                  </button>
+                  <button type="button" id="btn-bp-add-node" class="bp-toolbar-btn" title="新增模块节点">
+                    <span data-icon="plus" data-icon-size="12"></span>
+                    <span id="lbl-bp-add-node">模块</span>
+                  </button>
+                  <button type="button" id="btn-bp-connect-mode" class="bp-toolbar-btn" title="点击两个模块建立依赖连线">
+                    <span data-icon="link" data-icon-size="12"></span>
+                    <span id="lbl-bp-connect">连线</span>
+                  </button>
+                  <button type="button" id="btn-bp-export" class="bp-toolbar-btn" title="复制蓝图 Markdown 规格（含骨架与源码绑定状态）">
+                    <span data-icon="copy" data-icon-size="12"></span>
+                    <span id="lbl-bp-export">复制规格</span>
+                  </button>
+                  <button type="button" id="btn-bp-refresh" class="icon-btn icon-btn-xs" title="刷新绑定源码实时状态">
+                    <span data-icon="refresh-cw" data-icon-size="13"></span>
+                  </button>
+                  <button type="button" id="btn-bp-delete-plan" class="icon-btn icon-btn-xs" title="删除当前蓝图">
+                    <span data-icon="trash" data-icon-size="13"></span>
+                  </button>
+                  <div class="flow-zoom-group">
+                    <button type="button" id="btn-bp-zoom-out" class="icon-btn icon-btn-xs" title="缩小 (-)">
+                      <span data-icon="zoom-out" data-icon-size="13"></span>
+                    </button>
+                    <span id="bp-zoom-readout" class="flow-zoom-readout">100%</span>
+                    <button type="button" id="btn-bp-zoom-in" class="icon-btn icon-btn-xs" title="放大 (+)">
+                      <span data-icon="zoom-in" data-icon-size="13"></span>
+                    </button>
+                    <button type="button" id="btn-bp-zoom-reset" class="icon-btn icon-btn-xs" title="重置缩放与视角">
+                      <span data-icon="scan" data-icon-size="13"></span>
+                    </button>
+                  </div>
                 </div>
-                <div class="flow-zoom-group">
-                  <button type="button" id="btn-flow-zoom-out" class="icon-btn icon-btn-xs" title="缩小 (-)">
-                    <span data-icon="zoom-out" data-icon-size="13"></span>
-                  </button>
-                  <span id="flow-zoom-readout" class="flow-zoom-readout">100%</span>
-                  <button type="button" id="btn-flow-zoom-in" class="icon-btn icon-btn-xs" title="放大 (+)">
-                    <span data-icon="zoom-in" data-icon-size="13"></span>
-                  </button>
-                  <button type="button" id="btn-flow-zoom-reset" class="icon-btn icon-btn-xs" title="重置缩放与视角">
-                    <span data-icon="scan" data-icon-size="13"></span>
-                  </button>
+
+                <!-- 单文件执行流控制组（原有） -->
+                <div id="doc-flow-controls" class="doc-flow-controls hidden">
+                  <div class="flow-density-seg">
+                    <button type="button" id="btn-flow-detailed" class="flow-ctrl-seg active" data-flow-density="detailed" data-i18n="flow_detailed">详览</button>
+                    <button type="button" id="btn-flow-compact" class="flow-ctrl-seg" data-flow-density="compact" data-i18n="flow_compact">紧凑</button>
+                  </div>
+                  <div class="flow-zoom-group">
+                    <button type="button" id="btn-flow-zoom-out" class="icon-btn icon-btn-xs" title="缩小 (-)">
+                      <span data-icon="zoom-out" data-icon-size="13"></span>
+                    </button>
+                    <span id="flow-zoom-readout" class="flow-zoom-readout">100%</span>
+                    <button type="button" id="btn-flow-zoom-in" class="icon-btn icon-btn-xs" title="放大 (+)">
+                      <span data-icon="zoom-in" data-icon-size="13"></span>
+                    </button>
+                    <button type="button" id="btn-flow-zoom-reset" class="icon-btn icon-btn-xs" title="重置缩放与视角">
+                      <span data-icon="scan" data-icon-size="13"></span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
-            <div id="flowchart-viewport" class="flowchart-viewport">
+
+            <!-- 规划蓝图 3 栏联动工作台（骨架文本 | 多视角画布 | 上下文属性面板） -->
+            <div id="flowchart-blueprint-stage" class="bp-workspace">
+              <aside id="bp-dsl-pane" class="bp-dsl-pane hidden" aria-label="Outline DSL Editor">
+                <div class="bp-pane-head">
+                  <span class="bp-pane-head-title">
+                    <span data-icon="code" data-icon-size="13"></span>
+                    <span id="bp-dsl-pane-title">骨架大纲（双向同步）</span>
+                  </span>
+                  <div class="bp-pane-head-actions">
+                    <span id="bp-dsl-sync-pill" class="bp-sync-pill">已双向同步</span>
+                    <button type="button" id="btn-bp-dsl-format" class="bp-toolbar-btn" style="height:22px;padding:0 6px;font-size:11px;">格式化</button>
+                    <button type="button" id="btn-bp-close-dsl" class="icon-btn icon-btn-xs" title="收起骨架编辑器">
+                      <span data-icon="x" data-icon-size="13"></span>
+                    </button>
+                  </div>
+                </div>
+                <textarea id="bp-dsl-textarea" class="bp-dsl-textarea" spellcheck="false" aria-label="Flowchart Outline DSL"></textarea>
+                <div id="bp-dsl-warnings" class="bp-dsl-warnings hidden"></div>
+                <div id="bp-dsl-cheatsheet" class="bp-dsl-cheatsheet"></div>
+              </aside>
+
+              <section class="bp-canvas-shell" aria-label="Blueprint Canvas">
+                <div id="bp-connect-banner" class="bp-connect-banner hidden"></div>
+                <div id="bp-cycle-banner" class="bp-cycle-banner hidden"></div>
+                <div id="bp-canvas-viewport" class="bp-canvas-viewport">
+                  <div id="bp-canvas-inner" class="bp-canvas-inner"></div>
+                </div>
+                <div id="bp-toast" class="bp-toast" role="status" aria-live="polite"></div>
+              </section>
+
+              <aside id="bp-inspector-pane" class="bp-inspector-pane hidden" aria-label="Blueprint Element Inspector">
+                <div class="bp-pane-head">
+                  <span id="bp-inspector-title" class="bp-pane-head-title">模块属性</span>
+                  <button type="button" id="btn-bp-close-inspector" class="icon-btn icon-btn-xs" title="关闭面板 (Esc)">
+                    <span data-icon="x" data-icon-size="13"></span>
+                  </button>
+                </div>
+                <div id="bp-inspector-body" class="bp-inspector-body"></div>
+              </aside>
+            </div>
+
+            <!-- 单文件执行流画布（原有） -->
+            <div id="flowchart-viewport" class="flowchart-viewport hidden">
               <div id="flowchart-stage-container" class="flowchart-stage-inner"></div>
             </div>
           </div>
@@ -826,18 +947,24 @@
     </div>
   </div>
 
+  <!-- 一键导入 @AI:* 协作规范 Modal -->
+  <div id="protocol-import-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="proto-modal-title"></div>
+
   <script src="/ui/icons.js"></script>
   <script src="/ui/themes.js"></script>
   <script src="/ui/layout.js"></script>
   <script src="/ui/theme-studio.js"></script>
   <script src="/ui/renderers.js"></script>
+  <script src="/ui/flowchart-studio.js"></script>
   <script src="/ui/review.js"></script>
   <script src="/ui/lab.js"></script>
   <script src="/ui/backlog.js"></script>
   <script src="/ui/guide.js"></script>
   <script src="/ui/updater.js"></script>
+  <script src="/ui/protocol-import.js"></script>
   <script src="/ui/command-palette.js"></script>
   <script src="/ui/settings-menu.js"></script>
+  <script src="/ui/desktop-ux.js"></script>
   <script src="/ui/main.js"></script>
 </body>
 </html>

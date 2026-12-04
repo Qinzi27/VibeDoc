@@ -21,6 +21,7 @@ else
 fi
 
 MODE="standalone"
+SHELL_TYPE="swiftui"
 PYTHON_MINOR="3.12"
 PYTHON_RELEASE_TAG="${VIBEDOC_PYTHON_RELEASE_TAG:-latest}"
 PYTHON_TARBALL="${VIBEDOC_PYTHON_TARBALL:-}"
@@ -41,6 +42,9 @@ Options:
                                    standalone: self-contained .app with embedded Python 3.12 (default)
                                    lightweight: self-contained app source using system Python 3.9+
                                    dev-launcher: only recompile repo VibeDoc.app universal binary
+  --shell <swiftui|objc>           Native macOS shell implementation:
+                                   swiftui: native SwiftUI window/toolbar/settings (macOS 13+, default)
+                                   objc: legacy Cocoa Objective-C shell (macOS 12+)
   --version <x.y.z>                Override version (default: ${VERSION} from VERSION)
   --python-release-tag <tag>       python-build-standalone release tag (default: latest)
   --python-tarball <path>          Use a pre-downloaded python-build-standalone .tar.gz
@@ -57,6 +61,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --arch) ARCH="$2"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
+    --shell) SHELL_TYPE="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
     --python-release-tag) PYTHON_RELEASE_TAG="$2"; shift 2 ;;
     --python-tarball) PYTHON_TARBALL="$2"; shift 2 ;;
@@ -69,6 +74,11 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1" >&2; usage; exit 2 ;;
   esac
 done
+
+case "${SHELL_TYPE}" in
+  swiftui|objc) ;;
+  *) echo "Unsupported --shell: ${SHELL_TYPE} (expected 'swiftui' or 'objc')" >&2; exit 2 ;;
+esac
 
 case "${ARCH}" in
   arm64|aarch64) ARCH="arm64"; CLANG_ARCHS=(-arch arm64); PY_TRIPLE="aarch64-apple-darwin" ;;
@@ -87,17 +97,69 @@ compile_launcher() {
   shift
   local arch_flags=("$@")
   mkdir -p "$(dirname "${output_bin}")"
-  echo "==> Compiling macOS native launcher (${arch_flags[*]}) -> ${output_bin}"
-  clang -Wall -Wextra -O2 "${arch_flags[@]}" \
-    -mmacosx-version-min=12.0 -fobjc-arc \
-    -framework Cocoa -framework WebKit \
-    "${ROOT_DIR}/macos/VibeDocLauncher.m" \
-    -o "${output_bin}"
+
+  if [[ "${SHELL_TYPE}" == "swiftui" ]]; then
+    local swift_sources=(
+      "${ROOT_DIR}/macos/VibeDocSwiftUI/AppState.swift"
+      "${ROOT_DIR}/macos/VibeDocSwiftUI/BackendManager.swift"
+      "${ROOT_DIR}/macos/VibeDocSwiftUI/WebViewContainer.swift"
+      "${ROOT_DIR}/macos/VibeDocSwiftUI/SettingsView.swift"
+      "${ROOT_DIR}/macos/VibeDocSwiftUI/VibeDocApp.swift"
+    )
+    local target_archs=()
+    local prev=""
+    for tok in "${arch_flags[@]}"; do
+      if [[ "${prev}" == "-arch" ]]; then
+        target_archs+=("${tok}")
+      fi
+      prev="${tok}"
+    done
+
+    local module_cache="/tmp/vibedoc-swift-module-cache"
+    mkdir -p "${module_cache}"
+    echo "==> Compiling macOS SwiftUI native shell (${target_archs[*]}) -> ${output_bin}"
+    if [[ "${#target_archs[@]}" -eq 1 ]]; then
+      swiftc -O -parse-as-library \
+        -module-cache-path "${module_cache}" \
+        -target "${target_archs[0]}-apple-macos13.0" \
+        -framework SwiftUI -framework AppKit -framework WebKit \
+        "${swift_sources[@]}" \
+        -o "${output_bin}"
+    else
+      local tmp_dir
+      tmp_dir="$(mktemp -d "/tmp/vibedoc-swiftui-build.XXXXXX")"
+      local slices=()
+      for a in "${target_archs[@]}"; do
+        local slice="${tmp_dir}/VibeDoc.${a}"
+        echo "    -> swiftc (${a}-apple-macos13.0)"
+        swiftc -O -parse-as-library \
+          -module-cache-path "${module_cache}" \
+          -target "${a}-apple-macos13.0" \
+          -framework SwiftUI -framework AppKit -framework WebKit \
+          "${swift_sources[@]}" \
+          -o "${slice}"
+        slices+=("${slice}")
+      done
+      lipo -create "${slices[@]}" -output "${output_bin}"
+      rm -rf "${tmp_dir}"
+    fi
+  else
+    echo "==> Compiling macOS Objective-C launcher (${arch_flags[*]}) -> ${output_bin}"
+    clang -Wall -Wextra -O2 "${arch_flags[@]}" \
+      -mmacosx-version-min=12.0 -fobjc-arc \
+      -framework Cocoa -framework WebKit \
+      "${ROOT_DIR}/macos/VibeDocLauncher.m" \
+      -o "${output_bin}"
+  fi
 }
 
 write_info_plist() {
   local plist_path="$1"
   local ver="$2"
+  local min_macos="13.0"
+  if [[ "${SHELL_TYPE}" == "objc" ]]; then
+    min_macos="12.0"
+  fi
   local build_num
   build_num="$(echo "${ver}" | awk -F. '{ printf "%d", ($1 * 10000) + ($2 * 100) + $3 }')"
   cat > "${plist_path}" <<EOF
@@ -122,7 +184,7 @@ write_info_plist() {
 	<key>CFBundleVersion</key>
 	<string>${build_num}</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>12.0</string>
+	<string>${min_macos}</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
@@ -141,7 +203,7 @@ if [[ "${MODE}" == "dev-launcher" ]]; then
   compile_launcher "${ROOT_DIR}/VibeDoc.app/Contents/MacOS/VibeDoc" -arch arm64 -arch x86_64
   write_info_plist "${ROOT_DIR}/VibeDoc.app/Contents/Info.plist" "${VERSION}"
   codesign --force --sign "${SIGN_IDENTITY}" "${ROOT_DIR}/VibeDoc.app"
-  echo "==> Rebuilt local dev VibeDoc.app (universal, v${VERSION})"
+  echo "==> Rebuilt local dev VibeDoc.app (${SHELL_TYPE}, universal, v${VERSION})"
   exit 0
 fi
 

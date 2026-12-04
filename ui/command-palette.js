@@ -125,9 +125,34 @@ window.VibeCommandPalette = (function () {
     // 2. Quick Actions
     const updState = window.VibeUpdater && window.VibeUpdater.getState ? window.VibeUpdater.getState() : null;
     const autoDlOn = Boolean(updState && updState.settings && updState.settings.auto_download);
+    const protoStatus =
+      window.VibeProtocolImport && window.VibeProtocolImport.getStatus
+        ? window.VibeProtocolImport.getStatus()
+        : null;
     const isDark = document.documentElement.getAttribute("data-vibe-mode") === "dark";
 
     const actions = [
+      {
+        id: "act:import-protocol",
+        icon: "shield-check",
+        title: txt("一键导入 @AI:* 协作规范到当前目录…", "Import @AI:* Protocol Rules to Workspace…"),
+        subtitle:
+          protoStatus && protoStatus.initialized
+            ? txt(
+                `已接入 ${protoStatus.installed_count}/${protoStatus.total_targets} 个 AI 工具规则 · 查看 Diff 或同步更新`,
+                `${protoStatus.installed_count}/${protoStatus.total_targets} AI rule files active · Review diff or sync`
+              )
+            : txt(
+                "按环境智能探测 Claude / Codex / Gemini / Cursor / Windsurf / Copilot / Cline 并安全写入",
+                "Auto-detect Claude, Codex, Gemini, Cursor, Windsurf, Copilot & Cline and import safely"
+              ),
+        searchText: "protocol import rules init agents claude codex gemini cursor windsurf copilot cline roo @ai 规范 导入 初始化 规则 标签",
+        run() {
+          if (window.VibeProtocolImport && window.VibeProtocolImport.open) {
+            window.VibeProtocolImport.open();
+          }
+        },
+      },
       {
         id: "act:open-settings",
         icon: "settings",

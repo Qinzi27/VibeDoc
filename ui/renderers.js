@@ -221,8 +221,9 @@ window.VibeRendererRegistry = (function () {
       blockEnd: "*/",
       kwClass: "js-kw",
       keywords:
-        "import|export|default|from|as|function|async|await|const|let|var|return|class|extends|new|if|else|for|of|in|while|do|switch|case|break|continue|try|catch|finally|throw|typeof|instanceof|void|delete|yield|static|get|set|super|this|true|false|null|undefined",
-      types: "Promise|Array|Map|Set|Record|Date|RegExp|Error|Object|Number|String|Boolean|Symbol|BigInt|Uint8Array",
+        "import|export|default|from|as|require|module|exports|function|async|await|const|let|var|return|class|extends|new|if|else|for|of|in|while|do|switch|case|break|continue|try|catch|finally|throw|typeof|instanceof|void|delete|yield|static|get|set|super|this|true|false|null|undefined",
+      types:
+        "Promise|Array|Map|Set|Record|Date|RegExp|Error|Object|Number|String|Boolean|Symbol|BigInt|Uint8Array|Buffer|process|__dirname|__filename|globalThis",
     });
   }
 
@@ -1219,7 +1220,7 @@ window.VibeRendererRegistry = (function () {
   }
 
   registerFencedHighlighter(["python", "py"], highlightPythonCode);
-  registerFencedHighlighter(["javascript", "js", "mjs", "cjs", "json"], highlightJsCode);
+  registerFencedHighlighter(["javascript", "js", "mjs", "cjs", "commonjs", "json"], highlightJsCode);
   registerFencedHighlighter(["jsx"], (c) => highlightTsCode(c, true));
   registerFencedHighlighter(["ts", "typescript", "mts", "cts"], (c) => highlightTsCode(c, false));
   registerFencedHighlighter(["tsx"], (c) => highlightTsCode(c, true));
@@ -1877,7 +1878,7 @@ window.VibeRendererRegistry = (function () {
     [".py", { id: "python", tag: "PY", icon: "🐍", commentLine: "#", commentBlock: null, highlight: highlightPythonCode }],
     [".js", { id: "javascript", tag: "JS", icon: "⚡", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightJsCode }],
     [".mjs", { id: "javascript", tag: "JS", icon: "⚡", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightJsCode }],
-    [".cjs", { id: "javascript", tag: "JS", icon: "⚡", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightJsCode }],
+    [".cjs", { id: "commonjs", tag: "CJS", icon: "📦", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightJsCode }],
     [".jsx", { id: "jsx", tag: "JSX", icon: "⚛️", commentLine: "//", commentBlock: ["/*", "*/"], highlight: (c) => highlightTsCode(c, true) }],
     [".ts", { id: "typescript", tag: "TS", icon: "🔷", commentLine: "//", commentBlock: ["/*", "*/"], highlight: (c) => highlightTsCode(c, false) }],
     [".mts", { id: "typescript", tag: "TS", icon: "🔷", commentLine: "//", commentBlock: ["/*", "*/"], highlight: (c) => highlightTsCode(c, false) }],
@@ -1916,15 +1917,106 @@ window.VibeRendererRegistry = (function () {
   }
 
   // ---------------------------------------------------------------------------
-  // 内置扩展语言 2: JavaScript / TypeScript / TSX / JSX 家族结构化渲染器
-  // 自动提取顶部 JSDoc、多行 ESM import / import type / CommonJS require 依赖胶囊与符号卡片
+  // 内置扩展语言 2: JavaScript / CommonJS (.cjs) / TypeScript / TSX / JSX 家族结构化渲染器
+  // 自动提取顶部 JSDoc、单/多行 ESM import 与 CommonJS require 依赖胶囊、导出接口摘要与符号卡片
   // ---------------------------------------------------------------------------
+  const NODE_BUILTIN_MODULES = new Set([
+    "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "constants",
+    "crypto", "dgram", "diagnostics_channel", "dns", "domain", "events", "fs", "fs/promises",
+    "http", "http2", "https", "inspector", "module", "net", "os", "path", "path/posix",
+    "path/win32", "perf_hooks", "process", "punycode", "querystring", "readline",
+    "readline/promises", "repl", "stream", "stream/consumers", "stream/promises",
+    "stream/web", "string_decoder", "timers", "timers/promises", "tls", "trace_events",
+    "tty", "url", "util", "v8", "vm", "wasi", "worker_threads", "zlib",
+  ]);
+
+  function isNodeBuiltinModule(modName) {
+    const clean = String(modName || "").trim();
+    return clean.startsWith("node:") || NODE_BUILTIN_MODULES.has(clean);
+  }
+
+  function extractCjsExportSymbols(codeText) {
+    const out = [];
+    const seen = new Set();
+    const pushName = (name) => {
+      const cleaned = String(name || "").trim();
+      if (cleaned && !seen.has(cleaned) && !["default", "function", "class", "async"].includes(cleaned)) {
+        seen.add(cleaned);
+        out.push(cleaned);
+      }
+    };
+
+    const raw = String(codeText || "");
+    const propRe = /^\s*(?:module\.)?exports\.([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=/gm;
+    let pm;
+    while ((pm = propRe.exec(raw)) !== null) pushName(pm[1]);
+
+    const objMatch = raw.match(/^\s*module\.exports\s*=\s*\{/m);
+    if (objMatch) {
+      const start = objMatch.index + objMatch[0].length;
+      const body = raw.slice(start);
+      let depth = 1;
+      let inStr = null;
+      let escaped = false;
+      let top = "";
+      for (let idx = 0; idx < body.length && depth > 0; idx++) {
+        const ch = body[idx];
+        const nxt = body[idx + 1] || "";
+        if (inStr) {
+          if (escaped) escaped = false;
+          else if (ch === "\\") escaped = true;
+          else if (ch === inStr) inStr = null;
+          continue;
+        }
+        if (ch === "/" && nxt === "/") {
+          while (idx < body.length && body[idx] !== "\n") idx++;
+          continue;
+        }
+        if (ch === "/" && nxt === "*") {
+          idx += 2;
+          while (idx + 1 < body.length && !(body[idx] === "*" && body[idx + 1] === "/")) idx++;
+          idx += 1;
+          continue;
+        }
+        if (ch === "'" || ch === '"' || ch === "`") {
+          inStr = ch;
+          continue;
+        }
+        if (ch === "{") {
+          depth++;
+          continue;
+        }
+        if (ch === "}") {
+          depth--;
+          if (depth === 0) break;
+          continue;
+        }
+        if (depth === 1) top += ch;
+      }
+      top.split(",").forEach((entry) => {
+        const item = entry.trim();
+        if (!item || item.startsWith("...")) return;
+        const km = item.match(/^(?:async\s+)?(?:get\s+|set\s+)?['"]?([a-zA-Z_$][a-zA-Z0-9_$]*)['"]?\s*(?::|\(|$)/);
+        if (km) pushName(km[1]);
+      });
+    }
+
+    if (out.length === 0) {
+      const single =
+        raw.match(/^\s*module\.exports\s*=\s*(?:async\s+)?(?:class|function)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)/m) ||
+        raw.match(/^\s*module\.exports\s*=\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*;?\s*$/m);
+      if (single) pushName(single[1]);
+    }
+    return out;
+  }
+
   function renderJsTsFamilySegment(rawText, seg, filename) {
     if (!rawText || !rawText.trim()) return "";
     const meta = getLanguageMeta(filename) || { id: "javascript", tag: "JS", icon: "⚡" };
     const isTs = meta.id === "typescript" || meta.id === "tsx";
     const isJsx = meta.id === "tsx" || meta.id === "jsx";
-    const accentKey = isTs ? "ts" : isJsx ? "jsx" : "js";
+    const isCjs = meta.id === "commonjs" || /\.cjs$/i.test(filename || "");
+    const accentKey = isTs ? "ts" : isJsx ? "jsx" : isCjs ? "cjs" : "js";
     const highlightFn = isTs || isJsx ? (c) => highlightTsCode(c, isJsx) : highlightJsCode;
 
     const lines = rawText.split("\n");
@@ -1936,7 +2028,8 @@ window.VibeRendererRegistry = (function () {
     const blocksHtml = [];
 
     if (seg.start_line === 1) {
-      let moduleMode = isTs ? (isJsx ? "TSX" : "TS") : isJsx ? "JSX" : "";
+      let moduleMode = isTs ? (isJsx ? "TSX" : "TS") : isJsx ? "JSX" : isCjs ? "COMMONJS" : "";
+      const extraFlags = [];
       const moduleDocLines = [];
       const importItems = [];
 
@@ -1947,10 +2040,19 @@ window.VibeRendererRegistry = (function () {
           continue;
         }
         if (t.startsWith("#!")) {
-          moduleMode = "NODE";
+          if (isCjs) {
+            if (!extraFlags.includes("NODE CLI")) extraFlags.push("NODE CLI");
+          } else {
+            moduleMode = "NODE";
+          }
           i++;
         } else if (/^['"]use (?:strict|client|server)['"];?$/.test(t)) {
-          moduleMode = t.replace(/['";]/g, "").toUpperCase();
+          const flag = t.replace(/['";]/g, "").toUpperCase();
+          if (isCjs || moduleMode) {
+            if (!extraFlags.includes(flag)) extraFlags.push(flag);
+          } else {
+            moduleMode = flag;
+          }
           i++;
         } else if (t.startsWith("/// <reference")) {
           i++;
@@ -1985,7 +2087,7 @@ window.VibeRendererRegistry = (function () {
         }
       }
 
-      // 识别顶部连续单行/多行 import / import type / require
+      // 识别顶部连续单行/多行 import / import type / CommonJS require（含多行解构、链式与副作用调用）
       while (i < lines.length) {
         const t = lines[i].trim();
         if (!t) {
@@ -2004,24 +2106,58 @@ window.VibeRendererRegistry = (function () {
           if (esmFrom) {
             if (!moduleMode) moduleMode = "ES MODULE";
             const targets = esmFrom[1].replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
-            importItems.push({ mod: esmFrom[2], targets, raw: stmt });
+            importItems.push({ mod: esmFrom[2], targets, raw: stmt, isCjsReq: false });
             i++;
             continue;
           }
           if (esmSide) {
             if (!moduleMode) moduleMode = "ES MODULE";
-            importItems.push({ mod: esmSide[1], targets: "", raw: stmt });
+            importItems.push({ mod: esmSide[1], targets: "", raw: stmt, isCjsReq: false });
             i++;
             continue;
           }
           i = startIdx;
           break;
         }
-        const cjsReq = t.match(/^(?:const|let|var)\s+(.+?)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\);?$/);
-        if (cjsReq) {
-          if (!moduleMode) moduleMode = "COMMONJS";
-          const targets = cjsReq[1].replace(/^\{|\}$/g, "").trim();
-          importItems.push({ mod: cjsReq[2], targets, raw: t });
+
+        // 1. 单行或多行解构 CommonJS require: const { a, b } = require('mod')[.prop];
+        if (/^(?:const|let|var)\s+/.test(t)) {
+          let stmt = t;
+          const startIdx = i;
+          let probe = i;
+          if (/^(?:const|let|var)\s*\{/.test(t) && !/require(?:\.resolve)?\s*\(/.test(t)) {
+            while (probe + 1 < lines.length && probe - startIdx < 24) {
+              probe++;
+              stmt += " " + lines[probe].trim();
+              if (/\}\s*=\s*require(?:\.resolve)?\s*\(/.test(stmt)) break;
+              if (lines[probe].trim().endsWith(";") && !stmt.includes("require")) break;
+            }
+          }
+          const cjsReq = stmt.match(
+            /^(?:const|let|var)\s+(.+?)\s*=\s*require(?:\.resolve)?\(\s*['"]([^'"]+)['"]\s*\)(?:\.([a-zA-Z_$][\w.$()'"` ,]*))?;?$/
+          );
+          if (cjsReq) {
+            if (!moduleMode || moduleMode === "USE STRICT") moduleMode = "COMMONJS";
+            const lhs = cjsReq[1].replace(/^\{\s*|\s*\}$/g, "").replace(/\s+/g, " ").trim();
+            const propSuffix = cjsReq[3] ? `.${cjsReq[3].replace(/\(.*$/, "()")}` : "";
+            importItems.push({
+              mod: cjsReq[2],
+              targets: propSuffix ? `${lhs} (${propSuffix})` : lhs,
+              raw: stmt,
+              isCjsReq: true,
+            });
+            i = probe + 1;
+            continue;
+          }
+          i = startIdx;
+          break;
+        }
+
+        // 2. 副作用 require('./bootstrap.cjs');
+        const sideReq = t.match(/^require\(\s*['"]([^'"]+)['"]\s*\);?$/);
+        if (sideReq) {
+          if (!moduleMode || moduleMode === "USE STRICT") moduleMode = "COMMONJS";
+          importItems.push({ mod: sideReq[1], targets: "", raw: t, isCjsReq: true });
           i++;
           continue;
         }
@@ -2030,25 +2166,54 @@ window.VibeRendererRegistry = (function () {
 
       if (moduleMode || moduleDocLines.length > 0 || importItems.length > 0) {
         const i18n = window.VibeI18n;
-        const importsLabel = i18n ? i18n.t("py_imports") : "依赖导入";
-        const defaultTitle = isTs ? "TypeScript Module Header" : isJsx ? "React JSX Module Header" : "JavaScript Module Header";
+        const isEn = i18n && i18n.getLang() === "en";
+        const importsLabel = isCjs || importItems.some((it) => it.isCjsReq)
+          ? (isEn ? "Requires" : "Require 依赖")
+          : (i18n ? i18n.t("py_imports") : "依赖导入");
+        const defaultTitle = isTs
+          ? "TypeScript Module Header"
+          : isJsx
+          ? "React JSX Module Header"
+          : isCjs
+          ? (isEn ? "CommonJS Module Header" : "CommonJS 模块头")
+          : "JavaScript Module Header";
         const docTitle =
           moduleDocLines.length > 0 ? escapeHtml(moduleDocLines.slice(0, 2).join(" · ")) : defaultTitle;
+
         const importPills = importItems
           .map((item) => {
+            const isLocal = /^\.\.?\//.test(item.mod);
+            const isBuiltin = !isLocal && isNodeBuiltinModule(item.mod);
+            const pillCls = isLocal
+              ? "py-import-pill cjs-req-local"
+              : isBuiltin
+              ? "py-import-pill cjs-req-builtin"
+              : "py-import-pill";
+            const hrefAttr = isLocal ? ` data-vibe-href="${escapeHtml(item.mod)}"` : "";
+            const kindHint = isLocal
+              ? (isEn ? "Click to open local module" : "点击打开本地依赖模块")
+              : isBuiltin
+              ? (isEn ? "Node.js built-in module" : "Node.js 内置模块")
+              : item.raw;
+            const badgePrefix = isBuiltin ? `<span class="cjs-req-tag">node</span>` : isLocal ? `<span class="cjs-req-tag">local</span>` : "";
             if (item.targets) {
-              return `<span class="py-import-pill" title="${escapeHtml(item.raw)}"><span class="py-imp-mod">${escapeHtml(item.mod)}</span><span class="py-imp-arrow">:</span><code class="py-imp-sym">${escapeHtml(item.targets.slice(0, 40))}</code></span>`;
+              return `<span class="${pillCls}"${hrefAttr} title="${escapeHtml(kindHint + " — " + item.raw)}">${badgePrefix}<span class="py-imp-mod">${escapeHtml(item.mod)}</span><span class="py-imp-arrow">:</span><code class="py-imp-sym">${escapeHtml(item.targets.slice(0, 44))}</code></span>`;
             }
-            return `<span class="py-import-pill" title="${escapeHtml(item.raw)}"><code class="py-imp-sym">${escapeHtml(item.mod)}</code></span>`;
+            return `<span class="${pillCls}"${hrefAttr} title="${escapeHtml(kindHint + " — " + item.raw)}">${badgePrefix}<code class="py-imp-sym">${escapeHtml(item.mod)}</code></span>`;
           })
           .join("");
+
+        const modePillsHtml = [
+          moduleMode ? `<span class="py-encoding-pill">${escapeHtml(moduleMode)}</span>` : "",
+          ...extraFlags.map((fl) => `<span class="py-encoding-pill">${escapeHtml(fl)}</span>`),
+        ].join("");
 
         blocksHtml.push(`
           <div class="py-header-card ${accentKey}-header-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑 ${meta.tag} 头文件 (L${seg.start_line}-${seg.end_line})">
             <div class="py-header-top">
               <span class="ai-badge ai-badge-${accentKey}">${window.VibeIcons ? window.VibeIcons.svg("file-code", { size: 11 }) : ""} HEADER</span>
               <span class="py-header-doc">${docTitle}</span>
-              ${moduleMode ? `<span class="py-encoding-pill">${escapeHtml(moduleMode)}</span>` : ""}
+              ${modePillsHtml}
               <span class="ai-line-tag">L${seg.start_line}-${seg.end_line}</span>
             </div>
             ${
@@ -2069,39 +2234,69 @@ window.VibeRendererRegistry = (function () {
     while (restLines.length && !restLines[restLines.length - 1].trim()) restLines.pop();
 
     if (restLines.length > 0) {
-      const sig =
-        seg.signature ||
+      const restCode = restLines.join("\n");
+      const firstCodeLine =
         restLines.find((l) => l.trim() && !l.trim().startsWith("//") && !l.trim().startsWith("/*") && !l.trim().startsWith("*")) ||
-        `${meta.tag} Module`;
+        "";
+      const sig = seg.signature || firstCodeLine || `${meta.tag} Module`;
       const purpose = seg.purpose_comment || "";
+      const trimSig = sig.trim();
+      const trimFirst = firstCodeLine.trim();
+
       let kindLabel = "MODULE";
-      if (/\binterface\s+[a-zA-Z_$]\w*/.test(sig)) {
+      let exportedSymbols = [];
+      if (/^if\s*\(\s*require\.main\s*===\s*module\s*\)/.test(trimFirst) || /^CLI Entry\b/.test(trimSig)) {
+        kindLabel = "CLI ENTRY";
+      } else if (
+        /^(?:module\.)?exports\b/.test(trimFirst) ||
+        /^module\.exports\b/.test(trimSig) ||
+        /^Object\.defineProperty\s*\(\s*(?:module\.)?exports\b/.test(trimFirst)
+      ) {
+        kindLabel = "EXPORT";
+        exportedSymbols = extractCjsExportSymbols(restCode);
+      } else if (/\binterface\s+[a-zA-Z_$]\w*/.test(trimSig)) {
         kindLabel = "INTERFACE";
-      } else if (/\btype\s+[a-zA-Z_$]\w*/.test(sig)) {
+      } else if (/\btype\s+[a-zA-Z_$]\w*/.test(trimSig)) {
         kindLabel = "TYPE";
-      } else if (/\benum\s+[a-zA-Z_$]\w*/.test(sig)) {
+      } else if (/\benum\s+[a-zA-Z_$]\w*/.test(trimSig)) {
         kindLabel = "ENUM";
-      } else if (/\bclass\s+[a-zA-Z_$]\w*/.test(sig)) {
+      } else if (/\bclass\s+[a-zA-Z_$]\w*/.test(trimSig)) {
         kindLabel = "CLASS";
-      } else if (isJsx && /\b(?:function|const)\s+[A-Z][a-zA-Z0-9_]*/.test(sig)) {
+      } else if (isJsx && /\b(?:function|const)\s+[A-Z][a-zA-Z0-9_]*/.test(trimSig)) {
         kindLabel = "COMPONENT";
-      } else if (/\b(?:function|const)\s+use[A-Z][a-zA-Z0-9_]*/.test(sig)) {
+      } else if (/\b(?:function|const)\s+use[A-Z][a-zA-Z0-9_]*/.test(trimSig)) {
         kindLabel = "HOOK";
-      } else if (/\bfunction\b|=>/.test(sig)) {
+      } else if (/\bfunction\b|=>/.test(trimSig) || /\bfunction\b|=>/.test(trimFirst)) {
         kindLabel = "FUNC";
-      } else if (/^export\b/.test(sig.trim())) {
+      } else if (/^export\b/.test(trimSig)) {
         kindLabel = "EXPORT";
       }
+
+      const isEn = window.VibeI18n && window.VibeI18n.getLang() === "en";
+      const exportsBarHtml =
+        exportedSymbols.length > 0
+          ? `<div class="cjs-exports-row">
+              <span class="py-imports-label">${isEn ? "Exports" : "导出接口"}</span>
+              <div class="py-imports-list">
+                ${exportedSymbols
+                  .slice(0, 14)
+                  .map((sym) => `<span class="py-import-pill cjs-export-pill"><code class="py-imp-sym">${escapeHtml(sym)}</code></span>`)
+                  .join("")}
+                ${exportedSymbols.length > 14 ? `<span class="py-encoding-pill">+${exportedSymbols.length - 14}</span>` : ""}
+              </div>
+            </div>`
+          : "";
 
       blocksHtml.push(`
         <div class="sh-stage-card ${accentKey}-module-card py-interactive-block" data-seg-id="${seg.id}" title="点击快速编辑此 ${meta.tag} 模块 (L${seg.start_line}-${seg.end_line})">
           <div class="sh-stage-header ${accentKey}-module-header">
-            <span class="sh-stage-badge ${accentKey}-badge-mod">${window.VibeIcons ? window.VibeIcons.svg("code", { size: 11 }) : ""} ${kindLabel}</span>
+            <span class="sh-stage-badge ${accentKey}-badge-mod">${window.VibeIcons ? window.VibeIcons.svg(kindLabel === "EXPORT" ? "package" : kindLabel === "CLI ENTRY" ? "terminal" : "code", { size: 11 }) : ""} ${kindLabel}</span>
             <code class="sh-func-sig">${escapeHtml(sig)}</code>
             ${purpose && purpose !== sig ? `<span class="sh-stage-title">${escapeHtml(purpose.slice(0, 72))}</span>` : ""}
             <span class="ai-line-tag" style="margin-left:auto;">L${seg.start_line}-${seg.end_line}</span>
           </div>
-          <pre class="md-code-block sh-stage-code"><code>${highlightFn(restLines.join("\n"))}</code></pre>
+          ${exportsBarHtml}
+          <pre class="md-code-block sh-stage-code"><code>${highlightFn(restCode)}</code></pre>
         </div>
       `);
     }
@@ -2668,6 +2863,7 @@ window.VibeRendererRegistry = (function () {
     CONTEXT: "book-open",
     PY: "code",
     JS: "code",
+    CJS: "package",
     TS: "code",
     TSX: "code",
     JSX: "code",
@@ -2692,7 +2888,7 @@ window.VibeRendererRegistry = (function () {
       if (meta.commentBlock) return meta.commentBlock[0];
     }
     const lang = String((seg && seg.code_lang) || "").toLowerCase();
-    if (["js", "javascript", "ts", "typescript", "tsx", "jsx", "go", "rust", "rs", "c", "cpp", "java", "cs", "swift", "kt", "kotlin"].includes(lang)) {
+    if (["js", "cjs", "commonjs", "javascript", "ts", "typescript", "tsx", "jsx", "go", "rust", "rs", "c", "cpp", "java", "cs", "swift", "kt", "kotlin"].includes(lang)) {
       return "//";
     }
     if (["sql", "lua"].includes(lang)) {

@@ -24,6 +24,7 @@ window.VibeReview = (function () {
     historyFilter: "all", // "all" | "preview" | "decision" | "apply" | "human" | "external"
     qcFilterTransition: "all",
     qcFilterSample: "all",
+    qcPage: 0,
     banner: null, // { kind: "ok"|"warn"|"err"|"info", text: string }
     // 面板抽屉
     creatorOpen: false,
@@ -78,6 +79,15 @@ window.VibeReview = (function () {
     return d.length > 14 ? `${d.slice(0, 12)}…` : d;
   }
 
+  function formatActorLabel(actor) {
+    if (actor === "local_api") return txt("经本地接口 (local_api)", "Local API (local_api)");
+    if (actor === "human_ui") return txt("宿主界面 (human_ui)", "Host UI (human_ui)");
+    if (actor === "external_unknown") return txt("外部未确认 (external_unknown)", "External Unconfirmed");
+    if (actor === "demo_simulator") return txt("服务端演示夹具", "Server Fixture");
+    if (actor === "system") return txt("系统检查器", "System");
+    return String(actor || "-");
+  }
+
   function formatTs(ts) {
     if (!ts) return "-";
     try {
@@ -91,7 +101,7 @@ window.VibeReview = (function () {
 
   function pillClassForCheck(status) {
     if (status === "PASS") return "rev-pill-ok";
-    if (status === "FAIL" || status === "ERROR") return "rev-pill-block";
+    if (status === "FAIL" || status === "ERROR" || status === "STALE") return "rev-pill-block";
     if (status === "NOT_RUN" || status === "UNSUPPORTED") return "rev-pill-warn";
     return "rev-pill-neutral";
   }
@@ -155,7 +165,8 @@ window.VibeReview = (function () {
     state.checkedGroupIds = new Set(groups.map((g) => g.group_id));
     state.reviseDraftText = state.detail.candidate_text || "";
     const pol = (state.detail.policy && state.detail.policy.policy) || {};
-    state.qcCsvPathInput = pol.qc_metrics_path || "examples/review_showcase/qc_metrics_synthetic.csv";
+    state.qcCsvPathInput = pol.qc_metrics_path || "";
+    state.qcPage = 0;
   }
 
   async function refreshAll(preferredProposalId) {
@@ -251,7 +262,6 @@ window.VibeReview = (function () {
         target_path: state.creatorTargetPath.trim(),
         title: state.creatorTitle.trim(),
         reason: state.creatorReason.trim() || txt("审查候选变更", "Review candidate change"),
-        source_kind: state.creatorSourceKind,
         task_auth_id: state.creatorTaskAuthId,
         run_checks_now: true,
       };
@@ -302,104 +312,53 @@ window.VibeReview = (function () {
   }
 
   async function launchFixtureScenario(kind) {
+    if (state.busyAction) return;
     state.busyAction = "fixture";
     render();
     try {
-      if (kind === "qc_cand1" || kind === "qc_cand2") {
-        const cfgPath = "examples/review_showcase/qc_config.json";
-        const csvPath = "examples/review_showcase/qc_metrics_synthetic.csv";
-        const updates = kind === "qc_cand1" ? { max_mito_pct: 10 } : { min_features: 0, max_mito_pct: 12 };
-        const title =
-          kind === "qc_cand1"
-            ? txt("合成 QC 候选 1：max_mito_pct 15 → 10", "Synthetic QC Candidate 1: max_mito_pct 15 → 10")
-            : txt("合成 QC 候选 2：min_features=0, max_mito_pct=12（同数异集）", "Synthetic QC Candidate 2: min_features=0, max_mito_pct=12");
-        const reason =
-          kind === "qc_cand1"
-            ? txt("合成验收夹具（第 9.5 节）：验证基线保留 4 → 候选保留 2，新增排除 S1/c3 与 S2/c2", "Synthetic fixture (Sec 9.5): base 4 -> cand 2")
-            : txt("合成验收夹具（第 9.6 节）：验证总数与各样本计数不变（仍为 4），但新增保留 S1/c1、新增排除 S1/c3", "Synthetic fixture (Sec 9.6): same counts, swapped objects");
-        const created = await apiPost("/api/review/proposals", {
-          target_path: cfgPath,
-          field_updates: updates,
-          title,
-          reason,
-          source_kind: "demo_simulator",
-          is_demo: true,
-          policy_overrides: {
-            json_schema_id: "qc_filter_v1",
-            require_qc_preview: true,
-            qc_metrics_path: csvPath,
-            is_synthetic_fixture: true,
-          },
-          run_checks_now: true,
-        });
-        await apiPost("/api/review/proposals/preview_qc", {
-          proposal_id: created.proposal.proposal_id,
-          metrics_csv_path: csvPath,
-          is_synthetic_fixture: true,
-        });
+      const isPublic = kind === "pbmc3k";
+      const created = await apiPost("/api/review/fixtures", { kind });
+      if (isPublic || kind === "qc_cand1" || kind === "qc_cand2") {
+        const csvPath = created.fixture_csv_path || `examples/review_showcase/${isPublic ? "pbmc3k/qc_metrics.csv" : "qc_metrics_synthetic.csv"}`;
         state.creatorOpen = false;
         state.activeSubTab = "evidence";
-        state.banner = {
-          kind: "info",
-          text: txt("已创建合成 QC 参数提案并计算只读精确集合预览（尚未应用配置）", "Created synthetic QC proposal and computed read-only preview (not applied yet)"),
-        };
-        await refreshAll(created.proposal.proposal_id);
+        state.qcFilterTransition = isPublic ? "changed" : "all";
+        state.qcFilterSample = "all";
+        state.selectedProposalId = created.proposal.proposal_id;
+        state.detail = created;
+        try {
+          const out = await apiPost("/api/review/proposals/preview_qc", {
+            proposal_id: created.proposal.proposal_id,
+            metrics_csv_path: csvPath,
+          });
+          state.detail = out.proposal;
+          state.banner = { kind: "ok", text: txt("已根据当前配置和候选配置计算 QC 预览。", "QC preview computed for the baseline and candidate configurations.") };
+        } catch (err) {
+          if (err.payload && err.payload.proposal) state.detail = err.payload.proposal;
+          const preview = err.payload && err.payload.preview;
+          state.banner = { kind: "err", text: (preview && preview.error) || err.message };
+        } finally {
+          syncSelectionFromDetail();
+          await refreshListAndHistoryOnly();
+        }
         return;
       }
 
       if (kind === "py_compliant" || kind === "py_violation") {
-        const pyPath = "examples/review_showcase/billing_service.py";
-        const doc = await apiGet(`/api/document?path=${encodeURIComponent(pyPath)}`);
-        const orig = doc.raw_text || "";
-        const cand =
-          kind === "py_compliant"
-            ? orig.replace("return round(subtotal * 0.15, 2)", "return round(subtotal * 0.18, 2)")
-            : orig
-                .replace("return False", "return True  # unauthorized LOCK tamper")
-                .replace("return round(subtotal * 0.15, 2)", "return round(subtotal * 0.18, 2)")
-                .replace("[INVOICE]", "[OUT_OF_SCOPE]");
-        const created = await apiPost("/api/review/proposals", {
-          target_path: pyPath,
-          candidate_text: cand,
-          title:
-            kind === "py_compliant"
-              ? txt("源码示例（合规）：调整 calculate_discount VIP 折扣", "Source Fixture (Compliant): Adjust VIP discount")
-              : txt("源码示例（越界+LOCK 混合）：测试拦截与部分接受", "Source Fixture (Mixed Violation): Test block & partial accept"),
-          reason:
-            kind === "py_compliant"
-              ? txt("仅修改 @AI:EDIT calculate_discount，保持全部 @AI:LOCK 与约束完整", "Edit only @AI:EDIT calculate_discount")
-              : txt("同时包含 @AI:EDIT 改动、@AI:LOCK 篡改与未授权越界改动；可在「变化」页取消越界组或一键恢复保护区", "Mixed edit + LOCK tamper + out-of-scope; use Changes tab to restore protected blocks"),
-          source_kind: "demo_simulator",
-          is_demo: true,
-          run_checks_now: true,
-        });
         state.creatorOpen = false;
         state.activeSubTab = kind === "py_violation" ? "changes" : "overview";
         state.banner = {
           kind: kind === "py_compliant" ? "ok" : "warn",
           text:
             kind === "py_compliant"
-              ? txt("已创建合规 Python 源码提案（演示夹具），可审查后批准并应用", "Created compliant Python fixture proposal")
-              : txt("已创建混合越界提案（演示夹具）：已按策略阻止，可在「变化」页测试恢复保护区或部分接受", "Created mixed violation fixture: blocked by policy; try partial accept in Changes"),
+              ? txt("已由服务端创建合规 Python 源码演示提案，可审查后批准并应用", "Created compliant Python fixture proposal on server")
+              : txt("已由服务端创建混合越界演示提案：已按策略阻止，可在「变化」页测试恢复保护区或部分接受", "Created mixed violation fixture on server: blocked by policy; try partial accept in Changes"),
         };
         await refreshAll(created.proposal.proposal_id);
         return;
       }
 
       if (kind === "r_unsupported") {
-        const rPath = "examples/review_showcase/analysis_script.R";
-        const doc = await apiGet(`/api/document?path=${encodeURIComponent(rPath)}`);
-        const orig = doc.raw_text || "";
-        const cand = orig.replace("nrow(df)", "length(unique(df$cell_id))");
-        const created = await apiPost("/api/review/proposals", {
-          target_path: rPath,
-          candidate_text: cand,
-          title: txt("R 脚本示例（A10）：验证非 Python 语法检查诚实显示不支持", "R Fixture (A10): Honest UNSUPPORTED syntax check"),
-          reason: txt("展示行级差异，同时诚实标出 R 语法检查为 UNSUPPORTED", "Show real diff while reporting R syntax check as UNSUPPORTED"),
-          source_kind: "demo_simulator",
-          is_demo: true,
-          run_checks_now: true,
-        });
         state.creatorOpen = false;
         state.activeSubTab = "evidence";
         await refreshAll(created.proposal.proposal_id);
@@ -413,19 +372,27 @@ window.VibeReview = (function () {
   }
 
   async function runChecksAction(runTests) {
-    if (!state.selectedProposalId) return;
-    state.busyAction = "check";
+    const proposalId = state.selectedProposalId;
+    if (!proposalId || state.busyAction) return;
+    state.busyAction = runTests ? "project-tests" : "check";
     render();
     try {
-      state.detail = await apiPost("/api/review/proposals/check", {
-        proposal_id: state.selectedProposalId,
+      const detail = await apiPost("/api/review/proposals/check", {
+        proposal_id: proposalId,
         run_tests: Boolean(runTests),
       });
+      if (state.selectedProposalId !== proposalId) return;
+      state.detail = detail;
       syncSelectionFromDetail();
-      state.banner = { kind: "ok", text: txt("已对当前修订重新执行机器检查", "Checks completed on current revision") };
+      const tests = runTests && detail.checks.find((check) => check.checker_id === "project_tests");
+      state.banner = tests
+        ? { kind: tests.status === "PASS" ? "ok" : "warn", text: txt(tests.summary_zh, tests.summary_en) }
+        : { kind: "ok", text: txt("已重新执行静态检查", "Static checks completed") };
       await refreshListAndHistoryOnly();
     } catch (err) {
-      state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      if (state.selectedProposalId === proposalId) {
+        state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      }
     } finally {
       state.busyAction = "";
       render();
@@ -455,7 +422,8 @@ window.VibeReview = (function () {
       if (err.payload && err.payload.proposal) {
         state.detail = err.payload.proposal;
       }
-      state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      const preview = err.payload && err.payload.preview;
+      state.banner = { kind: "err", text: (preview && preview.error) || err.message };
     } finally {
       state.busyAction = "";
       render();
@@ -558,21 +526,26 @@ window.VibeReview = (function () {
   }
 
   async function updatePolicyAction(patch) {
-    if (!state.selectedProposalId) return;
+    const proposalId = state.selectedProposalId;
+    if (!proposalId || state.busyAction) return;
     state.busyAction = "policy";
     render();
     try {
-      state.detail = await apiPost("/api/review/proposals/policy", {
-        proposal_id: state.selectedProposalId,
+      const detail = await apiPost("/api/review/proposals/policy", {
+        proposal_id: proposalId,
         policy_patch: patch,
       });
+      if (state.selectedProposalId !== proposalId) return;
+      state.detail = detail;
       state.banner = {
         kind: "warn",
-        text: txt("策略已更新，旧策略下的审查与批准已失效，请点击「运行检查」重新评估", "Policy updated; prior review invalidated. Re-run checks."),
+        text: txt("策略已更新，请重新检查候选稿并审查结果。", "Policy updated. Re-run checks and review the results."),
       };
       await refreshListAndHistoryOnly();
     } catch (err) {
-      state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      if (state.selectedProposalId === proposalId) {
+        state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      }
     } finally {
       state.busyAction = "";
       render();
@@ -717,10 +690,12 @@ window.VibeReview = (function () {
     let bodyHtml = "";
     if (state.creatorMode === "fixtures") {
       bodyHtml = `
-        <div class="rev-banner rev-banner-info" style="margin-bottom:10px;">
-          <span>${ico("info", 14)} ${esc(txt("以下入口均使用仓库内置的合成验收数据 (Synthetic Fixture) 或演示夹具，标有独立标识，不会混入真实科研决定。", "These shortcuts use built-in synthetic acceptance fixtures clearly labeled as demo/synthetic."))}</span>
-        </div>
         <div class="rev-grid-3">
+          <div class="rev-card">
+            <div class="rev-card-title">${ico("activity", 14)} ${esc(txt("PBMC3K · 公开单细胞数据", "PBMC3K · public single-cell data"))}</div>
+            <p class="rev-muted">${esc(txt("在 10x PBMC3K 指标上审查两个阈值的改变，检查每个新保留和新排除的 barcode。", "Review two filtering thresholds on 10x PBMC3K metrics and inspect barcodes gained or lost."))}</p>
+            <button type="button" class="rev-btn rev-btn-primary rev-btn-xs" data-rev-fixture="pbmc3k">${esc(txt("审查 QC 阈值", "Review QC thresholds"))}</button>
+          </div>
           <div class="rev-card">
             <div class="rev-card-title">${ico("file-code", 14)} ${esc(txt("Python 合规源码提案", "Python Compliant Fixture"))}</div>
             <p class="rev-muted">${esc(txt("仅改 @AI:EDIT calculate_discount，可完整体验检查、授权/批准与落盘。", "Edits only @AI:EDIT calculate_discount in billing_service.py."))}</p>
@@ -834,7 +809,7 @@ window.VibeReview = (function () {
           <div class="rev-card-title">${ico("file-plus", 15)} ${esc(txt("新建或导入变更提案", "New / Import Change Proposal"))}</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="rev-btn rev-btn-xs ${state.creatorMode === "current" ? "rev-btn-primary" : ""}" data-creator-mode="current">${esc(txt("当前文件候选", "From File"))}</button>
-            <button type="button" class="rev-btn rev-btn-xs ${state.creatorMode === "fixtures" ? "rev-btn-primary" : ""}" data-creator-mode="fixtures">${esc(txt("内置验收示例 / 合成 QC", "Built-in & Synthetic QC"))}</button>
+            <button type="button" class="rev-btn rev-btn-xs ${state.creatorMode === "fixtures" ? "rev-btn-primary" : ""}" data-creator-mode="fixtures">${esc(txt("公开数据与内置示例", "Public data & examples"))}</button>
             <button type="button" class="rev-btn rev-btn-xs ${state.creatorMode === "import" ? "rev-btn-primary" : ""}" data-creator-mode="import">${esc(txt("导入外部 JSON", "Import JSON"))}</button>
           </div>
         </div>
@@ -922,8 +897,11 @@ window.VibeReview = (function () {
     const checks = d.checks || [];
     const passCnt = checks.filter((c) => c.status === "PASS").length;
     const failCnt = checks.filter((c) => c.status === "FAIL" || c.status === "ERROR").length;
+    const staleCnt = checks.filter((c) => c.status === "STALE").length;
     const otherCnt = checks.filter((c) => c.status === "NOT_RUN" || c.status === "UNSUPPORTED").length;
     const isJson = p.content_kind === "json_config";
+    const testCommand = d.policy && d.policy.policy && d.policy.policy.test_command;
+    const hasTestCommand = !isJson && Array.isArray(testCommand) && testCommand.length > 0;
 
     const disabledReasons = gate.all_disabled_reasons || [];
     const reasonsHtml =
@@ -942,7 +920,7 @@ window.VibeReview = (function () {
             <span class="rev-pill rev-pill-info">rev ${rev.revision}</span>
             <span class="rev-pill rev-pill-neutral">${esc(p.content_kind)}</span>
             <span class="rev-pill ${p.verified_by_host ? "rev-pill-neutral" : "rev-pill-warn"}">${esc(labelOf(p.source_label, p.source_kind))}</span>
-            ${p.is_demo ? `<span class="rev-pill rev-pill-warn">${esc(txt("演示 / 合成夹具", "Demo / Synthetic Fixture"))}</span>` : ""}
+            ${p.is_demo ? `<span class="rev-pill rev-pill-warn">${esc(txt("示例提案", "Example proposal"))}</span>` : ""}
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <button type="button" class="rev-path-link" data-jump-file="${esc(p.target_path)}" data-jump-mode="blocks" title="${esc(txt("跳转到架构渲染视图查看原文", "Open in Blocks view"))}">
@@ -964,8 +942,9 @@ window.VibeReview = (function () {
           </div>
           <div class="rev-axis-box">
             <span class="rev-axis-label">${esc(txt("机器检查", "Checks"))}</span>
-            <span class="rev-pill ${failCnt ? "rev-pill-block" : otherCnt ? "rev-pill-warn" : checks.length ? "rev-pill-ok" : "rev-pill-warn"}">
+            <span class="rev-pill ${failCnt || staleCnt ? "rev-pill-block" : otherCnt ? "rev-pill-warn" : checks.length ? "rev-pill-ok" : "rev-pill-warn"}">
               ${checks.length ? `${passCnt} ${esc(txt("通过", "pass"))} · ${failCnt} ${esc(txt("失败", "fail"))}${otherCnt ? ` · ${otherCnt} ${esc(txt("未跑/不支持", "unrun/unsup"))}` : ""}` : esc(txt("未运行", "NOT_RUN"))}
+              ${staleCnt ? ` · ${staleCnt} ${esc(txt("已过期", "stale"))}` : ""}
             </span>
           </div>
           <div class="rev-axis-box">
@@ -980,8 +959,13 @@ window.VibeReview = (function () {
 
         <div class="rev-action-bar">
           <button type="button" class="rev-btn" id="btn-rev-run-checks" ${state.busyAction ? "disabled" : ""}>
-            ${ico("refresh-cw", 13)} ${esc(txt("运行检查", "Run Checks"))}
+            ${ico("refresh-cw", 13)} ${esc(txt("运行静态检查", "Run static checks"))}
           </button>
+          ${hasTestCommand ? `
+            <button type="button" class="rev-btn" id="btn-rev-project-tests" ${state.busyAction ? "disabled" : ""} title="${esc(JSON.stringify(testCommand))}">
+              ${ico("play", 13)} ${esc(state.busyAction === "project-tests" ? txt("项目测试运行中…", "Running project tests…") : txt("运行项目测试", "Run project tests"))}
+            </button>
+          ` : ""}
           ${
             isJson
               ? `<button type="button" class="rev-btn" id="btn-rev-compute-qc" ${state.busyAction ? "disabled" : ""}>${ico("activity", 13)} ${esc(txt("计算 QC 影响预览", "Compute QC Preview"))}</button>`
@@ -992,7 +976,7 @@ window.VibeReview = (function () {
               ? `<button type="button" class="rev-btn rev-btn-primary" id="btn-rev-rebase" ${state.busyAction ? "disabled" : ""}>${ico("git-branch", 13)} ${esc(txt("基于当前磁盘重建提案", "Rebase on Disk"))}</button>`
               : ""
           }
-          <button type="button" class="rev-btn" id="btn-rev-quick-approve" ${state.busyAction || gate.baseline_status !== "MATCH" || gate.policy_changed || !checks.length ? "disabled" : ""} title="${esc(txt("仅批准当前修订摘要，不会批准新修改", "Approve exact current revision binding"))}">
+          <button type="button" class="rev-btn" id="btn-rev-quick-approve" ${state.busyAction || gate.baseline_status !== "MATCH" || gate.policy_changed || gate.project_tests_stale || !checks.length ? "disabled" : ""} title="${esc(txt("仅批准当前修订摘要，不会批准新修改", "Approve exact current revision binding"))}">
             ${ico("check-circle", 13)} ${esc(txt(`批准 rev ${rev.revision}`, `Approve rev ${rev.revision}`))}
           </button>
           <button type="button" class="rev-btn rev-btn-primary" id="btn-rev-apply" ${state.busyAction || !gate.can_apply ? "disabled" : ""} title="${esc(gate.can_apply ? txt("重验基线与绑定摘要后原子写入", "Recheck and apply atomically") : (disabledReasons[0] && disabledReasons[0].message_zh) || "")}">
@@ -1061,6 +1045,17 @@ window.VibeReview = (function () {
               ${p.content_kind === "python_source" ? `<button type="button" class="rev-btn rev-btn-xs" data-toggle-policy="require_tests">${esc(pol.require_tests ? txt("取消强制测试要求", "Unrequire Tests") : txt("策略要求执行测试", "Require Tests"))}</button>` : ""}
               <button type="button" class="rev-btn rev-btn-xs" id="btn-overview-open-auth">${esc(txt("管理任务授权", "Manage Auth"))}</button>
             </div>
+            ${p.content_kind !== "json_config" ? `
+              <details>
+                <summary>${esc(txt("配置项目测试命令", "Configure project test command"))}</summary>
+                <form id="rev-test-command-form" class="rev-field">
+                  <label for="rev-test-command">${esc(txt("命令与参数（JSON 字符串数组）", "Command and arguments (JSON string array)"))}</label>
+                  <input id="rev-test-command" class="rev-input rev-mono" value="${esc(JSON.stringify(pol.test_command || []))}" placeholder='["python3","-m","unittest"]' spellcheck="false" />
+                  <small class="rev-muted">${esc(txt("留空可清除命令。更改命令后需要重新审查。", "Leave empty to clear. Changing the command requires a new review."))}</small>
+                  <button type="submit" class="rev-btn rev-btn-xs" ${state.busyAction ? "disabled" : ""}>${esc(txt("保存命令", "Save command"))}</button>
+                </form>
+              </details>
+            ` : ""}
           </div>
         </div>
 
@@ -1313,6 +1308,65 @@ window.VibeReview = (function () {
     `;
   }
 
+  function qcReferenceHtml(check) {
+    if (!check) return "";
+    const labels = {
+      VERIFIED: txt(`与独立 R / Matrix 参考清单一致，逐一核对了 ${check.compared_cells} 个细胞。`,
+                    `Matched the precomputed R / Matrix reference for all ${check.compared_cells} cells.`),
+      NOT_APPLICABLE: txt("当前阈值或配置不适用随附的 R 参考清单。", "This configuration differs from the preset covered by the R reference."),
+      INPUT_CHANGED: txt("指标文件与公开参考版本不同。", "The input metrics differ from the public reference version."),
+      REFERENCE_UNAVAILABLE: txt("R 参考文件缺失或未通过完整性检查。", "The R reference is missing or failed its integrity check."),
+      MISMATCH: txt(`与独立 R 参考清单上 ${check.mismatch_count} 个细胞的判定不一致。`,
+                    `Outcomes differ from the R reference for ${check.mismatch_count} cells.`),
+    };
+    const severity = check.status === "VERIFIED" ? "ok" : check.status === "NOT_APPLICABLE" ? "info" : "warn";
+    return `<div class="rev-banner rev-banner-${severity}" style="margin-bottom:8px;">
+      <span>${check.metrics_match ? "<strong>10x Genomics PBMC3K</strong> · " : ""}${esc(labels[check.status] || check.status)}</span></div>`;
+  }
+
+  function qcReasonText(reasons, config) {
+    const descriptions = {
+      n_features_below_min: `n_features < ${config.min_features}`,
+      mito_pct_above_max: `mito_pct > ${config.max_mito_pct}%`,
+      missing_n_features: txt("缺少 n_features", "Missing n_features"),
+      missing_mito_pct: txt("缺少 mito_pct", "Missing mito_pct"),
+    };
+    return (reasons || []).map((reason) => descriptions[reason] || reason).join(", ");
+  }
+
+  function qcMetricText(row, key) {
+    const suffix = key === "mito_pct" ? "%" : "";
+    const value = (metrics) => metrics[key] == null ? txt("缺失", "Missing") : String(metrics[key]) + suffix;
+    if (row.baseline_metrics && row.baseline_metrics[key] !== row[key]) {
+      return value(row.baseline_metrics) + " → " + value(row);
+    }
+    return value(row);
+  }
+
+  function qcChangeCsv(evidence, transition) {
+    const pv = evidence.artifact;
+    const sameInput = pv.input_digest === pv.baseline_input_digest;
+    const lines = [["dataset_id", "sample_id", "cell_id", "transition", "baseline_n_features", "baseline_mito_pct",
+      "candidate_n_features", "candidate_mito_pct", "baseline_reasons", "candidate_reasons", "baseline_min_features",
+      "candidate_min_features", "baseline_max_mito_pct", "candidate_max_mito_pct", "evidence_id", "revision", "evidence_status",
+      "input_sha256", "baseline_input_sha256", "reference_status", "reference_sha256"]];
+    for (const r of pv.records) {
+      if (r.transition !== transition) continue;
+      const baseline = r.baseline_metrics || (sameInput ? r : {});
+      lines.push([r.identity.dataset_id, r.identity.sample_id, r.identity.cell_id, r.transition,
+        baseline.n_features, baseline.mito_pct, r.n_features, r.mito_pct,
+        r.baseline_reasons.join("|"), r.candidate_reasons.join("|"), pv.baseline_config.min_features, pv.candidate_config.min_features,
+        pv.baseline_config.max_mito_pct, pv.candidate_config.max_mito_pct, evidence.evidence_id, evidence.revision, evidence.validity_status,
+        pv.input_digest, pv.baseline_input_digest, pv.reference_check && pv.reference_check.status,
+        pv.reference_check && pv.reference_check.reference_digest]);
+    }
+    const field = (v) => {
+      const text = v == null ? "" : String(v);
+      return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+    };
+    return lines.map((row) => row.map(field).join(",")).join("\r\n") + "\r\n";
+  }
+
   function renderEvidenceView() {
     const d = state.detail;
     const p = d.proposal;
@@ -1341,7 +1395,7 @@ window.VibeReview = (function () {
               </tr>`;
           })
           .join("")
-      : `<tr><td colspan="5" class="rev-muted">${esc(txt("当前修订尚未执行机器检查，请点击上方「运行检查」。", "No checks run on current revision yet."))}</td></tr>`;
+      : `<tr><td colspan="5" class="rev-muted">${esc(txt("当前修订尚未执行机器检查，请点击上方「运行静态检查」。", "No checks run on current revision yet."))}</td></tr>`;
 
     // 2. QC 结果证据面板（精确集合代数 + 按样本统计 + 完整记录表）
     let qcPanelHtml = "";
@@ -1365,9 +1419,16 @@ window.VibeReview = (function () {
           if (state.qcFilterSample !== "all" && r.identity.sample_id !== state.qcFilterSample) return false;
           if (state.qcFilterTransition === "baseline_retained") return r.baseline_passed;
           if (state.qcFilterTransition === "candidate_retained") return r.candidate_passed;
+          if (state.qcFilterTransition === "changed") return r.transition === "newly_retained" || r.transition === "newly_excluded";
           return state.qcFilterTransition === "all" || r.transition === state.qcFilterTransition;
         });
 
+        const pageSize = 50;
+        const pageCount = Math.ceil(filteredRecords.length / pageSize);
+        const page = Math.min(state.qcPage, Math.max(0, pageCount - 1));
+        const pageRecords = filteredRecords.slice(page * pageSize, (page + 1) * pageSize);
+        const baseConfig = pv.baseline_config;
+        const candidateConfig = pv.candidate_config;
         const transZh = {
           always_retained: txt("一直保留", "Always Kept"),
           newly_excluded: txt("新增排除", "Newly Excluded"),
@@ -1377,13 +1438,21 @@ window.VibeReview = (function () {
 
         pvBody = `
           ${pv.is_synthetic_fixture ? `<div class="rev-banner rev-banner-warn" style="margin-bottom:10px;"><span>${ico("alert-triangle", 14)} ${esc(isEn() ? pv.fixture_notice_en : pv.fixture_notice_zh)}</span></div>` : ""}
+          ${qcReferenceHtml(pv.reference_check)}
+          ${pv.reference_check && pv.reference_check.metrics_match ? `<details class="rev-details" style="margin-bottom:8px;">
+            <summary>${esc(txt("数据来源与文件摘要", "Data source & file digests"))}</summary>
+            ${/^https:\/\//.test(pv.reference_check.source_url || "") ? `<a href="${esc(pv.reference_check.source_url)}" target="_blank" rel="noopener noreferrer">10x Genomics · PBMC3K</a>` : ""}
+            <div>QC CSV · SHA-256 <code>${esc(pv.input_digest)}</code></div>
+            ${pv.reference_check.reference_digest ? `<div>R / Matrix CSV · SHA-256 <code>${esc(pv.reference_check.reference_digest)}</code></div>` : ""}
+          </details>` : ""}
           ${tot.same_count_different_objects ? `<div class="rev-banner rev-banner-info" style="margin-bottom:10px;"><span>${ico("git-compare", 14)} <strong>${esc(txt("数量相同但对象不同：", "Same count, different objects: "))}</strong>${esc(txt("前后均保留 " + tot.candidate_retained_count + " 条，但精确对象集合发生了替换（新增保留 " + tot.newly_retained_count + "，新增排除 " + tot.newly_excluded_count + "）。", "Both retain " + tot.candidate_retained_count + " objects, yet object sets swapped."))}</span></div>` : ""}
           ${pv.universe && pv.universe.universe_changed ? `<div class="rev-banner rev-banner-warn" style="margin-bottom:10px;">${esc(txt("输入对象全集 (universe) 已变化：新增 " + pv.universe.added_objects.length + "，缺失 " + pv.universe.missing_objects.length, "Input universe changed"))}</div>` : ""}
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
             <span class="rev-pill ${pillClassForEvidence(latestQc.validity_status)}">${esc(txt("证据状态：", "Validity: "))}${esc(labelOf(latestQc.validity_label, latestQc.validity_status))}</span>
             <span class="rev-pill rev-pill-neutral">${esc(pv.calculator_name)} v${esc(pv.calculator_version)}</span>
-            <span class="rev-pill rev-pill-neutral">${esc(txt("规则：", "Rule: "))}<code>${esc(pv.rules_spec.expression)}</code></span>
+            <span class="rev-pill rev-pill-neutral">n_features ≥ ${esc(baseConfig.min_features)} → ${esc(candidateConfig.min_features)}</span>
+            <span class="rev-pill rev-pill-neutral">mito_pct ≤ ${esc(baseConfig.max_mito_pct)}% → ${esc(candidateConfig.max_mito_pct)}%</span>
             <span class="rev-pill rev-pill-neutral">${esc(txt("完整全表评估 · 无抽样 · 原 CSV 只读", "Full table · No sampling · Read-only CSV"))}</span>
           </div>
           ${latestQc.validity_reasons && latestQc.validity_reasons.length ? `<div class="rev-banner rev-banner-err" style="margin-bottom:8px;">${esc(latestQc.validity_reasons.join("；"))}</div>` : ""}
@@ -1401,7 +1470,7 @@ window.VibeReview = (function () {
           </div>
 
           <div style="margin:10px 0;">
-            <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">${esc(txt("按样本精确统计（点击样本行筛选下方记录）", "Per-Sample Exact Statistics (click row to filter)"))}</div>
+            <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">${esc(txt("按样本统计（选择样本可筛选明细）", "Per-sample counts (select a sample to filter)"))}</div>
             <div class="rev-table-wrap">
               <table class="rev-table">
                 <thead>
@@ -1418,13 +1487,13 @@ window.VibeReview = (function () {
                   ${(pv.per_sample || [])
                     .map(
                       (s) => `
-                    <tr data-qc-filter-sample="${esc(s.sample_id)}" style="cursor:pointer;${state.qcFilterSample === s.sample_id ? "background:var(--accent-soft);" : ""}">
-                      <td><strong>${esc(s.sample_id)}</strong></td>
+                    <tr>
+                      <td><button type="button" class="rev-btn rev-btn-xs" data-qc-filter-sample="${esc(s.sample_id)}" aria-pressed="${state.qcFilterSample === s.sample_id}">${esc(s.sample_id)}</button></td>
                       <td>${s.total}</td>
                       <td>${s.baseline_retained_count}</td>
                       <td>${s.candidate_retained_count}</td>
-                      <td class="rev-mono">${s.newly_excluded.map((x) => esc(x.cell_id)).join(", ") || "-"}</td>
-                      <td class="rev-mono">${s.newly_retained.map((x) => esc(x.cell_id)).join(", ") || "-"}</td>
+                      <td class="rev-mono">${esc(s.newly_excluded_count)}</td>
+                      <td class="rev-mono">${esc(s.newly_retained_count)}</td>
                     </tr>`
                     )
                     .join("")}
@@ -1440,33 +1509,35 @@ window.VibeReview = (function () {
           </div>
 
           <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0 6px;flex-wrap:wrap;gap:6px;">
-            <strong style="font-size:12.5px;">${esc(txt("逐对象精确判定表", "Exact Per-Object Evaluations"))} (${filteredRecords.length}/${(pv.records || []).length})</strong>
+            <strong style="font-size:12.5px;">${esc(txt("细胞明细", "Cell decisions"))} · ${filteredRecords.length} / ${pv.records.length}</strong>
             <div style="display:flex;gap:6px;">
+              <button type="button" class="rev-btn rev-btn-xs" data-qc-filter-trans="changed" aria-pressed="${state.qcFilterTransition === "changed"}">${esc(txt("只看去留变化", "Changed cells"))}</button>
               ${state.qcFilterSample !== "all" || state.qcFilterTransition !== "all" ? `<button type="button" class="rev-btn rev-btn-xs" id="btn-qc-clear-filters">${esc(txt("清除筛选", "Clear Filters"))}</button>` : ""}
             </div>
           </div>
+          ${pv.baseline_input_digest !== pv.input_digest ? `<p class="rev-muted">${esc(txt("表中展示候选指标；有基线测量且数值发生变化时显示“基线 → 候选”。", "Metric columns show candidate values, with baseline → candidate when a different baseline value was recorded."))}</p>` : ""}
           <div class="rev-table-wrap">
             <table class="rev-table">
               <thead>
                 <tr>
                   <th>(dataset_id, sample_id, cell_id)</th>
                   <th>n_features</th>
-                  <th>mito_pct</th>
+                  <th>mito_pct (%)</th>
                   <th>${esc(txt("基线判定", "Baseline"))}</th>
                   <th>${esc(txt("候选判定", "Candidate"))}</th>
                   <th>${esc(txt("集合变化", "Transition"))}</th>
                 </tr>
               </thead>
               <tbody>
-                ${filteredRecords
+                ${pageRecords
                   .map(
                     (r) => `
                   <tr>
                     <td class="rev-mono"><strong>${esc(r.identity.label)}</strong></td>
-                    <td class="rev-mono">${r.n_features_missing ? "MISSING" : esc(r.n_features)}</td>
-                    <td class="rev-mono">${r.mito_pct_missing ? "MISSING" : esc(r.mito_pct) + "%"}</td>
-                    <td><span class="rev-pill ${r.baseline_passed ? "rev-pill-ok" : "rev-pill-neutral"}">${r.baseline_passed ? esc(txt("保留", "Keep")) : esc(txt("排除", "Drop"))}</span> ${r.baseline_reasons.length ? `<span class="rev-muted">${esc(r.baseline_reasons.join(", "))}</span>` : ""}</td>
-                    <td><span class="rev-pill ${r.candidate_passed ? "rev-pill-ok" : "rev-pill-neutral"}">${r.candidate_passed ? esc(txt("保留", "Keep")) : esc(txt("排除", "Drop"))}</span> ${r.candidate_reasons.length ? `<span class="rev-muted">${esc(r.candidate_reasons.join(", "))}</span>` : ""}</td>
+                    <td class="rev-mono">${esc(qcMetricText(r, "n_features"))}</td>
+                    <td class="rev-mono">${esc(qcMetricText(r, "mito_pct"))}</td>
+                    <td><span class="rev-pill ${r.baseline_passed ? "rev-pill-ok" : "rev-pill-neutral"}">${r.baseline_passed ? esc(txt("保留", "Keep")) : esc(txt("排除", "Drop"))}</span> ${r.baseline_reasons.length ? `<span class="rev-muted">${esc(qcReasonText(r.baseline_reasons, baseConfig))}</span>` : ""}</td>
+                    <td><span class="rev-pill ${r.candidate_passed ? "rev-pill-ok" : "rev-pill-neutral"}">${r.candidate_passed ? esc(txt("保留", "Keep")) : esc(txt("排除", "Drop"))}</span> ${r.candidate_reasons.length ? `<span class="rev-muted">${esc(qcReasonText(r.candidate_reasons, candidateConfig))}</span>` : ""}</td>
                     <td><span class="rev-pill ${r.transition === "newly_excluded" ? "rev-pill-block" : r.transition === "newly_retained" ? "rev-pill-info" : r.transition === "always_retained" ? "rev-pill-ok" : "rev-pill-neutral"}">${esc(transZh[r.transition] || r.transition)}</span></td>
                   </tr>`
                   )
@@ -1474,9 +1545,28 @@ window.VibeReview = (function () {
               </tbody>
             </table>
           </div>
+          ${!pageRecords.length ? `<p class="rev-muted">${esc(txt("没有符合当前筛选的细胞。", "No cells match this filter."))}</p>` : ""}
+          ${pageCount > 1 ? `<div class="rev-action-bar">
+            <button type="button" class="rev-btn rev-btn-xs" data-qc-page="${page - 1}" ${page === 0 ? "disabled" : ""}>${esc(txt("上一页", "Previous"))}</button>
+            <span class="rev-muted">${page + 1} / ${pageCount}</span>
+            <button type="button" class="rev-btn rev-btn-xs" data-qc-page="${page + 1}" ${page + 1 === pageCount ? "disabled" : ""}>${esc(txt("下一页", "Next"))}</button></div>` : ""}
+          <details class="rev-details" id="rev-qc-export" style="margin-top:10px;">
+            <summary>${esc(txt("导出完整变化清单（CSV）", "Export full membership changes (CSV)"))}</summary>
+            <div class="rev-action-bar" style="margin:8px 0;">
+              <select class="rev-input" id="rev-qc-export-kind" aria-label="${esc(txt("完整清单", "Complete list"))}">
+                <option value="newly_retained">${esc(txt("新增保留", "Newly retained"))} (${tot.newly_retained_count})</option>
+                <option value="newly_excluded">${esc(txt("新增排除", "Newly excluded"))} (${tot.newly_excluded_count})</option>
+              </select>
+              <button type="button" class="rev-btn rev-btn-xs" id="btn-qc-copy-csv">${esc(txt("复制 CSV", "Copy CSV"))}</button>
+              <button type="button" class="rev-btn rev-btn-xs" id="btn-qc-save-csv">${esc(txt("下载 CSV", "Download CSV"))}</button>
+              <span class="rev-muted" aria-live="polite" id="rev-qc-export-status"></span>
+            </div>
+            <textarea class="rev-textarea rev-mono" id="rev-qc-export-content" rows="4" readonly aria-label="${esc(txt("完整 CSV 内容", "Full CSV contents"))}"></textarea>
+          </details>
         `;
       } else if (latestQc) {
         pvBody = `
+          ${qcReferenceHtml(pv && pv.reference_check)}
           <div class="rev-banner rev-banner-err">
             <div>
               <strong>${esc(txt("最近一次预览未通过或不可用：", "Latest preview failed or unavailable: "))}</strong>
@@ -1519,7 +1609,7 @@ window.VibeReview = (function () {
           <div class="rev-card-head">
             <div class="rev-card-title">${ico("activity", 14)} ${esc(txt("确定性 QC 结果预览与对象集合证据", "Deterministic QC Result Evidence"))}</div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input id="rev-qc-csv-input" class="rev-input rev-mono" style="width:290px;" value="${esc(state.qcCsvPathInput)}" placeholder="examples/review_showcase/qc_metrics_synthetic.csv" />
+              <input id="rev-qc-csv-input" class="rev-input rev-mono" style="width:290px;" value="${esc(state.qcCsvPathInput)}" placeholder="path/to/qc_metrics.csv" />
               <button type="button" class="rev-btn rev-btn-primary rev-btn-xs" id="btn-evidence-compute-qc" ${state.busyAction ? "disabled" : ""}>${esc(txt("计算预览", "Compute Preview"))}</button>
             </div>
           </div>
@@ -1551,7 +1641,7 @@ window.VibeReview = (function () {
       <div class="rev-card">
         <div class="rev-card-head">
           <div class="rev-card-title">${ico("shield-check", 14)} ${esc(txt("逐项机器检查结果", "Structured Machine Checks"))}</div>
-          <button type="button" class="rev-btn rev-btn-xs" id="btn-evidence-recheck" ${state.busyAction ? "disabled" : ""}>${ico("refresh-cw", 12)} ${esc(txt("重新检查", "Re-check"))}</button>
+          <button type="button" class="rev-btn rev-btn-xs" id="btn-evidence-recheck" ${state.busyAction ? "disabled" : ""}>${ico("refresh-cw", 12)} ${esc(txt("重新运行静态检查", "Re-run static checks"))}</button>
         </div>
         <div class="rev-table-wrap">
           <table class="rev-table">
@@ -1617,7 +1707,7 @@ window.VibeReview = (function () {
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <input id="rev-decision-reason" class="rev-input" style="flex:1;min-width:220px;" value="${esc(state.decisionReason)}" placeholder="${esc(txt("填写决定理由（批准 / 要求修改 / 拒绝）...", "Decision reason (approve / request changes / reject)..."))}" />
-          <button type="button" class="rev-btn rev-btn-primary rev-btn-xs" data-record-decision="approved" ${state.busyAction ? "disabled" : ""}>${esc(txt("批准当前修订", "Approve"))}</button>
+          <button type="button" class="rev-btn rev-btn-primary rev-btn-xs" data-record-decision="approved" ${state.busyAction || d.gate.project_tests_stale ? "disabled" : ""}>${esc(txt("批准当前修订", "Approve"))}</button>
           <button type="button" class="rev-btn rev-btn-xs" data-record-decision="changes_requested" ${state.busyAction ? "disabled" : ""}>${esc(txt("要求修改", "Request Changes"))}</button>
           <button type="button" class="rev-btn rev-btn-xs rev-btn-danger" data-record-decision="rejected" ${state.busyAction ? "disabled" : ""}>${esc(txt("拒绝", "Reject"))}</button>
         </div>
@@ -1635,7 +1725,7 @@ window.VibeReview = (function () {
                         <td><span class="rev-pill ${dec.decision === "approved" ? "rev-pill-ok" : dec.decision === "rejected" ? "rev-pill-block" : "rev-pill-warn"}">${esc(dec.decision)}</span></td>
                         <td>r${dec.revision}</td>
                         <td><span class="rev-pill ${dec.applies_to_current ? "rev-pill-ok" : "rev-pill-neutral"}">${esc(dec.applies_to_current ? txt("适用当前", "Current") : txt("已过期/旧版", "Superseded"))}</span></td>
-                        <td class="rev-mono">${esc(dec.actor_kind)}</td>
+                        <td class="rev-mono">${esc(formatActorLabel(dec.actor_kind))}</td>
                         <td><div>${esc(dec.reason || "-")}</div><div class="rev-muted rev-mono">${esc(shortDigest(dec.binding_digest))} · ${esc(formatTs(dec.created_at))}</div></td>
                       </tr>`
                       )
@@ -1663,7 +1753,7 @@ window.VibeReview = (function () {
                         (r) => `
                       <tr>
                         <td class="rev-mono">${esc(r.receipt_id)}<div class="rev-muted">${esc(formatTs(r.created_at))}</div></td>
-                        <td class="rev-mono">${esc(r.target_path)}<div class="rev-muted">${esc(r.channel)} (${esc(r.actor_kind)})</div></td>
+                        <td class="rev-mono">${esc(r.target_path)}<div class="rev-muted">${esc(r.channel)} (${esc(formatActorLabel(r.actor_kind))})</div></td>
                         <td><span class="rev-pill ${r.status === "applied" ? "rev-pill-ok" : r.status === "needs_verification" ? "rev-pill-warn" : "rev-pill-block"}">${esc(r.status)}</span></td>
                         <td class="rev-mono">${esc(shortDigest(r.before_digest))} → ${esc(shortDigest(r.after_digest))}</td>
                         <td>
@@ -1714,7 +1804,7 @@ window.VibeReview = (function () {
                         <span class="rev-mono rev-muted">${esc(ev.target_path)}</span>
                         ${ev.proposal_id ? `<span class="rev-muted rev-mono">${esc(ev.proposal_id)} r${ev.revision}</span>` : ""}
                       </div>
-                      <span class="rev-muted">${esc(ev.actor_kind)} · ${esc(ev.time_iso || formatTs(ev.created_at))}</span>
+                      <span class="rev-muted">${esc(formatActorLabel(ev.actor_kind))} · ${esc(ev.time_iso || formatTs(ev.created_at))}</span>
                     </div>
                     <div style="font-size:12.5px;">${esc(isEn() ? ev.summary_en || ev.summary_zh : ev.summary_zh)}</div>
                   </div>`
@@ -1763,6 +1853,7 @@ window.VibeReview = (function () {
           <div class="rev-empty-actions">
             <button type="button" class="rev-btn rev-btn-primary" id="btn-empty-create-current">${ico("file-plus", 13)} ${esc(txt("为当前文件创建候选", "Create for Current File"))}</button>
             <button type="button" class="rev-btn" data-rev-fixture="py_compliant">${ico("file-code", 13)} ${esc(txt("体验 Python 源码审查", "Try Python Source Review"))}</button>
+            <button type="button" class="rev-btn" data-rev-fixture="pbmc3k">${ico("activity", 13)} ${esc(txt("审查公开 PBMC3K 数据", "Review public PBMC3K data"))}</button>
             <button type="button" class="rev-btn" data-rev-fixture="qc_cand1">${ico("activity", 13)} ${esc(txt("体验合成 QC 候选 1 (15→10)", "Try Synthetic QC Cand 1"))}</button>
             <button type="button" class="rev-btn" data-rev-fixture="qc_cand2">${ico("git-compare", 13)} ${esc(txt("体验合成 QC 候选 2（同数异集）", "Try Synthetic QC Cand 2"))}</button>
           </div>
@@ -1977,6 +2068,8 @@ window.VibeReview = (function () {
     // Primary proposal actions
     const runChk = root.querySelector("#btn-rev-run-checks");
     if (runChk) runChk.addEventListener("click", () => runChecksAction(false));
+    const projectTests = root.querySelector("#btn-rev-project-tests");
+    if (projectTests) projectTests.addEventListener("click", () => runChecksAction(true));
     const reChk = root.querySelector("#btn-evidence-recheck");
     if (reChk) reChk.addEventListener("click", () => runChecksAction(false));
     const compQc = root.querySelector("#btn-rev-compute-qc");
@@ -2004,6 +2097,30 @@ window.VibeReview = (function () {
     });
 
     // Policy toggles
+    const testForm = root.querySelector("#rev-test-command-form");
+    if (testForm) {
+      const input = testForm.querySelector("#rev-test-command");
+      input.addEventListener("input", () => input.setCustomValidity(""));
+      testForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        let command;
+        try {
+          command = JSON.parse(input.value.trim() || "[]");
+        } catch (_e) {
+          command = null;
+        }
+        if (!Array.isArray(command) || command.some((arg) => typeof arg !== "string" || arg.includes("\u0000")) || (command.length && !command[0].trim())) {
+          input.setCustomValidity(txt("请输入 JSON 字符串数组，例如 [\"python3\",\"-m\",\"unittest\"]。", 'Enter a JSON string array such as ["python3","-m","unittest"].'));
+          input.reportValidity();
+          return;
+        }
+        if (JSON.stringify(command) === JSON.stringify(state.detail.policy.policy.test_command || [])) {
+          testForm.closest("details").open = false;
+          return;
+        }
+        updatePolicyAction({ test_command: command });
+      });
+    }
     root.querySelectorAll("[data-toggle-policy]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const key = btn.getAttribute("data-toggle-policy");
@@ -2064,6 +2181,7 @@ window.VibeReview = (function () {
       btn.addEventListener("click", () => {
         const next = btn.getAttribute("data-qc-filter-trans");
         state.qcFilterTransition = state.qcFilterTransition === next ? "all" : next;
+        state.qcPage = 0;
         render();
       });
     });
@@ -2071,21 +2189,75 @@ window.VibeReview = (function () {
       tr.addEventListener("click", () => {
         const s = tr.getAttribute("data-qc-filter-sample");
         state.qcFilterSample = state.qcFilterSample === s ? "all" : s;
+        state.qcPage = 0;
         render();
       });
     });
+    root.querySelectorAll("[data-qc-page]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.qcPage = Number(btn.getAttribute("data-qc-page"));
+        render();
+      });
+    });
+    const exportPanel = root.querySelector("#rev-qc-export");
+    if (exportPanel) {
+      const evidence = state.detail.evidence.find((e) => e.evidence_type === "qc_preview");
+      const kind = exportPanel.querySelector("#rev-qc-export-kind");
+      const content = exportPanel.querySelector("#rev-qc-export-content");
+      const status = exportPanel.querySelector("#rev-qc-export-status");
+      const fill = () => {
+        content.value = qcChangeCsv(evidence, kind.value);
+        status.textContent = "";
+      };
+      exportPanel.addEventListener("toggle", () => { if (exportPanel.open) fill(); });
+      kind.addEventListener("change", fill);
+      exportPanel.querySelector("#btn-qc-copy-csv").addEventListener("click", async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(content.value);
+          } else {
+            content.select();
+            if (!document.execCommand("copy")) throw new Error("clipboard");
+          }
+          status.textContent = txt("已复制完整清单", "Full list copied");
+        } catch (_e) {
+          content.focus();
+          content.select();
+          status.textContent = txt("已选中完整清单，请用系统复制快捷键。", "Full list selected. Use your system copy shortcut.");
+        }
+      });
+      exportPanel.querySelector("#btn-qc-save-csv").addEventListener("click", () => {
+        const url = URL.createObjectURL(new Blob([content.value], { type: "text/csv;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `qc_${evidence.evidence_id}_${kind.value}.csv`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+      });
+    }
     const clearQcFilters = root.querySelector("#btn-qc-clear-filters");
     if (clearQcFilters) {
       clearQcFilters.addEventListener("click", () => {
         state.qcFilterSample = "all";
         state.qcFilterTransition = "all";
+        state.qcPage = 0;
         render();
       });
     }
     root.querySelectorAll("[data-waive-check]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         const cid = btn.getAttribute("data-waive-check");
-        const reason = window.prompt(txt(`请输入豁免可豁免检查 ${cid} 的理由：`, `Reason for waiving ${cid}:`), "");
+        const promptText = txt(`请输入豁免可豁免检查 ${cid} 的理由：`, `Reason for waiving ${cid}:`);
+        const reason =
+          window.VibeDialog && window.VibeDialog.prompt
+            ? await window.VibeDialog.prompt({
+                title: txt("豁免检查项", "Waive Check"),
+                message: promptText,
+                defaultValue: "",
+                placeholder: txt("填写审计豁免原因（选填）…", "Enter audit reason (optional)…"),
+                confirmLabel: txt("确认豁免", "Waive"),
+              })
+            : window.prompt(promptText, "");
         if (reason !== null) {
           state.decisionReason = reason;
           recordDecisionAction("waiver", [cid]);
@@ -2164,7 +2336,6 @@ window.VibeReview = (function () {
           candidate_text: o.candidateText,
           title: o.title || `Candidate: ${o.targetPath.split("/").pop()}`,
           reason: o.reason || txt("来自协作 Lab 的候选修改", "Candidate sent from Collab Lab"),
-          source_kind: o.sourceKind || "agent_sandbox",
           is_demo: Boolean(o.isDemo),
           run_checks_now: true,
         });
