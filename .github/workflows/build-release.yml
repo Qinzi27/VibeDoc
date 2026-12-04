@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - main
+      - "release/windows-winui3-*"
     tags:
       - "v*"
   pull_request:
@@ -111,7 +112,7 @@ jobs:
   build-windows:
     name: Build Windows Standalone (x64)
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/release/windows-winui3-')
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -273,3 +274,35 @@ jobs:
               --notes-file release-notes.md \
               ${PRERELEASE_FLAG}
           fi
+
+  windows-preview:
+    name: Publish Windows preview
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/heads/release/windows-winui3-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vibedoc-windows
+          path: release-assets
+
+      - name: Publish installer and portable ZIP
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME#release/}"
+          [[ "$tag" =~ ^windows-winui3-([0-9]+\.[0-9]+\.[0-9]+)-preview\.([1-9][0-9]*)$ ]]
+          version="${BASH_REMATCH[1]}"
+          preview="${BASH_REMATCH[2]}"
+          installer="VibeDoc-$version-Windows-x64-setup.exe"
+          portable="VibeDoc-$version-Windows-x64-portable.zip"
+          test -s "$installer" && test -s "$portable"
+          unzip -tq "$portable"
+          sha256sum "$installer" "$portable" > SHA256SUMS.txt
+          gh release create "$tag" "$installer" "$portable" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "VibeDoc $version · Windows WinUI 3 Preview $preview" \
+            --notes "Windows 10/11 x64 界面预览。新版将文档标题、视图切换和常用操作整合到同一条工具栏，并调整了设置窗口的间距。下载 setup.exe 安装，或解压 portable.zip 后运行 VibeDoc.exe。Windows x64 preview with a unified document toolbar, centered view switcher and refreshed settings. Includes SHA-256 checksums."
