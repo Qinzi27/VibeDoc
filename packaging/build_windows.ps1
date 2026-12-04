@@ -13,7 +13,8 @@ param(
     [string]$PythonVersion = "3.12.10",
     [string]$OutputDir = "",
     [switch]$SkipInstaller,
-    [switch]$SkipSmoke
+    [switch]$SkipSmoke,
+    [ValidateSet("winui3", "winforms")][string]$Shell = "winui3"
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,44 +38,55 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
 try {
-    # 1. Build native C# WebView2 launcher (net48 x64)
-    $Csproj = Join-Path $RootDir "windows\VibeDocLauncher\VibeDocLauncher.csproj"
     $LauncherOut = Join-Path $StageRoot "launcher_build"
-    Write-Host "==> Building Windows WebView2 launcher (v$Version, net48 x64)..."
     $BuildVer = if ($Version -match '^\d+\.\d+\.\d+$') { "$Version.0" } else { "0.7.0.0" }
-    & dotnet build $Csproj -c Release `
-        -p:PlatformTarget=x64 `
-        -p:Version=$Version `
-        -p:AssemblyVersion=$BuildVer `
-        -p:FileVersion=$BuildVer `
-        -o $LauncherOut
-    if ($LASTEXITCODE -ne 0) {
-        throw "dotnet build failed with exit code $LASTEXITCODE"
-    }
-
-    # Copy launcher executable and WebView2 runtime bindings
-    Copy-Item -Path (Join-Path $LauncherOut "VibeDoc.exe") -Destination $StageDir -Force
-    foreach ($dll in @("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll")) {
-        $srcDll = Join-Path $LauncherOut $dll
-        if (Test-Path $srcDll) {
-            Copy-Item -Path $srcDll -Destination $StageDir -Force
+    Write-Host "==> Building $Shell launcher (v$Version, x64)..."
+    if ($Shell -eq "winui3") {
+        $Csproj = Join-Path $RootDir "windows\VibeDocWinUI3\VibeDocWinUI3.csproj"
+        & dotnet publish $Csproj -c Release -r win-x64 -p:Platform=x64 -p:Version=$Version -p:AssemblyVersion=$BuildVer -p:FileVersion=$BuildVer -o $LauncherOut
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+        foreach ($required in @("VibeDoc.exe", "Microsoft.UI.Xaml.dll", "coreclr.dll")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $LauncherOut $required))) {
+                throw "Missing self-contained launcher component: $required"
+            }
         }
-    }
-
-    $loaderCandidates = @(
-        (Join-Path $LauncherOut "runtimes\win-x64\native\WebView2Loader.dll"),
-        (Join-Path $LauncherOut "WebView2Loader.dll")
-    )
-    $loaderFound = $false
-    foreach ($cand in $loaderCandidates) {
-        if (Test-Path $cand) {
-            Copy-Item -Path $cand -Destination (Join-Path $StageDir "WebView2Loader.dll") -Force
-            $loaderFound = $true
-            break
+        Copy-Item -Path (Join-Path $LauncherOut "*") -Destination $StageDir -Recurse -Force
+    } else {
+        $Csproj = Join-Path $RootDir "windows\VibeDocLauncher\VibeDocLauncher.csproj"
+        & dotnet build $Csproj -c Release `
+            -p:PlatformTarget=x64 `
+            -p:Version=$Version `
+            -p:AssemblyVersion=$BuildVer `
+            -p:FileVersion=$BuildVer `
+            -o $LauncherOut
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet build failed with exit code $LASTEXITCODE"
         }
-    }
-    if (-not $loaderFound) {
-        throw "WebView2Loader.dll (win-x64) was not produced by dotnet build!"
+
+        # Copy launcher executable and WebView2 runtime bindings
+        Copy-Item -Path (Join-Path $LauncherOut "VibeDoc.exe") -Destination $StageDir -Force
+        foreach ($dll in @("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll")) {
+            $srcDll = Join-Path $LauncherOut $dll
+            if (Test-Path $srcDll) {
+                Copy-Item -Path $srcDll -Destination $StageDir -Force
+            }
+        }
+
+        $loaderCandidates = @(
+            (Join-Path $LauncherOut "runtimes\win-x64\native\WebView2Loader.dll"),
+            (Join-Path $LauncherOut "WebView2Loader.dll")
+        )
+        $loaderFound = $false
+        foreach ($cand in $loaderCandidates) {
+            if (Test-Path $cand) {
+                Copy-Item -Path $cand -Destination (Join-Path $StageDir "WebView2Loader.dll") -Force
+                $loaderFound = $true
+                break
+            }
+        }
+        if (-not $loaderFound) {
+            throw "WebView2Loader.dll (win-x64) was not produced by dotnet build!"
+        }
     }
 
     # 2. Download & embed official PSF Windows Embeddable Python (zero host Python required)
@@ -212,7 +224,8 @@ try {
         if (-not [string]::IsNullOrWhiteSpace($IsccPath)) {
             $IssPath = Join-Path $RootDir "windows\installer.iss"
             Write-Host "==> Building Windows installer with Inno Setup ($IsccPath)..."
-            & $IsccPath `
+            $ShellDefines = if ($Shell -eq "winui3") { @("/DWinUI3") } else { @() }
+            & $IsccPath @ShellDefines `
                 "/DAppVersion=$Version" `
                 "/DSourceDir=$StageDir" `
                 "/DOutputDir=$OutputDir" `
