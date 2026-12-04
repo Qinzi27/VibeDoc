@@ -22,6 +22,8 @@ build/
 dist/
 windows/VibeDocLauncher/bin/
 windows/VibeDocLauncher/obj/
+windows/VibeDocWinUI3/bin/
+windows/VibeDocWinUI3/obj/
 
 # Personal workspace state, research media, and publication working files.
 .vibedoc/
