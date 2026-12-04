@@ -1,9 +1,9 @@
 # Build the Windows Desktop App
 
 VibeDoc on Windows ships as a self-contained native desktop app (`VibeDoc.exe`) combining:
-- A native .NET Framework 4.8 WinForms + **Microsoft Edge WebView2** launcher (`windows/VibeDocLauncher/`) with native Explorer folder picking (`IFileOpenDialog`), High-DPI PerMonitorV2 support, and automatic child-process cleanup (`JobObject`).
-- An embedded official **Python 3.12 Windows Embeddable** runtime (`python\`) so end users do **not** need Python installed.
-- Automatic browser `--app` mode fallback if an older Windows 10 machine lacks the WebView2 Runtime.
+- The default WinUI 3 shell in `windows/VibeDocWinUI3/` hosts the workspace in Edge WebView2. Its self-contained x64 publish includes .NET 8 and the Windows App SDK. Install the Evergreen WebView2 Runtime on machines that lack it.
+- The package includes Python 3.12 and the application sources. The native window owns the backend process.
+- To build the classic .NET Framework 4.8 WinForms launcher with browser fallback, use `-Shell winforms`.
 
 ## Prerequisites (Build Machine)
 
@@ -31,4 +31,4 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1 -SkipInst
 
 ## WinUI 3 Native Shell Handoff
 
-For building the next-generation native Windows 11/10 **WinUI 3 + WebView2** shell (matching `macos/VibeDocSwiftUI/`, using the already-wired `window.VibeNativeShellBridge` & `data-vibe-shell="winui3"` frontend bridge), see [WINUI3_HANDOFF.md](WINUI3_HANDOFF.md).
+For the implementation contract and Windows acceptance checklist for the **WinUI 3 + WebView2** shell (matching `macos/VibeDocSwiftUI/`, using the already-wired `window.VibeNativeShellBridge` & `data-vibe-shell="winui3"` frontend bridge), see [WINUI3_HANDOFF.md](WINUI3_HANDOFF.md).

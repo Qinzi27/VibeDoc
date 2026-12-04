@@ -15,6 +15,9 @@
 #endif
 
 [Setup]
+#ifdef WinUI3
+MinVersion=10.0.17763
+#endif
 AppId={{8F9E6B47-6A52-4F81-9E3A-35C7A52C7A19}
 AppName=VibeDoc
 AppVersion={#AppVersion}
