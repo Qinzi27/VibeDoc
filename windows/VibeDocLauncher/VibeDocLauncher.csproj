@@ -9,9 +9,9 @@
     <RootNamespace>VibeDocLauncher</RootNamespace>
     <ApplicationIcon>..\AppIcon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.7.0</Version>
-    <AssemblyVersion>0.7.0.0</AssemblyVersion>
-    <FileVersion>0.7.0.0</FileVersion>
+    <Version>0.8.0</Version>
+    <AssemblyVersion>0.8.0.0</AssemblyVersion>
+    <FileVersion>0.8.0.0</FileVersion>
     <Product>VibeDoc</Product>
     <Company>Zhenyu He (@Qinzi27)</Company>
     <Description>VibeDoc Native Windows Desktop Launcher (WebView2)</Description>

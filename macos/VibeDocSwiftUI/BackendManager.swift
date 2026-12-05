@@ -17,7 +17,7 @@ enum BackendPhase: Equatable {
 final class BackendManager: ObservableObject {
     @Published private(set) var phase: BackendPhase = .starting
     @Published private(set) var serverPort: UInt16 = 0
-    @Published private(set) var appVersion: String = "0.7.0"
+    @Published private(set) var appVersion: String = "0.8.0"
     @Published private(set) var isPackagedMode: Bool = false
     @Published private(set) var usingBundledPython: Bool = false
 

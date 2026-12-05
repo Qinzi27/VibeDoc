@@ -17,7 +17,7 @@ window.VibeUpdater = (function () {
   let startupTimer = null;
   let statusData = {
     status: "idle",
-    current_version: "0.7.0",
+    current_version: "0.8.0",
     latest_version: "",
     has_update: false,
     is_skipped: false,
@@ -218,7 +218,7 @@ window.VibeUpdater = (function () {
 
     const verEl = document.getElementById("pref-update-version");
     if (verEl) {
-      verEl.textContent = `v${statusData.current_version || "0.7.0"}`;
+      verEl.textContent = `v${statusData.current_version || "0.8.0"}`;
     }
 
     const hintEl = document.getElementById("pref-update-status-hint");
@@ -297,7 +297,7 @@ window.VibeUpdater = (function () {
         statusBtn.textContent = `↑ v${lv}`;
         statusBtn.title = t("upd_status_available", { v: lv });
       } else {
-        statusBtn.textContent = `v${statusData.current_version || "0.7.0"}`;
+        statusBtn.textContent = `v${statusData.current_version || "0.8.0"}`;
         statusBtn.title = txt("查看软件版本与更新设置", "Software version & update settings");
       }
     }
@@ -310,7 +310,7 @@ window.VibeUpdater = (function () {
     const s = statusData.settings || {};
     const d = statusData.download || {};
     const st = statusData.status;
-    const lv = statusData.latest_version || statusData.current_version || "0.7.0";
+    const lv = statusData.latest_version || statusData.current_version || "0.8.0";
     const rel = statusData.release;
     const asset = statusData.asset;
 

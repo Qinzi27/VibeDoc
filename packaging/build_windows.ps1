@@ -4,7 +4,7 @@
 
 .EXAMPLE
     .\packaging\build_windows.ps1
-    .\packaging\build_windows.ps1 -Version 0.7.0 -SkipInstaller
+    .\packaging\build_windows.ps1 -Version 0.8.0 -SkipInstaller
 #>
 
 [CmdletBinding()]
@@ -41,7 +41,7 @@ try {
     $Csproj = Join-Path $RootDir "windows\VibeDocLauncher\VibeDocLauncher.csproj"
     $LauncherOut = Join-Path $StageRoot "launcher_build"
     Write-Host "==> Building Windows WebView2 launcher (v$Version, net48 x64)..."
-    $BuildVer = if ($Version -match '^\d+\.\d+\.\d+$') { "$Version.0" } else { "0.7.0.0" }
+    $BuildVer = if ($Version -match '^\d+\.\d+\.\d+$') { "$Version.0" } else { "0.8.0.0" }
     & dotnet build $Csproj -c Release `
         -p:PlatformTarget=x64 `
         -p:Version=$Version `
