@@ -130,7 +130,8 @@ struct WebViewContainer: NSViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {
-            if let url = navigationAction.request.url, !isLocalVibeDocURL(url) {
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+            if isMainFrame, let url = navigationAction.request.url, !isLocalVibeDocURL(url) {
                 let scheme = (url.scheme ?? "").lowercased()
                 if scheme == "http" || scheme == "https" || scheme == "mailto" {
                     NSWorkspace.shared.open(url)

@@ -142,6 +142,16 @@
         if (btn) btn.click();
         break;
       }
+      case "file:remote-ssh": {
+        if (window.VibeRemoteSSH && window.VibeRemoteSSH.openModal) {
+          window.VibeRemoteSSH.openModal();
+        }
+        break;
+      }
+      case "view:web-preview": {
+        if (window.VibeLayout) window.VibeLayout.openRightPanel("preview");
+        break;
+      }
       case "file:paste-path": {
         if (window.VibeLayout) {
           window.VibeLayout.setLeftOpen(true);
@@ -336,6 +346,7 @@
         return [
           { id: "file:new", label: txt("新建文档", "New Document"), kbd: `${m}N` },
           { id: "file:open-folder", label: txt("打开项目文件夹…", "Open Folder…"), kbd: `${m}O` },
+          { id: "file:remote-ssh", label: txt("连接 Remote-SSH 服务器…", "Connect Remote-SSH…") },
           { id: "file:paste-path", label: txt("输入 / 粘贴项目路径", "Open Path…") },
           { type: "sep" },
           { id: "file:import-protocol", label: txt("一键导入 @AI 协作规范…", "Import @AI:* Protocol Rules…") },
@@ -384,6 +395,7 @@
           { id: "view:left-both", label: txt("左侧视图：文件 + 大纲", "Navigator: Split Files & Outline"), checked: lay.leftView === "both" },
           { type: "sep" },
           { id: "view:toggle-right", label: txt("显示右侧检查器", "Show Right Inspector"), kbd: `${m}\\`, checked: Boolean(lay.rightOpen) },
+          { id: "view:web-preview", label: txt("网页实时预览面板", "Live Web Preview Panel"), checked: Boolean(lay.rightOpen && lay.rightTab === "preview") },
           { id: "view:toggle-focus", label: txt("专注阅读模式", "Focus Mode"), kbd: isMac() ? "⇧⌘F" : "Ctrl+Shift+F", checked: isFocus },
           { type: "sep" },
           { id: "view:toggle-color-mode", label: isDark ? txt("切换为浅色外观", "Switch to Light Mode") : txt("切换为深色外观", "Switch to Dark Mode") },

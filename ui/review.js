@@ -491,6 +491,11 @@ window.VibeReview = (function () {
         host.refreshWorkspaceIndex();
       }
       await refreshListAndHistoryOnly();
+      window.dispatchEvent(
+        new CustomEvent("vibedoc:review-applied", {
+          detail: { path: targetPath, receiptId: out.receipt && out.receipt.receipt_id },
+        })
+      );
     } catch (err) {
       state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
       await selectProposal(state.selectedProposalId);

@@ -557,6 +557,9 @@
     workspaceModules = data.modules || [];
     workspaceEdges = data.edges || [];
     workspaceCollabSummary = data.collab_summary || null;
+    if (Object.prototype.hasOwnProperty.call(data, "remote") && window.VibeRemoteSSH && window.VibeRemoteSSH.syncSession) {
+      window.VibeRemoteSSH.syncSession(data.remote || null);
+    }
     if (resetSelection) {
       collabSelection.clear();
       openTabs = [];
@@ -2229,6 +2232,7 @@
       renderBlockCanvas();
       renderOutline();
       window.dispatchEvent(new CustomEvent("vibedoc:document-loaded", { detail: { path: currentFile } }));
+      window.dispatchEvent(new CustomEvent("vibedoc:document-saved", { detail: { path: draft.path, source: "segment" } }));
       stage.scrollTop = scrollTop;
     } catch (error) {
       draft.errorKey = "inline_save_error";
@@ -2426,6 +2430,7 @@
       hideDraftConflictBanner();
       rawSaving = false;
       await openDocument(path);
+      window.dispatchEvent(new CustomEvent("vibedoc:document-saved", { detail: { path, source: "raw" } }));
       uiNotify(
         window.VibeI18n && window.VibeI18n.getLang() === "en" ? `Saved ${path}` : `已保存 ${path}`,
         "ok"
@@ -2548,6 +2553,40 @@
     },
     refreshWorkspaceFiles() {
       return loadFileList();
+    },
+    async applyRemoteWorkspacePayload(data) {
+      if (!data || !data.ok) return;
+      if (!(await canLeaveDocument())) return;
+      workspaceLoading = true;
+      ++documentRequestId;
+      documentLoading = false;
+      rawTextarea.readOnly = true;
+      document.getElementById("btn-save-raw").disabled = true;
+      try {
+        treeSearchQuery = "";
+        explorerFilter = "all";
+        if (fileSearchInput) fileSearchInput.value = "";
+        const nextFile = data.initial_file || (data.files && data.files[0]) || "";
+        if (nextFile) currentFile = nextFile;
+        applyWorkspaceData(data, true);
+        initDefaultTreeExpansion();
+        if (projectPathInput && workspaceProfile) {
+          projectPathInput.value = workspaceProfile.display_path || workspaceProfile.path || "";
+        }
+        renderWorkspaceHeader();
+        renderFileList();
+        window.dispatchEvent(new CustomEvent("vibedoc:workspace-changed", { detail: { workspace: workspaceProfile } }));
+        workspaceLoading = false;
+        if (nextFile) {
+          await openDocument(nextFile);
+        } else {
+          clearDocumentView();
+        }
+      } finally {
+        workspaceLoading = false;
+        rawTextarea.readOnly = documentLoading || rawSaving;
+        document.getElementById("btn-save-raw").disabled = documentLoading || rawSaving;
+      }
     },
     hasUnsavedDraft() {
       captureBlockDraft();

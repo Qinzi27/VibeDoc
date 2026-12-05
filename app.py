@@ -8,13 +8,17 @@ VibeDoc 极简桌面渲染编辑器主入口 (Zero-Dependency Python Backend + D
 """
 
 import argparse
+import hmac
 import importlib
 import json
 import mimetypes
 import os
+import secrets
+import socket
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +40,7 @@ import core.platform_utils
 import core.project
 import core.protocol_import
 import core.qc_preview
+import core.remote_ssh
 import core.review_service
 import core.review_store
 import core.updater
@@ -74,11 +79,13 @@ STATE_FILE = get_state_file_path()
 WATCH_MANAGER = core.watcher.CollabWatchManager()
 AGENT_RUNNER = core.agent_runner.AgentRunnerManager()
 UPDATE_MANAGER = core.updater.UpdateManager(APP_VERSION)
+REMOTE_SSH_MANAGER = core.remote_ssh.RemoteSSHManager(ROOT_DIR)
+REMOTE_AGENT_MODE = False
 
 
 def _reload_modules(*mods):
-    """开发模式下热重载核心模块；打包发行模式下跳过，避免冻结/只读环境额外开销。"""
-    if is_packaged_runtime():
+    """开发模式下热重载核心模块；打包发行或远端代理模式下跳过，避免只读/远程环境额外开销。"""
+    if is_packaged_runtime() or REMOTE_AGENT_MODE:
         return
     for mod in mods:
         importlib.reload(mod)
@@ -99,6 +106,8 @@ def _load_saved_workspace() -> Path:
 
 def _save_active_workspace(p: Path):
     WORKSPACE_STATE["dir"] = p.resolve()
+    if REMOTE_AGENT_MODE:
+        return
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         STATE_FILE.write_text(str(p.resolve()), encoding="utf-8")
@@ -153,6 +162,7 @@ def get_workspace_payload(preferred_file: str = "") -> dict:
     ws_dir = get_active_workspace()
     files = core.project.scan_workspace_files(ws_dir, DEFAULT_WORKSPACE)
     profile = core.project.detect_project_profile(ws_dir, files, DEFAULT_WORKSPACE)
+    profile["writable"] = os.access(ws_dir, os.W_OK)
     collab_index = core.workspace_collab.scan_workspace_collab_index(ws_dir, files)
 
     # 推荐初始打开的文件（优先 preferred_file -> 根目录 SKILL.md/README.md -> 子目录 SKILL.md -> README.md -> 首个 Markdown）
@@ -332,9 +342,21 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                     "error": "POST 请求必须使用 Content-Type: application/json / POST requires application/json",
                 }, 415)
                 return True
+
+        expected_token = getattr(server, "vibedoc_remote_token", "")
+        if expected_token:
+            provided_token = (self.headers.get("X-VibeDoc-Agent-Token") or "").strip()
+            if not provided_token or not hmac.compare_digest(provided_token, expected_token):
+                self._send_json({
+                    "ok": False,
+                    "error_code": "forbidden_agent_token",
+                    "error": "远端代理会话令牌缺失或无效 / Missing or invalid remote agent token",
+                }, 403)
+                return True
+            server.vibedoc_last_activity = time.monotonic()
         return False
 
-    def _read_json_body(self) -> dict:
+    def _read_raw_body_bytes(self) -> bytes:
         raw_len = self.headers.get("Content-Length", "0")
         try:
             length = int(raw_len)
@@ -348,11 +370,34 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 f"请求体超过上限（最大 {MAX_JSON_BODY_BYTES // (1024 * 1024)} MB）/ Request body exceeds size limit",
                 413,
             )
-        body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+        return self.rfile.read(length) if length > 0 else b"{}"
+
+    def _read_json_body(self) -> dict:
+        body = self._read_raw_body_bytes().decode("utf-8")
         parsed = json.loads(body)
         if not isinstance(parsed, dict):
             raise ValueError("Request JSON body must be an object")
         return parsed
+
+    def _send_proxied_response(self, status: int, headers: dict, body: bytes, enrich_remote: bool = False):
+        content_type = headers.get("content-type", "application/json; charset=utf-8")
+        out_body = body
+        if enrich_remote and status == 200 and "application/json" in content_type.lower():
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if isinstance(payload, dict):
+                    payload["remote"] = REMOTE_SSH_MANAGER.get_active_session_public()
+                    out_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                    content_type = "application/json; charset=utf-8"
+            except Exception:
+                pass
+        self._responded = True
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Content-Length", str(len(out_body)))
+        self.end_headers()
+        self.wfile.write(out_body)
 
     def do_GET(self):
         self._responded = False
@@ -396,11 +441,62 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 "platform": sys.platform,
                 "packaged": is_packaged_runtime(),
                 "pid": os.getpid(),
+                "remote_agent": REMOTE_AGENT_MODE,
+                "remote": None if REMOTE_AGENT_MODE else REMOTE_SSH_MANAGER.get_active_session_public(),
             })
             return
 
+        if route == "/api/fs/list_dirs":
+            target_dir = qs.get("path", ["~"])[0]
+            self._send_json(core.remote_ssh.list_local_directories(target_dir))
+            return
+
+        # =====================================================================
+        # Remote-SSH 本地会话与隧道管理 API (GET /api/remote/*)
+        # =====================================================================
+        if route.startswith("/api/remote/"):
+            if REMOTE_AGENT_MODE:
+                self._fail("forbidden_in_remote_agent", "远端代理不支持嵌套 Remote-SSH 管理接口", 403)
+                return
+            try:
+                if route == "/api/remote/status":
+                    self._send_json(REMOTE_SSH_MANAGER.get_status())
+                    return
+                if route == "/api/remote/hosts":
+                    self._send_json(REMOTE_SSH_MANAGER.get_hosts_inventory())
+                    return
+            except core.remote_ssh.RemoteSSHError as err:
+                self._send_json(err.to_payload(), err.http_status)
+                return
+            self._fail("not_found", "Unknown remote GET endpoint", 404)
+            return
+
+        if route == "/api/update/status":
+            if REMOTE_AGENT_MODE:
+                self._fail("forbidden_in_remote_agent", "远端代理不支持软件更新接口", 403)
+                return
+            self._send_json(UPDATE_MANAGER.get_status())
+            return
+
+        # 当本地已建立 Remote-SSH 活跃会话时，将全部工作区/文档/审查/Lab/蓝图/资产 GET 请求透明反代到远端
+        if not REMOTE_AGENT_MODE and route.startswith("/api/") and REMOTE_SSH_MANAGER.is_connected():
+            try:
+                st, hdrs, raw = REMOTE_SSH_MANAGER.proxy_http("GET", self.path)
+                self._send_proxied_response(
+                    st,
+                    hdrs,
+                    raw,
+                    enrich_remote=(route in ("/api/files", "/api/workspace")),
+                )
+            except core.remote_ssh.RemoteSSHError as err:
+                self._send_json(err.to_payload(), err.http_status)
+            return
+
         if route in ("/api/files", "/api/workspace"):
-            self._send_json(get_workspace_payload())
+            payload = get_workspace_payload()
+            if not REMOTE_AGENT_MODE:
+                payload["remote"] = None
+            self._send_json(payload)
             return
 
         if route == "/api/workspace/graph":
@@ -577,10 +673,6 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._send_json(out, 200 if out.get("ok") else 404)
             return
 
-        if route == "/api/update/status":
-            self._send_json(UPDATE_MANAGER.get_status())
-            return
-
         self._fail("not_found", "Not found", 404)
 
     def do_POST(self):
@@ -601,11 +693,151 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         parsed_url = urlparse(self.path)
         route = parsed_url.path
         try:
-            data = self._read_json_body()
+            raw_body = self._read_raw_body_bytes()
+            parsed_json = json.loads(raw_body.decode("utf-8"))
+            if not isinstance(parsed_json, dict):
+                raise ValueError("Request JSON body must be an object")
+            data = parsed_json
         except _InvalidRequestError:
             raise
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as err:
             self._fail("invalid_json_body", f"无效的 JSON 请求体: {err}", 400)
+            return
+
+        # =====================================================================
+        # Remote-SSH 本地会话与隧道管理 API (POST /api/remote/*)
+        # =====================================================================
+        if route.startswith("/api/remote/"):
+            if REMOTE_AGENT_MODE:
+                self._fail("forbidden_in_remote_agent", "远端代理不支持嵌套 Remote-SSH 管理接口", 403)
+                return
+            try:
+                if route == "/api/remote/profiles/save":
+                    self._send_json(REMOTE_SSH_MANAGER.save_profile(data))
+                    return
+                if route == "/api/remote/profiles/delete":
+                    self._send_json(REMOTE_SSH_MANAGER.delete_profile(str(data.get("id", ""))))
+                    return
+                if route == "/api/remote/test":
+                    out = REMOTE_SSH_MANAGER.test_connection(
+                        host=str(data.get("host", "")),
+                        user=str(data.get("user", "")),
+                        port=_int_field(data, "port", 0, lo=0, hi=65535),
+                        identity_file=str(data.get("identity_file", "")),
+                        remote_path=str(data.get("remote_path", "~") or "~"),
+                    )
+                    self._send_json(out)
+                    return
+                if route == "/api/remote/trust_host":
+                    raw_entries = data.get("raw_entries")
+                    entries_list = [str(x) for x in raw_entries] if isinstance(raw_entries, list) else None
+                    out = core.remote_ssh.trust_host_key(
+                        host=str(data.get("host", "")),
+                        port=_int_field(data, "port", 0, lo=0, hi=65535),
+                        user=str(data.get("user", "")),
+                        raw_entries=entries_list,
+                    )
+                    self._send_json(out)
+                    return
+                if route == "/api/remote/browse":
+                    out = REMOTE_SSH_MANAGER.browse_remote_dir(
+                        host=str(data.get("host", "")),
+                        user=str(data.get("user", "")),
+                        port=_int_field(data, "port", 0, lo=0, hi=65535),
+                        identity_file=str(data.get("identity_file", "")),
+                        path=str(data.get("path", "~") or "~"),
+                    )
+                    self._send_json(out)
+                    return
+                if route == "/api/remote/connect":
+                    conn_out = REMOTE_SSH_MANAGER.connect(
+                        host=str(data.get("host", "")),
+                        user=str(data.get("user", "")),
+                        port=_int_field(data, "port", 0, lo=0, hi=65535),
+                        identity_file=str(data.get("identity_file", "")),
+                        remote_path=str(data.get("remote_path", "~") or "~"),
+                        profile_id=str(data.get("profile_id", "") or ""),
+                        preview_url=str(data.get("preview_url", "") or ""),
+                        reload_cmd=str(data.get("reload_cmd", "") or ""),
+                        auto_refresh_preview=bool(data.get("auto_refresh_preview", True)),
+                        port_forwards=data.get("port_forwards") if isinstance(data.get("port_forwards"), list) else None,
+                    )
+                    ws_st, _ws_hdrs, ws_raw = REMOTE_SSH_MANAGER.proxy_http("GET", "/api/workspace")
+                    ws_payload = json.loads(ws_raw.decode("utf-8")) if ws_st == 200 else {"ok": False}
+                    ws_payload["remote"] = conn_out["session"]
+                    self._send_json({
+                        "ok": True,
+                        "session": conn_out["session"],
+                        "workspace_payload": ws_payload,
+                    })
+                    return
+                if route == "/api/remote/disconnect":
+                    disc = REMOTE_SSH_MANAGER.disconnect()
+                    local_ws = get_workspace_payload()
+                    local_ws["remote"] = None
+                    self._send_json({
+                        "ok": True,
+                        "disconnected": disc["disconnected"],
+                        "workspace_payload": local_ws,
+                    })
+                    return
+                if route == "/api/remote/switch_path":
+                    out = REMOTE_SSH_MANAGER.switch_remote_workspace(str(data.get("path", "")))
+                    self._send_json(out)
+                    return
+                if route == "/api/remote/forwards/add":
+                    out = REMOTE_SSH_MANAGER.add_port_forward(
+                        remote_port=_int_field(data, "remote_port", 0, lo=1, hi=65535),
+                        local_port=_int_field(data, "local_port", 0, lo=0, hi=65535),
+                        remote_host=str(data.get("remote_host", "127.0.0.1") or "127.0.0.1"),
+                        label=str(data.get("label", "") or ""),
+                    )
+                    self._send_json(out)
+                    return
+                if route == "/api/remote/forwards/remove":
+                    out = REMOTE_SSH_MANAGER.remove_port_forward(str(data.get("forward_id", "")))
+                    self._send_json(out)
+                    return
+                if route == "/api/remote/session/update":
+                    out = REMOTE_SSH_MANAGER.update_session_settings(
+                        preview_url=str(data["preview_url"]) if "preview_url" in data else None,
+                        reload_cmd=str(data["reload_cmd"]) if "reload_cmd" in data else None,
+                        auto_refresh_preview=bool(data["auto_refresh_preview"]) if "auto_refresh_preview" in data else None,
+                    )
+                    self._send_json(out)
+                    return
+                if route == "/api/remote/run_command":
+                    out = REMOTE_SSH_MANAGER.run_remote_command(
+                        command=str(data.get("command", "")),
+                        timeout_sec=_int_field(data, "timeout_sec", 25, lo=3, hi=120),
+                    )
+                    self._send_json(out)
+                    return
+                self._fail("not_found", "Unknown remote POST endpoint", 404)
+                return
+            except core.remote_ssh.RemoteSSHError as err:
+                self._send_json(err.to_payload(), err.http_status)
+                return
+
+        # 远端代理模式下屏蔽本机管理路由
+        if REMOTE_AGENT_MODE and (
+            route.startswith("/api/update/") or route in ("/api/open_external", "/api/workspace/pick")
+        ):
+            self._fail("forbidden_in_remote_agent", "远端代理不支持此本机桌面操作", 403)
+            return
+
+        # 当本地处于活跃 Remote-SSH 会话时，透明反代所有非本机管理类 POST 路由到远端代理
+        local_only_post = (
+            route.startswith("/api/update/")
+            or route in ("/api/open_external", "/api/workspace/pick", "/api/workspace/open")
+        )
+        if not REMOTE_AGENT_MODE and not local_only_post and REMOTE_SSH_MANAGER.is_connected():
+            try:
+                ct = self.headers.get("Content-Type", "application/json; charset=utf-8")
+                st, hdrs, raw = REMOTE_SSH_MANAGER.proxy_http("POST", self.path, body=raw_body, content_type=ct)
+                self._send_proxied_response(st, hdrs, raw)
+            except core.remote_ssh.RemoteSSHError as err:
+                self._send_json(err.to_payload(), err.http_status)
             return
 
         # =====================================================================
@@ -872,12 +1104,26 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
 
         if route == "/api/workspace/open":
             raw_path = str(data.get("path", "")).strip()
+            scope = str(data.get("scope", "") or "").strip().lower()
             if not raw_path:
                 self._send_json({"ok": False, "error": "请输入有效的文件夹路径 / Empty folder path"}, 400)
                 return
-            if raw_path.lower() in ("default", "@default"):
+            if not REMOTE_AGENT_MODE and REMOTE_SSH_MANAGER.is_connected():
+                if scope == "local" or raw_path.lower() in ("default", "@default", "@local"):
+                    REMOTE_SSH_MANAGER.disconnect()
+                else:
+                    try:
+                        out = REMOTE_SSH_MANAGER.switch_remote_workspace(raw_path)
+                        self._send_json(out)
+                    except core.remote_ssh.RemoteSSHError as err:
+                        self._send_json(err.to_payload(), err.http_status)
+                    return
+            if raw_path.lower() in ("default", "@default", "@local"):
                 _save_active_workspace(DEFAULT_WORKSPACE)
-                self._send_json(get_workspace_payload())
+                payload = get_workspace_payload()
+                if not REMOTE_AGENT_MODE:
+                    payload["remote"] = None
+                self._send_json(payload)
                 return
             expanded = Path(os.path.expanduser(raw_path)).resolve()
             preferred_file = ""
@@ -888,7 +1134,10 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": f"目录不存在: {raw_path}"}, 404)
                 return
             _save_active_workspace(expanded)
-            self._send_json(get_workspace_payload(preferred_file=preferred_file))
+            payload = get_workspace_payload(preferred_file=preferred_file)
+            if not REMOTE_AGENT_MODE:
+                payload["remote"] = None
+            self._send_json(payload)
             return
 
         if route == "/api/workspace/pick":
@@ -898,8 +1147,12 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "cancelled": True})
                 return
             if status == "ok" and picked_dir is not None and picked_dir.is_dir():
+                if REMOTE_SSH_MANAGER.is_connected():
+                    REMOTE_SSH_MANAGER.disconnect()
                 _save_active_workspace(picked_dir)
-                self._send_json(get_workspace_payload())
+                payload = get_workspace_payload()
+                payload["remote"] = None
+                self._send_json(payload)
                 return
             self._send_json({"ok": False, "error": err_msg or "Folder picker failed"}, 500)
             return
@@ -1855,12 +2108,42 @@ def launch_desktop_window(url: str):
 
 
 def main():
+    global REMOTE_AGENT_MODE
     parser = argparse.ArgumentParser(description="VibeDoc 极简 TXT/MD 渲染编辑器")
     parser.add_argument("--host", default="127.0.0.1", help="本地监听地址 (默认: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="本地服务端口 (默认: 8765)")
     parser.add_argument("--no-window", action="store_true", help="仅启动后台服务，不自动弹出桌面窗口")
     parser.add_argument("--parent-pid", type=int, default=0, help="桌面启动器父进程 PID（退出时自动关闭后端）")
+    parser.add_argument("--workspace", default="", help="启动时直接激活指定工作区目录")
+    parser.add_argument("--remote-agent", action="store_true", help="以 Remote-SSH 轻量远端代理模式运行")
+    parser.add_argument("--exit-on-stdin-eof", action="store_true", help="当 stdin 关闭时自动优雅退出（防远端孤儿进程）")
+    parser.add_argument("--idle-timeout", type=int, default=1800, help="远端代理无请求自动退出秒数（0 表示关闭）")
     args = parser.parse_args()
+
+    remote_token = ""
+    if args.remote_agent:
+        REMOTE_AGENT_MODE = True
+        args.no_window = True
+        args.host = "127.0.0.1"
+        if args.port == 8765:
+            args.port = 0
+        env_token = os.environ.get("VIBEDOC_REMOTE_TOKEN", "").strip()
+        if env_token:
+            remote_token = env_token
+        elif args.exit_on_stdin_eof:
+            first_line = sys.stdin.readline().strip()
+            if first_line.startswith("TOKEN="):
+                remote_token = first_line[len("TOKEN="):].strip()
+        if not remote_token:
+            remote_token = secrets.token_hex(32)
+
+    if args.workspace:
+        ws_cand = Path(os.path.expanduser(args.workspace)).resolve()
+        if ws_cand.exists() and ws_cand.is_dir():
+            _save_active_workspace(ws_cand)
+        elif args.remote_agent:
+            print(f"Remote workspace directory not found: {args.workspace}", file=sys.stderr, flush=True)
+            sys.exit(2)
 
     url = f"http://{args.host}:{args.port}"
     mac_app = ROOT_DIR / "VibeDoc.app"
@@ -1881,6 +2164,9 @@ def main():
     try:
         server = ReusableHTTPServer((args.host, args.port), VibeDocRequestHandler)
     except OSError:
+        if args.remote_agent:
+            print(f"Failed to bind remote agent on {args.host}:{args.port}", file=sys.stderr, flush=True)
+            sys.exit(1)
         print(f"VibeDoc 服务已在 {url} 运行，正在打开窗口...")
         if not args.no_window:
             launch_desktop_window(url)
@@ -1892,10 +2178,54 @@ def main():
     if bind_host and bind_host not in ("0.0.0.0", "::", "[::]"):
         allowed_hosts.append(f"[{bind_host}]" if ":" in bind_host and not bind_host.startswith("[") else bind_host)
     server.vibedoc_allowed_hosts = tuple(dict.fromkeys(allowed_hosts))
+    if remote_token:
+        server.vibedoc_remote_token = remote_token
+        server.vibedoc_last_activity = time.monotonic()
 
     actual_port = server.server_address[1]
     url = f"http://{args.host}:{actual_port}"
-    print(f"VibeDoc v{APP_VERSION} 服务已启动: {url}", flush=True)
+
+    if args.remote_agent:
+        ws_now = get_active_workspace()
+        ready_payload = {
+            "vibedoc_agent_ready": True,
+            "version": APP_VERSION,
+            "port": actual_port,
+            "pid": os.getpid(),
+            "workspace": str(ws_now),
+            "writable": os.access(ws_now, os.W_OK),
+            "python": ".".join(map(str, sys.version_info[:3])),
+            "hostname": socket.gethostname(),
+        }
+        print(json.dumps(ready_payload, ensure_ascii=False), flush=True)
+
+        if args.exit_on_stdin_eof:
+            def _stdin_eof_watchdog() -> None:
+                try:
+                    while True:
+                        chunk = sys.stdin.read(1)
+                        if chunk == "":
+                            break
+                except Exception:
+                    pass
+                server.shutdown()
+
+            threading.Thread(target=_stdin_eof_watchdog, name="vibedoc-stdin-eof", daemon=True).start()
+
+        if args.idle_timeout and args.idle_timeout > 0:
+            idle_limit = max(30, int(args.idle_timeout))
+
+            def _idle_watchdog() -> None:
+                while True:
+                    time.sleep(10)
+                    last = getattr(server, "vibedoc_last_activity", time.monotonic())
+                    if time.monotonic() - last > idle_limit:
+                        server.shutdown()
+                        return
+
+            threading.Thread(target=_idle_watchdog, name="vibedoc-idle-watchdog", daemon=True).start()
+    else:
+        print(f"VibeDoc v{APP_VERSION} 服务已启动: {url}", flush=True)
 
     if args.parent_pid > 0:
         start_parent_watchdog(args.parent_pid, server.shutdown)
@@ -1906,8 +2236,10 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nVibeDoc 已停止。")
+        if not args.remote_agent:
+            print("\nVibeDoc 已停止。")
     finally:
+        REMOTE_SSH_MANAGER.shutdown()
         server.server_close()
 
 

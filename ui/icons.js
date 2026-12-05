@@ -108,6 +108,11 @@ window.VibeIcons = (function () {
     "arrow-right": '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
     "command": '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
     "arrow-down-circle": '<circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="m8 12 4 4 4-4"/>',
+    "server": '<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>',
+    "monitor": '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
+    "tablet": '<rect x="4" y="2" width="16" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>',
+    "wifi": '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>',
+    "unplug": '<path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/>',
   };
 
   const TAG_TO_ICON = {
@@ -140,8 +145,8 @@ window.VibeIcons = (function () {
     if (base === "readme.md") return svg("book-open", opts);
     if (/\.(md|markdown|mdx|mdc|txt|tex)$/.test(lower)) return svg("file-text", opts);
     if (/\.(sh|bash|zsh)$/.test(lower)) return svg("terminal", opts);
-    if (/\.(json|yaml|yml|toml|csv)$/.test(lower)) return svg("braces", opts);
-    if (/\.(html|htm)$/.test(lower)) return svg("globe", opts);
+    if (/\.(json|yaml|yml|toml|csv|conf|ini|env)$/.test(lower)) return svg("braces", opts);
+    if (/\.(html|htm|vue|svelte|xml|svg)$/.test(lower)) return svg("globe", opts);
     if (/\.(sql)$/.test(lower)) return svg("database", opts);
     return svg("file-code", opts);
   }

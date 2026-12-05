@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/ui/layout.css" />
   <link rel="stylesheet" href="/ui/review.css" />
   <link rel="stylesheet" href="/ui/flowchart-studio.css" />
+  <link rel="stylesheet" href="/ui/remote-ssh.css" />
 </head>
 <body>
   <!-- 顶部桌面应用菜单栏 (File / Edit / View / Window / Help + Settings) -->
@@ -149,6 +150,10 @@
         <button type="button" id="btn-custom-theme" class="tool-pill-btn" aria-pressed="false" title="打开/收起主题工作室">
           <span data-icon="palette" data-icon-size="13"></span>
           <span class="tool-pill-label" data-i18n="btn_theme_short">主题</span>
+        </button>
+        <button type="button" id="btn-toggle-preview" class="tool-pill-btn" aria-pressed="false" title="打开/收起轻量网页实时预览">
+          <span data-icon="globe" data-icon-size="13"></span>
+          <span class="tool-pill-label" data-i18n="btn_preview_short">预览</span>
         </button>
       </div>
 
@@ -332,6 +337,10 @@
                 <span data-icon="folder-open" data-icon-size="13"></span>
                 <span data-i18n="btn_open_folder">打开</span>
               </button>
+              <button type="button" id="btn-open-remote-ssh" class="btn-ghost-xs btn-ssh-trigger" title="连接 Remote-SSH 远程服务器 / Connect Remote-SSH">
+                <span data-icon="server" data-icon-size="12"></span>
+                <span>SSH</span>
+              </button>
               <button type="button" id="btn-toggle-path-input" class="icon-btn icon-btn-2xs" title="输入或粘贴文件夹路径 / Paste path" aria-label="Paste Path">
                 <span data-icon="edit" data-icon-size="12"></span>
               </button>
@@ -344,6 +353,7 @@
             <input id="project-path-input" type="text" class="path-input-control" placeholder="输入或粘贴项目路径..." spellcheck="false" autocomplete="off" />
             <button type="button" id="btn-load-path" class="btn btn-primary btn-xs" data-i18n="btn_load_path">读取</button>
           </div>
+          <div id="remote-workspace-banner" class="rssh-sidebar-banner hidden" role="region" aria-label="Remote SSH Status"></div>
           <div id="project-profile-card" class="project-profile-card"></div>
           <div id="protocol-onboarding-banner" class="proto-onboarding-banner hidden" role="region" aria-label="Protocol Setup"></div>
         </div>
@@ -658,6 +668,10 @@
               <span data-icon="palette" data-icon-size="13"></span>
               <span data-i18n="btn_theme_short">主题</span>
             </button>
+            <button type="button" class="right-tab-btn" data-right-tab="preview" role="tab" aria-selected="false">
+              <span data-icon="globe" data-icon-size="13"></span>
+              <span data-i18n="btn_preview_short">预览</span>
+            </button>
           </div>
 
           <div class="right-inspector-actions">
@@ -680,6 +694,9 @@
           <div class="right-pane" data-right-pane="theme">
             <div id="theme-studio-panel-root" class="theme-studio-embedded"></div>
           </div>
+          <div class="right-pane" data-right-pane="preview">
+            <div id="preview-panel-root" class="preview-panel-root"></div>
+          </div>
         </div>
       </div>
     </aside>
@@ -700,6 +717,11 @@
   <!-- 底部轻量化状态栏 (Lightweight Status Bar) -->
   <footer id="workspace-statusbar" class="statusbar" role="contentinfo">
     <div class="statusbar-left">
+      <button type="button" id="status-remote-btn" class="status-remote-btn" title="连接 Remote-SSH 远程服务器编辑在线网页">
+        <span class="status-remote-dot" aria-hidden="true"></span>
+        <span id="status-remote-label">远程 SSH</span>
+      </button>
+      <span class="status-sep" aria-hidden="true"></span>
       <span id="status-lang-badge" class="status-item status-lang-pill">TEXT</span>
       <span class="status-sep" aria-hidden="true"></span>
       <span id="current-stats-pill" class="status-item status-stats">0 行</span>
@@ -950,6 +972,9 @@
   <!-- 一键导入 @AI:* 协作规范 Modal -->
   <div id="protocol-import-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="proto-modal-title"></div>
 
+  <!-- Remote-SSH 远程服务器连接与端口转发 Modal -->
+  <div id="remote-ssh-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rssh-modal-title"></div>
+
   <script src="/ui/icons.js"></script>
   <script src="/ui/themes.js"></script>
   <script src="/ui/layout.js"></script>
@@ -962,6 +987,7 @@
   <script src="/ui/guide.js"></script>
   <script src="/ui/updater.js"></script>
   <script src="/ui/protocol-import.js"></script>
+  <script src="/ui/remote-ssh.js"></script>
   <script src="/ui/command-palette.js"></script>
   <script src="/ui/settings-menu.js"></script>
   <script src="/ui/desktop-ux.js"></script>

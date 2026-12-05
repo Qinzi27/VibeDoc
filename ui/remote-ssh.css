@@ -1,0 +1,750 @@
+/* ============================================================================
+   VibeDoc Remote-SSH & Live Web Preview Styles (ui/remote-ssh.css)
+   Inherits 100% of tokens from ui/tokens.css for Light / Dark / Custom themes.
+   ============================================================================ */
+
+/* ---- Bottom-left Status Bar Remote Indicator (VS Code style, lightweight) ---- */
+.status-remote-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+}
+
+.status-remote-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+  border-color: var(--border-strong);
+}
+
+.status-remote-btn.is-connected {
+  background: var(--edit-border);
+  border-color: var(--edit-border);
+  color: #ffffff;
+}
+
+.status-remote-btn.is-connected:hover {
+  filter: brightness(1.06);
+}
+
+.status-remote-btn.is-connected.is-readonly {
+  background: var(--lock-border);
+  border-color: var(--lock-border);
+}
+
+.status-remote-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.status-remote-btn.is-connected .status-remote-dot {
+  background: #ffffff;
+  opacity: 1;
+}
+
+/* ---- Left Sidebar SSH Trigger & Connected Banner ---- */
+.btn-ssh-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.btn-ssh-trigger.is-connected {
+  color: var(--edit-badge);
+  background: var(--edit-tint);
+  border-color: var(--edit-border);
+}
+
+.rssh-sidebar-banner {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--edit-border);
+  background: var(--edit-bg);
+  font-size: var(--text-xs);
+  color: var(--text-main);
+}
+
+.rssh-sidebar-banner.is-readonly {
+  border-color: var(--lock-border);
+  background: var(--lock-bg);
+}
+
+.rssh-sb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rssh-sb-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--edit-badge);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rssh-sidebar-banner.is-readonly .rssh-sb-host {
+  color: var(--lock-badge);
+}
+
+.rssh-sb-meta {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.rssh-sb-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.rssh-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.rssh-chip.tone-ok {
+  color: var(--edit-badge);
+  border-color: var(--edit-border);
+}
+
+.rssh-chip.tone-warn {
+  color: var(--lock-badge);
+  border-color: var(--lock-border);
+}
+
+.rssh-sb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+/* ---- Remote-SSH Two-Column Manager Modal ---- */
+.rssh-modal-window {
+  width: min(920px, 94vw);
+  max-height: min(86vh, 760px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.rssh-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--topbar-bg);
+}
+
+.rssh-modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rssh-modal-shell {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  min-height: 460px;
+  max-height: calc(min(86vh, 760px) - 54px);
+  overflow: hidden;
+}
+
+.rssh-list-col {
+  border-right: 1px solid var(--border-color);
+  background: var(--sidebar-bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.rssh-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.rssh-list-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rssh-group-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  padding: 2px 6px 4px;
+}
+
+.rssh-host-item {
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-main);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+}
+
+.rssh-host-item:hover {
+  background: var(--bg-hover);
+}
+
+.rssh-host-item.active {
+  background: var(--bg-surface);
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-xs);
+}
+
+.rssh-host-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rssh-host-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rssh-host-sub {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rssh-main-col {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 14px 18px 18px;
+  gap: 14px;
+  background: var(--bg-surface);
+}
+
+.rssh-active-card {
+  border: 1px solid var(--edit-border);
+  background: var(--edit-bg);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rssh-active-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rssh-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.rssh-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rssh-field.span-2 {
+  grid-column: 1 / -1;
+}
+
+.rssh-field label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.rssh-input {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-family: var(--font-sans);
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.rssh-input.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.rssh-input:focus {
+  border-color: var(--accent-primary);
+  box-shadow: var(--focus-ring);
+}
+
+.rssh-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.rssh-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.rssh-actions-left,
+.rssh-actions-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rssh-feedback {
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-app);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-main);
+}
+
+.rssh-feedback.tone-ok {
+  border-color: var(--edit-border);
+  background: var(--edit-bg);
+}
+
+.rssh-feedback.tone-warn {
+  border-color: var(--lock-border);
+  background: var(--lock-bg);
+}
+
+.rssh-feedback.tone-err {
+  border-color: #d9534f;
+  background: rgba(217, 83, 79, 0.08);
+}
+
+.rssh-fp-pre {
+  margin: 6px 0;
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* Remote Folder Browser Box */
+.rssh-browser-box {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rssh-browser-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rssh-browser-path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-main);
+  word-break: break-all;
+}
+
+.rssh-quick-dirs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.rssh-dir-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.rssh-dir-pill:hover {
+  border-color: var(--accent-border);
+  color: var(--text-main);
+}
+
+.rssh-dir-list {
+  max-height: 180px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 4px;
+}
+
+.rssh-dir-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.rssh-dir-item:hover {
+  border-color: var(--accent-border);
+}
+
+.rssh-dir-item-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Session Section Cards: Port Forwards & Service Reload */
+.rssh-section-card {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  background: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rssh-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.rssh-fwd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rssh-fwd-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.rssh-fwd-map {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-main);
+}
+
+.rssh-cmd-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.rssh-cmd-output {
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-code);
+  border: 1px solid var(--border-color);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---- Right Inspector: Lightweight Live Web Preview Panel ---- */
+.preview-panel-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 10px;
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+.preview-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preview-url-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.preview-url-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.preview-url-input:focus {
+  border-color: var(--accent-primary);
+  box-shadow: var(--focus-ring);
+}
+
+.preview-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.preview-vp-group {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-app);
+}
+
+.preview-vp-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 3px 7px;
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.preview-vp-btn.active {
+  background: var(--bg-surface);
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.preview-auto-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.preview-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.preview-preset-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-preset-pill:hover,
+.preview-preset-pill.active {
+  border-color: var(--accent-border);
+  color: var(--accent-primary);
+  background: var(--accent-soft);
+}
+
+.preview-stage {
+  flex: 1;
+  min-height: 220px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-muted);
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  overflow: auto;
+  position: relative;
+}
+
+.preview-iframe-shell {
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  transition: width var(--dur-base) var(--ease-standard);
+  box-shadow: var(--shadow-sm);
+}
+
+.preview-iframe-shell.vp-tablet {
+  width: 768px;
+  max-width: 100%;
+}
+
+.preview-iframe-shell.vp-mobile {
+  width: 375px;
+  max-width: 100%;
+}
+
+.preview-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+  background: #ffffff;
+}
+
+.preview-empty {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.preview-hint-bar {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+@media (max-width: 780px) {
+  .rssh-modal-shell {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .rssh-list-col {
+    border-right: none;
+    border-bottom: 1px solid var(--border-color);
+    max-height: 180px;
+  }
+  .rssh-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -18,6 +18,7 @@ core/platform_utils.py
 core/project.py
 core/protocol_import.py
 core/qc_preview.py
+core/remote_ssh.py
 core/review_service.py
 core/review_store.py
 core/updater.py
@@ -55,6 +56,8 @@ ui/layout.css
 ui/layout.js
 ui/main.js
 ui/protocol-import.js
+ui/remote-ssh.css
+ui/remote-ssh.js
 ui/renderers.js
 ui/review.css
 ui/review.js

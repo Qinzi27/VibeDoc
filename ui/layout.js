@@ -47,7 +47,7 @@ window.VibeLayout = (function () {
 
     // 右侧栏首次访问默认收起，留出充裕阅读画布；用户展开后会记住偏好
     rightOpen: localStorage.getItem(KEYS.RIGHT_OPEN) === "1",
-    rightTab: ["backlog", "guide", "theme"].includes(savedRightTab) ? savedRightTab : "backlog",
+    rightTab: ["backlog", "guide", "theme", "preview"].includes(savedRightTab) ? savedRightTab : "backlog",
     rightWidth: clamp(localStorage.getItem(KEYS.RIGHT_WIDTH), RIGHT_MIN, RIGHT_MAX, RIGHT_DEFAULT),
     rightFloating: localStorage.getItem(KEYS.RIGHT_FLOATING) === "1",
 
@@ -103,6 +103,11 @@ window.VibeLayout = (function () {
     if (state.rightOpen && state.rightTab === "backlog") {
       if (window.VibeBacklog && window.VibeBacklog.renderEmbedded) {
         window.VibeBacklog.renderEmbedded();
+      }
+    }
+    if (state.rightOpen && state.rightTab === "preview") {
+      if (window.VibeWebPreview && window.VibeWebPreview.renderEmbedded) {
+        window.VibeWebPreview.renderEmbedded();
       }
     }
   }
@@ -181,6 +186,7 @@ window.VibeLayout = (function () {
       backlog: document.getElementById("btn-toggle-backlog"),
       guide: document.getElementById("btn-toggle-guide"),
       theme: document.getElementById("btn-custom-theme"),
+      preview: document.getElementById("btn-toggle-preview"),
     };
     Object.entries(mapTopbar).forEach(([tab, btn]) => {
       if (!btn) return;
@@ -268,7 +274,7 @@ window.VibeLayout = (function () {
   function openRightPanel(tab) {
     const prevOpen = state.rightOpen;
     const prevTab = state.rightTab;
-    if (tab && ["backlog", "guide", "theme"].includes(tab)) {
+    if (tab && ["backlog", "guide", "theme", "preview"].includes(tab)) {
       state.rightTab = tab;
     }
     state.rightOpen = true;
@@ -289,7 +295,7 @@ window.VibeLayout = (function () {
   }
 
   function toggleRightPanel(tab) {
-    if (tab && ["backlog", "guide", "theme"].includes(tab)) {
+    if (tab && ["backlog", "guide", "theme", "preview"].includes(tab)) {
       if (state.rightOpen && state.rightTab === tab) {
         closeRightPanel();
       } else {
@@ -564,6 +570,9 @@ window.VibeLayout = (function () {
 
     const themeBtn = document.getElementById("btn-custom-theme");
     if (themeBtn) themeBtn.addEventListener("click", () => toggleRightPanel("theme"));
+
+    const previewBtn = document.getElementById("btn-toggle-preview");
+    if (previewBtn) previewBtn.addEventListener("click", () => toggleRightPanel("preview"));
 
     // 右侧检查器内部标签切换 + 浮窗/停靠切换 + 关闭
     document.querySelectorAll("[data-right-tab]").forEach((btn) => {

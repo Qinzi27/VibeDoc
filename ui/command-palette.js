@@ -284,6 +284,31 @@ window.VibeCommandPalette = (function () {
         },
       },
       {
+        id: "act:remote-ssh",
+        icon: "server",
+        title: txt("连接 Remote-SSH 远程服务器…", "Connect to Remote-SSH Server…"),
+        subtitle:
+          window.VibeRemoteSSH && window.VibeRemoteSSH.isConnected && window.VibeRemoteSSH.isConnected()
+            ? txt("管理当前 SSH 远端会话、端口转发与服务重载", "Manage active SSH session, port forwards & reload commands")
+            : txt("通过 ~/.ssh/config 与轻量远端代理直接编辑在线网页", "Edit online webpages directly via ~/.ssh/config & lightweight agent"),
+        searchText: "ssh remote server ubuntu host tunnel port forward 远程 服务器 网页 隧道 端口转发",
+        run() {
+          if (window.VibeRemoteSSH && window.VibeRemoteSSH.openModal) {
+            window.VibeRemoteSSH.openModal();
+          }
+        },
+      },
+      {
+        id: "act:web-preview",
+        icon: "globe",
+        title: txt("打开轻量网页实时预览", "Open Live Web Preview"),
+        subtitle: txt("在右侧检查器预览线上站点、SSH 转发端口或本地 HTML", "Preview live URL, forwarded port, or HTML file in right inspector"),
+        searchText: "preview web live html browser iframe 网页 预览 实时",
+        run() {
+          if (window.VibeLayout) window.VibeLayout.openRightPanel("preview");
+        },
+      },
+      {
         id: "act:open-folder",
         icon: "folder-open",
         title: txt("打开本地项目文件夹…", "Open Local Project Folder…"),

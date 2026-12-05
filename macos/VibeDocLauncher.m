@@ -82,6 +82,7 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
         @"core/project.py",
         @"core/protocol_import.py",
         @"core/qc_preview.py",
+        @"core/remote_ssh.py",
         @"core/review_service.py",
         @"core/review_store.py",
         @"core/updater.py",
@@ -93,6 +94,7 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
         @"ui/layout.css",
         @"ui/review.css",
         @"ui/flowchart-studio.css",
+        @"ui/remote-ssh.css",
         @"ui/icons.js",
         @"ui/themes.js",
         @"ui/theme-studio.js",
@@ -105,6 +107,7 @@ static uint16_t VibeDocPickAvailablePort(uint16_t preferredPort) {
         @"ui/layout.js",
         @"ui/updater.js",
         @"ui/protocol-import.js",
+        @"ui/remote-ssh.js",
         @"ui/command-palette.js",
         @"ui/settings-menu.js",
         @"ui/desktop-ux.js",
@@ -608,7 +611,8 @@ decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
 decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
     (void)webView;
     NSURL *url = navigationAction.request.URL;
-    if (url && ![self isLocalVibeDocURL:url] &&
+    BOOL isMainFrame = (navigationAction.targetFrame == nil) || navigationAction.targetFrame.isMainFrame;
+    if (isMainFrame && url && ![self isLocalVibeDocURL:url] &&
         ([url.scheme.lowercaseString isEqualToString:@"http"] ||
          [url.scheme.lowercaseString isEqualToString:@"https"] ||
          [url.scheme.lowercaseString isEqualToString:@"mailto"])) {

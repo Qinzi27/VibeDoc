@@ -40,7 +40,7 @@ window.VibeRendererRegistry = (function () {
     const codeText = escapeHtml(rawCodeText);
     const trimmedCode = String(rawCodeText || "").trim();
     if (
-      /^(?:\.{0,2}\/)?[a-zA-Z0-9_.\-\/\u4e00-\u9fa5]+\.(?:md|markdown|mdx|mdc|txt|py|js|mjs|cjs|ts|mts|cts|tsx|jsx|json|yaml|yml|toml|sh|bash|zsh|html|htm|css|scss|less|go|rs|c|h|cpp|cc|cxx|hpp|hh|hxx|java|cs|swift|kt|kts|r|sql|jl|lua|rb)(?:#L?\d+(?:-L?\d+)?)?$/i.test(
+      /^(?:\.{0,2}\/)?[a-zA-Z0-9_.\-\/\u4e00-\u9fa5]+\.(?:md|markdown|mdx|mdc|txt|py|js|mjs|cjs|ts|mts|cts|tsx|jsx|json|yaml|yml|toml|conf|ini|env|sh|bash|zsh|html|htm|vue|svelte|xml|svg|php|phtml|css|scss|less|go|rs|c|h|cpp|cc|cxx|hpp|hh|hxx|java|cs|swift|kt|kts|r|sql|jl|lua|rb)(?:#L?\d+(?:-L?\d+)?)?$/i.test(
         trimmedCode
       )
     ) {
@@ -1889,6 +1889,10 @@ window.VibeRendererRegistry = (function () {
     [".zsh", { id: "shell", tag: "SH", icon: "🐚", commentLine: "#", commentBlock: null, highlight: (c) => highlightShellOrTree(c, "sh") }],
     [".html", { id: "html", tag: "HTML", icon: "🌐", commentLine: "", commentBlock: ["<!--", "-->"], highlight: highlightHtmlCode }],
     [".htm", { id: "html", tag: "HTML", icon: "🌐", commentLine: "", commentBlock: ["<!--", "-->"], highlight: highlightHtmlCode }],
+    [".vue", { id: "vue", tag: "VUE", icon: "💚", commentLine: "", commentBlock: ["<!--", "-->"], highlight: highlightHtmlCode }],
+    [".svelte", { id: "svelte", tag: "SVELTE", icon: "🧡", commentLine: "", commentBlock: ["<!--", "-->"], highlight: highlightHtmlCode }],
+    [".xml", { id: "xml", tag: "XML", icon: "🧩", commentLine: "", commentBlock: ["<!--", "-->"], highlight: highlightHtmlCode }],
+    [".svg", { id: "xml", tag: "XML", icon: "🧩", commentLine: "", commentBlock: ["<!--", "-->"], highlight: highlightHtmlCode }],
     [".css", { id: "css", tag: "CSS", icon: "🎨", commentLine: "", commentBlock: ["/*", "*/"], highlight: highlightCssCode }],
     [".scss", { id: "css", tag: "CSS", icon: "🎨", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightCssCode }],
     [".less", { id: "css", tag: "CSS", icon: "🎨", commentLine: "//", commentBlock: ["/*", "*/"], highlight: highlightCssCode }],
@@ -1896,6 +1900,9 @@ window.VibeRendererRegistry = (function () {
     [".yaml", { id: "yaml", tag: "YAML", icon: "⚙️", commentLine: "#", commentBlock: null }],
     [".yml", { id: "yaml", tag: "YAML", icon: "⚙️", commentLine: "#", commentBlock: null }],
     [".toml", { id: "toml", tag: "TOML", icon: "⚙️", commentLine: "#", commentBlock: null }],
+    [".conf", { id: "conf", tag: "CONF", icon: "⚙️", commentLine: "#", commentBlock: null }],
+    [".ini", { id: "conf", tag: "CONF", icon: "⚙️", commentLine: "#", commentBlock: null }],
+    [".env", { id: "conf", tag: "CONF", icon: "⚙️", commentLine: "#", commentBlock: null }],
     [".csv", { id: "csv", tag: "CSV", icon: "📊", commentLine: "#", commentBlock: null }],
   ]);
 
@@ -2567,14 +2574,14 @@ window.VibeRendererRegistry = (function () {
     return `<div class="segment-py-wrap" data-seg-id="${seg.id}">${blocksHtml.join("")}</div>`;
   });
 
-  // 扩展语言 5: YAML/TOML 配置文件 (.yaml, .yml, .toml)
-  registerFormat([".yaml", ".yml", ".toml"], function renderConfigSegment(rawText, seg) {
+  // 扩展语言 5: YAML/TOML/Server Conf 配置文件 (.yaml, .yml, .toml, .conf, .ini, .env)
+  registerFormat([".yaml", ".yml", ".toml", ".conf", ".ini", ".env"], function renderConfigSegment(rawText, seg) {
     if (!rawText || !rawText.trim()) return "";
     return `<pre class="md-code-block py-interactive-block" data-seg-id="${seg.id}"><code>${highlightShellOrTree(rawText.trim(), "sh")}</code></pre>`;
   });
 
-  // 扩展语言 6: HTML 页面 (.html, .htm) — 文档头 / 嵌入式样式 / 语义区块 / 脚本卡片
-  registerFormat([".html", ".htm"], function renderHtmlSegment(rawText, seg) {
+  // 扩展语言 6: HTML / Vue / Svelte / XML / SVG 页面 — 文档头 / 嵌入式样式 / 语义区块 / 脚本卡片
+  registerFormat([".html", ".htm", ".vue", ".svelte", ".xml", ".svg"], function renderHtmlSegment(rawText, seg) {
     if (!rawText || !rawText.trim()) return "";
     const trimmed = rawText.trim();
     const firstLine = trimmed.split("\n")[0].trim().toLowerCase();
@@ -3090,6 +3097,49 @@ window.VibeRendererRegistry = (function () {
       if (/\bstruct\b/.test(sig)) return "STRUCT";
       if (/\binterface\b/.test(sig)) return "INTERFACE";
       if (/^type\b/.test(sig)) return "TYPE";
+      return "MODULE";
+    },
+  });
+
+  registerCodeLanguage({
+    id: "php",
+    exts: [".php", ".phtml"],
+    tag: "PHP",
+    icon: "🐘",
+    accent: "php",
+    fencedAliases: ["php", "phtml"],
+    headerTitle: "PHP Module Header",
+    highlightConfig: {
+      commentLine: "//",
+      blockStart: "/*",
+      blockEnd: "*/",
+      keywords:
+        "function|class|interface|trait|enum|namespace|use|extends|implements|public|protected|private|static|final|abstract|readonly|const|var|return|if|elseif|else|switch|case|default|match|for|foreach|as|while|do|break|continue|try|catch|finally|throw|new|echo|print|require|require_once|include|include_once|declare|fn|yield|true|false|null|array|isset|empty",
+      types:
+        "int|float|string|bool|array|object|callable|iterable|void|mixed|never|self|parent|static|Throwable|Exception|PDO|DateTime|stdClass",
+    },
+    extractImports(text) {
+      const lines = text.split("\n");
+      const { docs } = extractLeadingComments(lines, "//");
+      const imports = [];
+      let ns = "";
+      for (const raw of lines) {
+        const t = raw.trim();
+        const nm = t.match(/^namespace\s+([^;]+);?/);
+        if (nm) ns = nm[1].trim();
+        const um = t.match(/^use\s+([^;]+);?/);
+        if (um) imports.push({ mod: um[1].trim().slice(0, 48), targets: "", raw: t });
+        const rm = t.match(/^(?:require|include)(?:_once)?\s*\(?\s*['"]([^'"]+)['"]/);
+        if (rm) imports.push({ mod: rm[1].trim(), targets: "", raw: t });
+      }
+      return imports.length || ns ? { mode: ns ? `NS ${ns}` : "PHP", docLines: docs, imports, restCode: "" } : null;
+    },
+    detectKind(sig) {
+      if (/\bclass\b/.test(sig)) return "CLASS";
+      if (/\binterface\b/.test(sig)) return "INTERFACE";
+      if (/\btrait\b/.test(sig)) return "TRAIT";
+      if (/\benum\b/.test(sig)) return "ENUM";
+      if (/\bfunction\b/.test(sig)) return "FN";
       return "MODULE";
     },
   });
