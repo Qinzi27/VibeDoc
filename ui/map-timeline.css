@@ -1,0 +1,69 @@
+/* The horizontal axis follows Git history; endpoint colors are independent of file deltas. */
+.mt-panel { --mt-a: var(--ma-modified); --mt-b: var(--accent-primary); padding: 12px 14px 9px; }
+.mt-controls, .mt-step, .mt-picker, .mt-rail, .mt-help, .mt-stamp {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.mt-controls { gap: 8px; }
+.mt-controls > button { font-size: 16px; padding: 3px 8px; }
+.mt-step { gap: 4px; }
+.mt-step button { padding: 8px; }
+.mt-panel button:disabled { opacity: .42; cursor: default; }
+.mt-picker { flex: 1 1 0; gap: 7px; font-size: 12px; }
+.mt-before { --mt-tone: var(--mt-a); }
+.mt-after { --mt-tone: var(--mt-b); }
+.mt-picker > span { color: var(--mt-tone); font-weight: 650; white-space: nowrap; }
+#view-project .mt-picker select {
+  flex: 1; min-width: 0; width: 0; height: 32px; padding: 3px 5px;
+  font: inherit; text-overflow: ellipsis; color: var(--text-main);
+  border: 1px solid var(--border-color); border-radius: var(--radius-md);
+  background: var(--bg-muted); cursor: pointer;
+}
+#view-project .mt-picker select:focus-visible { outline: 2px solid var(--mt-tone); outline-offset: 1px; }
+.mt-rail {
+  position: relative;
+  align-items: stretch;
+  margin: 9px -4px 4px;
+  padding-bottom: 3px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.mt-rail > .pm-btn { align-self: center; flex: none; margin-inline: 5px; }
+.mt-commit {
+  position: relative; flex: 0 0 146px; min-width: 0; border: 0; background: transparent;
+  font: inherit; color: var(--text-secondary); padding: 23px 8px 5px;
+  text-align: start; cursor: pointer; border-radius: var(--radius-sm);
+}
+.mt-commit:before {
+  content: ""; position: absolute; height: 2px; background: var(--border-color);
+  left: 0; right: 0; top: 9px;
+}
+.mt-commit.mt-range:before { background: color-mix(in srgb,var(--accent-primary) 50%,var(--border-color)); }
+.mt-commit:hover { background: var(--bg-hover); }
+.mt-marker {
+  position: absolute; inset: 6px auto auto 10px; width: 8px; height: 8px;
+  background: var(--border-color); border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg-surface);
+}
+.mt-commit[aria-pressed="true"] {
+  color: var(--mt-tone);
+  background: color-mix(in srgb,var(--mt-tone) 7%,var(--bg-surface));
+}
+.mt-commit[aria-pressed="true"] .mt-marker {
+  inset: 1px auto auto 7px; width: 18px; height: 18px;
+  background: var(--mt-tone); color: var(--bg-surface);
+  font: 700 11px/18px var(--font-sans); text-align: center;
+}
+.mt-stamp { justify-content: space-between; gap: 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.mt-stamp code { font: 600 11.5px var(--font-mono); }
+.mt-commit bdi { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 12px; margin-top: 2px; }
+.mt-help { flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; font-size: 11px; color: var(--text-secondary); }
+.mt-note { padding: 10px 3px; color: var(--text-secondary); font-size: 12px; }
+@container project-map (max-width: 640px) {
+  .mt-controls { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+  .mt-picker { grid-column: 1; }
+  .mt-controls > button { grid-column: 2; grid-row: 1; }
+  .mt-commit { flex-basis: 130px; }
+}

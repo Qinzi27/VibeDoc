@@ -9,6 +9,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import struct
 import sys
 import tempfile
@@ -27,22 +28,30 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 class CrossPlatformRuntimeTests(unittest.TestCase):
     def test_version_consistency_across_manifests(self):
         version = (ROOT_DIR / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(version, r"^\d+\.\d+\.\d+(?:-preview\.[1-9]\d*)?$")
+        numeric = version.split("-", 1)[0]
         self.assertEqual(platform_utils.DEFAULT_VERSION, version)
         self.assertEqual(vibedoc_app.APP_VERSION, version)
 
         plist_path = ROOT_DIR / "VibeDoc.app" / "Contents" / "Info.plist"
         with plist_path.open("rb") as fh:
             plist_data = plistlib.load(fh)
-        self.assertEqual(plist_data["CFBundleShortVersionString"], version)
+        # Finder and Windows assembly identities use numeric versions. The
+        # updater needs the full prerelease suffix to recognize the stable build.
+        self.assertEqual(plist_data["CFBundleShortVersionString"], numeric)
+        self.assertEqual(plist_data["VibeDocVersion"], version)
         self.assertTrue(plist_data["NSAppTransportSecurity"]["NSAllowsLocalNetworking"])
 
         csproj_tree = ET.parse(ROOT_DIR / "windows" / "VibeDocLauncher" / "VibeDocLauncher.csproj")
         csproj_ver = csproj_tree.findtext(".//Version")
         self.assertEqual(csproj_ver, version)
+        self.assertEqual(csproj_tree.findtext(".//AssemblyVersion"), numeric + ".0")
+        self.assertEqual(csproj_tree.findtext(".//FileVersion"), numeric + ".0")
 
         manifest_tree = ET.parse(ROOT_DIR / "windows" / "VibeDocLauncher" / "app.manifest")
-        self.assertIsNotNone(manifest_tree.getroot())
+        identity = manifest_tree.find(".//{*}assemblyIdentity")
+        self.assertIsNotNone(identity)
+        self.assertEqual(identity.get("version"), numeric + ".0")
 
     def test_is_path_within_prevents_sibling_prefix_escape(self):
         with tempfile.TemporaryDirectory(prefix="vibedoc-path-") as tmp:
@@ -169,6 +178,23 @@ class CrossPlatformRuntimeTests(unittest.TestCase):
                 self.assertIsNotNone(browser_cmd)
                 self.assertEqual(browser_cmd[0], str(edge_exe))
                 self.assertIn("--app=http://127.0.0.1:8765", browser_cmd)
+
+    def test_ui_assets_in_package_and_desktop_watch_lists(self):
+        html = (ROOT_DIR / "ui/index.html").read_text(encoding="utf-8")
+        assets = re.findall(r'(?:src|href)="/(ui/[^"]+\.(?:js|css))"', html)
+        self.assertIn("ui/map-regression.css", assets)
+        self.assertLess(assets.index("ui/map-health-trend.js"), assets.index("ui/map-regressions.js"))
+        self.assertLess(assets.index("ui/map-regressions.js"), assets.index("ui/map-regression-view.js"))
+        self.assertLess(assets.index("ui/map-regression-view.js"), assets.index("ui/map-health-trend-view.js"))
+        manifest = (ROOT_DIR / "packaging/app-files.txt").read_text(encoding="utf-8").splitlines()
+        launchers = ("macos/VibeDocLauncher.m", "macos/VibeDocSwiftUI/BackendManager.swift")
+        watchers = [(ROOT_DIR / path).read_text(encoding="utf-8") for path in launchers]
+        for asset in assets:
+            with self.subTest(asset=asset):
+                self.assertTrue((ROOT_DIR / asset).is_file())
+                self.assertEqual(manifest.count(asset), 1)
+                for source in watchers:
+                    self.assertIn(f'"{asset}"', source)
 
     def test_windows_ico_asset_and_packaging_files_exist(self):
         ico_path = ROOT_DIR / "windows" / "AppIcon.ico"

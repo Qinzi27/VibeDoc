@@ -118,6 +118,13 @@ def is_newer_version(latest: str, current: str) -> bool:
     return p_latest > p_current
 
 
+def _is_prerelease(release: Dict[str, Any]) -> bool:
+    """A preview tag stays on the preview channel even if the feed omits its flag."""
+    tag = normalize_version(release.get("tag_name") or release.get("name"))
+    match = _SEMVER_RE.match(tag)
+    return bool(release.get("prerelease") or (match and match.group("pre")))
+
+
 def detect_platform_info(
     plat: Optional[str] = None,
     machine: Optional[str] = None,
@@ -376,6 +383,14 @@ class UpdateManager:
         self._status: str = "idle"
         self._error: str = ""
         self._no_releases_yet: bool = False
+        self._clear_release()
+
+        self._check_thread: Optional[threading.Thread] = None
+        self._download_thread: Optional[threading.Thread] = None
+        self._cancel_event = threading.Event()
+
+    def _clear_release(self) -> None:
+        """Forget in-memory release details without removing any downloaded files."""
         self._latest_release: Optional[Dict[str, Any]] = None
         self._matched_asset: Optional[Dict[str, Any]] = None
         self._expected_sha256: str = ""
@@ -387,10 +402,6 @@ class UpdateManager:
         self._progress_pct: float = 0.0
         self._speed_bps: int = 0
         self._download_started_at: float = 0.0
-
-        self._check_thread: Optional[threading.Thread] = None
-        self._download_thread: Optional[threading.Thread] = None
-        self._cancel_event = threading.Event()
 
     @staticmethod
     def _extract_loopback_origin(url: Optional[str]) -> Optional[str]:
@@ -536,6 +547,12 @@ class UpdateManager:
                 self._settings["auto_download"] = bool(patch["auto_download"])
             if "include_prerelease" in patch:
                 self._settings["include_prerelease"] = bool(patch["include_prerelease"])
+                if (not self._settings["include_prerelease"] and self._latest_release
+                        and self._latest_release["prerelease"] and self._status != "downloading"):
+                    self._clear_release()
+                    if self._status != "checking":
+                        self._status = "idle"
+                        self._error = ""
             if "check_interval_hours" in patch:
                 try:
                     hrs = int(patch["check_interval_hours"])
@@ -570,7 +587,7 @@ class UpdateManager:
         if isinstance(payload, dict):
             if payload.get("draft"):
                 return None
-            if payload.get("prerelease") and not include_prerelease:
+            if not include_prerelease and _is_prerelease(payload):
                 return None
             return payload
 
@@ -579,7 +596,7 @@ class UpdateManager:
             for item in payload:
                 if not isinstance(item, dict) or item.get("draft"):
                     continue
-                if item.get("prerelease") and not include_prerelease:
+                if not include_prerelease and _is_prerelease(item):
                     continue
                 tag = normalize_version(str(item.get("tag_name") or item.get("name") or ""))
                 if parse_semver(tag) is None:
@@ -696,6 +713,7 @@ class UpdateManager:
             # 仓库尚未发布正式 Release 时 GitHub /releases/latest 返回 404，按已是最新处理
             if err.code == 404 and "/releases/latest" in url:
                 with self._lock:
+                    self._clear_release()
                     self._settings["last_checked_at"] = time.time()
                     self._save_settings()
                     self._status = "up_to_date"
@@ -720,6 +738,7 @@ class UpdateManager:
         rel = self._pick_release_from_payload(payload, include_pre)
         if not rel:
             with self._lock:
+                self._clear_release()
                 self._settings["last_checked_at"] = time.time()
                 self._save_settings()
                 self._status = "up_to_date"
@@ -740,23 +759,13 @@ class UpdateManager:
             "name": str(rel.get("name") or f"VibeDoc v{latest_ver}"),
             "body": str(rel.get("body") or "").strip(),
             "published_at": str(rel.get("published_at") or ""),
-            "prerelease": bool(rel.get("prerelease", False)),
+            "prerelease": _is_prerelease(rel),
             "html_url": str(rel.get("html_url") or f"https://github.com/{self.repo}/releases/tag/v{latest_ver}"),
         }
 
-        if not is_newer_version(latest_ver, self.current_version):
-            with self._lock:
-                self._settings["last_checked_at"] = time.time()
-                self._save_settings()
-                self._latest_release = release_summary
-                self._matched_asset = None
-                self._expected_sha256 = ""
-                self._status = "up_to_date"
-                self._error = ""
-            return
-
+        has_update = is_newer_version(latest_ver, self.current_version)
         assets = rel.get("assets") if isinstance(rel.get("assets"), list) else []
-        matched_raw, checksum_raw = select_release_asset(assets, self.platform_info)
+        matched_raw, checksum_raw = select_release_asset(assets, self.platform_info) if has_update else (None, None)
 
         matched_asset: Optional[Dict[str, Any]] = None
         expected_sha256 = ""
@@ -800,6 +809,11 @@ class UpdateManager:
                 already_ready = False
 
         with self._lock:
+            self._clear_release()
+            # The user may have left the preview channel during the network request.
+            if release_summary["prerelease"] and not self._settings["include_prerelease"]:
+                self._status = "idle"
+                return
             self._settings["last_checked_at"] = time.time()
             self._save_settings()
             self._latest_release = release_summary
@@ -807,7 +821,9 @@ class UpdateManager:
             self._expected_sha256 = expected_sha256
             self._error = ""
 
-            if already_ready:
+            if not has_update:
+                self._status = "up_to_date"
+            elif already_ready:
                 self._status = "downloaded"
                 self._downloaded_path = dest_str
                 self._sha256_actual = actual_sha
@@ -815,16 +831,9 @@ class UpdateManager:
                 self._downloaded_bytes = existing_size
                 self._total_bytes = matched_asset["size"] or existing_size
                 self._progress_pct = 100.0
-                self._speed_bps = 0
             else:
                 self._status = "available"
-                self._downloaded_path = ""
-                self._sha256_actual = ""
-                self._sha256_verified = False
-                self._downloaded_bytes = 0
                 self._total_bytes = matched_asset["size"] if matched_asset else 0
-                self._progress_pct = 0.0
-                self._speed_bps = 0
 
                 is_skipped = self._settings.get("skipped_version", "") == latest_ver
                 if (

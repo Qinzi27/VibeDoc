@@ -1,0 +1,129 @@
+/* Git changes live inside the Project Map's resizable center pane. */
+.pm-git, .pm-git-detail { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; align-content: start; }
+.pm-git-head, .pm-git-head strong, .pm-git-file, .pm-git-search,
+.pm-git-tabs, .pm-git-guard { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.pm-git-head { color: var(--text-secondary); font-size: 12px; gap: 6px 16px; }
+.pm-git-head strong { color: var(--text-main); font-weight: 600; }
+.pm-git-head code { font: 12px var(--font-mono); color: var(--accent-primary); }
+.pm-git-head small { margin-left: auto; font-size: 11.5px; }
+.pm-git-grid { display: grid; grid-template-columns: minmax(236px,29%) minmax(0,1fr); gap: 12px; align-items: start; }
+.pm-git-grid > aside { position: sticky; top: 8px; }
+.pm-git .pm-git-search { flex-wrap: nowrap; margin: 10px; padding: 0 9px; color: var(--text-muted);
+  border: 1px solid var(--border-color); border-radius: var(--radius-md); }
+#view-project .pm-git-search:focus-within { border-color: var(--accent-primary); box-shadow: var(--focus-ring); }
+#view-project .pm-git-search input[type="search"] { flex: 1; min-width: 0; height: 31px; font: 12px var(--font-sans);
+  background: transparent; color: var(--text-main); border: 0; box-shadow: none; outline: none; }
+.pm-git-tabs { padding: 0 8px 8px; gap: 3px; border-bottom: 1px solid var(--border-subtle); }
+.pm-git-tabs button, .pm-git-functions button { color: var(--text-secondary); background: transparent;
+  border: 0; border-radius: var(--radius-sm); padding: 4px 6px; cursor: pointer; font: 12px var(--font-sans); }
+.pm-git-tabs button:hover, .pm-git-functions button:hover { background: var(--bg-hover); }
+.pm-git-tabs [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-primary); }
+.pm-git .pm-list { max-height: clamp(200px, 58vh, 680px); }
+.pm-git .pm-row { align-items: flex-start; font-size: 12.5px; padding: 9px 8px; gap: 7px; }
+.pm-git .pm-row + .pm-row { border-top: 1px solid var(--border-subtle); }
+.pm-git .pm-copy { text-align: left; }
+.pm-git .pm-copy small { font-size: 11px; }
+.pm-git .pm-git-meta { display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: center;
+  font: 11px/1.55 var(--font-mono); margin-top: 2px; color: var(--text-secondary); }
+.pm-git-plus { color: var(--diff-add-text); }
+.pm-git-minus { color: var(--diff-del-text); }
+.pm-git-guard { color: var(--status-warn); font: 600 11px var(--font-sans); gap: 3px; }
+.pm-git .pm-git-file { padding: 11px 13px; font: 12px var(--font-mono);
+  background: linear-gradient(105deg,var(--accent-soft),transparent); }
+.pm-git-file bdi { flex: 1; min-width: 80px; }
+.pm-git .mdiff-fn { padding-block: 4px; }
+.pm-git-functions button { color: var(--accent-primary); font: 12px var(--font-mono); }
+.pm-git .mdiff-list { max-height: 168px; }
+.pm-git .mdiff-pair { grid-template-columns: auto minmax(0,1fr) auto minmax(0,1fr); }
+.pm-git .mdiff-pair bdi:last-child { color: var(--text-main); font: inherit; }
+.pm-git .mdiff-pair small { display: block; font-size: 11px; color: var(--text-secondary); }
+.pm-git .mdiff-same { background: var(--bg-muted); color: var(--text-secondary); }
+.pm-git .rv-pair { padding: 10px 12px; }
+.pm-git .rv-pair-cell { padding-inline: 4px; grid-template-columns: 4ch 2ch minmax(0, 1fr); }
+@container project-map (max-width: 790px) {
+  .pm-git-grid { grid-template-columns: minmax(0,1fr); }
+  .pm-git-grid > aside { position: static; }
+  .pm-git .pm-list { max-height: 180px; }
+  .pm-git-head small { margin-left: 0; }
+}
+@container project-map (max-width: 550px) {
+  .pm-switch { flex-wrap: wrap; }
+  .pm-git .mdiff-pair { grid-template-columns: auto minmax(0,1fr); }
+  .pm-git .mdiff-arrow { justify-self: center; }
+  .pm-git .rv-pair { padding: 7px 5px; }
+}
+.pm-git .mdiff-pair.pm-git-indirect {
+  grid-template-columns: repeat(3, auto minmax(0,1fr));
+}
+@container map-diff (max-width: 560px) {
+  .pm-git .mdiff-pair.pm-git-indirect { grid-template-columns: auto minmax(0,1fr); row-gap: 4px; }
+  .pm-git .pm-git-indirect .mdiff-arrow { justify-self: center; transform: rotate(90deg); }
+}
+
+.pm-git-selection > summary { color: var(--accent-primary); background: var(--accent-soft); }
+.pm-git-selection .mdiff-note { padding-block: 7px; }
+.pm-git-groups { max-height: 220px; overflow: auto; scrollbar-width: thin; }
+.pm-git-group {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+.pm-git-group:hover { background: var(--bg-hover); }
+.pm-git-group:has(input:not(:checked)) { background: var(--diff-del-bg); }
+.pm-git-group input { margin: 0; width: 15px; height: 15px; accent-color: var(--accent-primary); cursor: pointer; }
+.pm-git-part, .pm-git-counts, .pm-git-actions { display: flex; align-items: center; gap: 8px; }
+.pm-git-part { font: 12px/1.65 var(--font-mono); }
+.pm-git-part bdi { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.pm-git-part small { flex: none; font-size: 11px; color: var(--text-secondary); }
+.pm-git-counts { font: 11px var(--font-sans); color: var(--text-secondary); }
+.pm-git-actions { padding: 8px 12px; flex-wrap: wrap; }
+.pm-git-actions [role="status"] { flex: 1 1 128px; font: 12px/1.5 var(--font-sans); color: var(--text-secondary); }
+.pm-git-preview:empty, .pm-git-original[hidden] { display: none; }
+.pm-git-preview { min-width: 0; scroll-margin-top: 10px; }
+.pm-git-preview .pm-git-actions { border-color: var(--accent-primary); margin-bottom: 8px; }
+@container project-map (max-width: 610px) {
+  .pm-git-group { grid-template-columns: auto minmax(0,1fr); gap: 4px 8px; }
+  .pm-git-counts { grid-column: 2; }
+}
+.pm-git-actions .pm-primary { background: var(--accent-soft); color: var(--accent-primary); border-color: currentColor; }
+.pm-git-actions .pm-primary:hover:enabled { box-shadow: var(--focus-ring); }
+.pm-git-actions .pm-btn:disabled { opacity: .48; cursor: default; }
+
+/* Snapshot-specific call paths and inline source excerpts. */
+.pm-git-impact { margin-bottom: 10px; }
+.pm-git-impact .pm-git-file { font: 12px var(--font-sans); gap: 5px 14px; }
+.pm-git-impact .pm-git-file strong { font-size: 13px; }
+.pm-git-impact .pm-git-file span { color: var(--text-secondary); }
+.pm-git-risk summary { color: var(--status-warn); }
+.pm-git-risk .mdiff-note { padding-top: 0; }
+.pm-git-risk .mdiff-tag { color: var(--status-warn); background: var(--bg-muted); }
+.pm-git-symbol {
+  text-align: start;
+  font: inherit;
+  padding: 3px 5px;
+  min-width: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pm-git .mdiff-pair .pm-git-symbol bdi { color: var(--accent-primary); font: inherit; }
+.pm-git-symbol:is(:hover,[aria-expanded="true"]) { background: var(--accent-soft); }
+.pm-git-symbol:is(:hover,:focus-visible) bdi { text-decoration: underline; text-underline-offset: 3px; }
+.pm-git-source { margin: 0 10px 10px; scroll-margin: 10px; border: 1px solid var(--border-color);
+  border-radius: var(--radius-md); background: var(--bg-app); overflow: hidden; }
+.pm-git-source-head { display: flex; align-items: center; padding: 6px 10px; gap: 6px 10px;
+  font: 11.5px var(--font-sans); flex-wrap: wrap; border-bottom: 1px solid var(--border-subtle); }
+.pm-git-source-head strong { color: var(--accent-primary); }
+.pm-git-source-head bdi { flex: 1 1 140px; overflow-wrap: anywhere; font-family: var(--font-mono); }
+.pm-git-source-head .pm-btn { font-size: 11.5px; padding: 4px 7px; }
+.pm-git-excerpt { color: var(--text-secondary); font: 12px/1.6 var(--font-sans); padding: 8px 10px; }
+.pm-git-excerpt pre { overflow: auto; max-height: 220px; margin: 0; font: 12px/1.65 var(--font-mono); }
+.pm-git-excerpt pre > span { display: flex; width: max-content; min-width: 100%; }
+.pm-git-excerpt i { min-width: 5ch; text-align: end; user-select: none; font-style: normal; padding-right: 10px; }
+.pm-git-excerpt pre code { font: inherit; color: var(--text-main); white-space: pre; tab-size: 4; }

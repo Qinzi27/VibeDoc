@@ -5,15 +5,12 @@ VibeDoc Remote-SSH（方案 A：远端轻代理 + SSH 隧道）与扩展 Web 语
 
 from __future__ import annotations
 
-import http.client
 import json
 import os
 import secrets
 import subprocess
-import sys
 import tarfile
 import tempfile
-import threading
 import time
 import unittest
 from io import BytesIO
@@ -25,6 +22,7 @@ import core.remote_ssh as remote_ssh
 from core.languages import get_language_by_filename, get_supported_extensions
 from core.parser import parse_document, update_segment_in_document
 from core.project import scan_workspace_files
+from tests.http_transport import LocalHTTP, request
 from tests.test_languages import _run_frontend_renderer_check
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -310,25 +308,10 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
     真实子进程端到端验证：
     1. 启动 `app.py --remote-agent --workspace <tmp> --exit-on-stdin-eof` 并经 stdin 传入会话令牌
     2. 校验无令牌/错令牌返回 403，且远端代理禁止本机管理接口
-    3. 经本地 VibeDoc HTTP 服务的透明反向代理读取远端网页、保存修改、提交变更审查、切换远端目录
-    4. 校验审查数据库写入 VIBEDOC_DATA_DIR，绝不污染网站根目录
+    3. 经本地 VibeDoc HTTP 服务的透明反向代理读取远端网页、保存修改、切换远端目录
+    4. 校验项目架构布局仅写入本机，绝不污染远端项目
     5. 断开连接关闭 stdin 后，远端代理立即优雅退出（零孤儿进程）
     """
-
-    def _http_call(self, port: int, method: str, path: str, body=None, headers=None):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        try:
-            payload = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode("utf-8")
-            conn.request(method, path, body=payload, headers=headers or {})
-            resp = conn.getresponse()
-            raw = resp.read()
-        finally:
-            conn.close()
-        try:
-            parsed = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            parsed = None
-        return resp.status, parsed, raw
 
     def test_real_remote_agent_token_guard_proxy_and_stdin_eof_shutdown(self):
         with tempfile.TemporaryDirectory(prefix="vibedoc-remote-e2e-") as tmp:
@@ -346,13 +329,12 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
             token = secrets.token_hex(32)
             env = os.environ.copy()
             env["VIBEDOC_DATA_DIR"] = str(remote_data)
-            env["PYTHONUNBUFFERED"] = "1"
+            env.pop("VIBEDOC_REMOTE_TOKEN", None)  # Test the stdin handshake even on a configured host.
 
-            agent_proc = subprocess.Popen(
+            http = LocalHTTP(self.addCleanup)
+            local_port = http.port
+            agent_proc = http.start_agent(
                 [
-                    sys.executable,
-                    "-u",
-                    str(ROOT_DIR / "app.py"),
                     "--remote-agent",
                     "--workspace",
                     str(remote_ws),
@@ -365,14 +347,16 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
                 encoding="utf-8",
                 env=env,
             )
-            local_server = None
-            local_thread = None
             try:
                 assert agent_proc.stdin is not None and agent_proc.stdout is not None
                 agent_proc.stdin.write(f"TOKEN={token}\n")
                 agent_proc.stdin.flush()
 
                 ready_line = agent_proc.stdout.readline().strip()
+                if not ready_line:
+                    code = agent_proc.wait(timeout=3)
+                    detail = agent_proc.stderr.read().strip().replace(token, "[redacted]")
+                    self.fail(f"Remote agent exited before ready (exit {code}): {detail[-1000:]}")
                 ready = json.loads(ready_line)
                 self.assertTrue(ready["vibedoc_agent_ready"])
                 self.assertTrue(ready["writable"])
@@ -380,31 +364,28 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
                 agent_port = int(ready["port"])
 
                 # 1. 直连远端代理：缺少或错误令牌均拒绝 (403)
-                st_no_tok, data_no_tok, _ = self._http_call(agent_port, "GET", "/api/health")
+                st_no_tok, data_no_tok, _ = request(agent_port, "GET", "/api/health")
                 self.assertEqual(st_no_tok, 403)
                 self.assertEqual(data_no_tok["error_code"], "forbidden_agent_token")
 
-                st_bad_tok, _, _ = self._http_call(
+                st_bad_tok, _, _ = request(
                     agent_port, "GET", "/api/health", headers={"X-VibeDoc-Agent-Token": "wrong"}
                 )
                 self.assertEqual(st_bad_tok, 403)
 
                 # 2. 正确令牌可访问健康检查与目录列表，但不能调用本地管理接口
                 tok_hdr = {"X-VibeDoc-Agent-Token": token}
-                st_ok, h_data, _ = self._http_call(agent_port, "GET", "/api/health", headers=tok_hdr)
+                st_ok, h_data, _ = request(agent_port, "GET", "/api/health", headers=tok_hdr)
                 self.assertEqual(st_ok, 200)
                 self.assertTrue(h_data["remote_agent"])
 
-                st_forb, f_data, _ = self._http_call(agent_port, "GET", "/api/remote/status", headers=tok_hdr)
+                st_forb, f_data, _ = request(agent_port, "GET", "/api/remote/status", headers=tok_hdr)
                 self.assertEqual(st_forb, 403)
                 self.assertEqual(f_data["error_code"], "forbidden_in_remote_agent")
+                layout_path = "/api/workspace/project-map/layout"
+                self.assertEqual(request(agent_port, "GET", layout_path, headers=tok_hdr)[0], 403)
 
-                # 3. 启动本地 VibeDoc 服务并绑定该远端代理作为活跃 RemoteSession
-                local_server = vibedoc_app.ReusableHTTPServer(("127.0.0.1", 0), vibedoc_app.VibeDocRequestHandler)
-                local_port = local_server.server_address[1]
-                local_thread = threading.Thread(target=local_server.serve_forever, daemon=True)
-                local_thread.start()
-
+                # 3. 将远端代理绑定为本地服务的活跃 RemoteSession
                 sess = remote_ssh.RemoteSession(
                     session_id="test-sess-1",
                     profile_id="",
@@ -433,19 +414,32 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
                     vibedoc_app.REMOTE_SSH_MANAGER._session = sess
 
                 # 4. 经本地端口透明反代读取远端工作区与 HTML 文档
-                st_ws, ws_data, _ = self._http_call(local_port, "GET", "/api/workspace")
+                st_ws, ws_data, _ = request(local_port, "GET", "/api/workspace")
                 self.assertEqual(st_ws, 200)
                 self.assertIn("index.html", ws_data["files"])
                 self.assertIsNotNone(ws_data["remote"])
                 self.assertEqual(ws_data["remote"]["host"], "ubuntu-web")
 
-                st_doc, doc_data, _ = self._http_call(local_port, "GET", "/api/document?path=index.html")
+                desktop_data = Path(tmp) / "desktop_data"
+                with mock.patch("core.map_layout.get_user_data_dir", return_value=desktop_data):
+                    st, current, _ = request(local_port, "GET", layout_path)
+                    self.assertEqual(st, 200)
+                    self.assertEqual(current["workspace_path"], str(remote_ws.resolve()))
+                    layout = {"zoom": 0.75, "x": 0, "y": 0, "nodes": [{"id": "web", "x": 0.4, "y": 0.2}]}
+                    payload = {"layout_id": current["layout_id"], "scope": "workspace", "layout": layout}
+                    st, saved, _ = request(local_port, "POST", layout_path, payload, {"Content-Type": "application/json"})
+                    self.assertEqual(st, 200, saved)
+                    self.assertEqual(request(local_port, "GET", layout_path)[1]["layouts"], {"workspace": layout})
+                self.assertTrue((desktop_data / "map_layouts" / (current["layout_id"] + ".json")).is_file())
+                self.assertFalse((remote_data / "map_layouts").exists())
+
+                st_doc, doc_data, _ = request(local_port, "GET", "/api/document?path=index.html")
                 self.assertEqual(st_doc, 200)
                 self.assertIn("Hello Ubuntu", doc_data["raw_text"])
 
                 # 5. 经本地端口保存远端网页，验证落盘成功且网站根目录不被 .vibedoc 污染
                 new_html = doc_data["raw_text"].replace("Hello Ubuntu", "Hello VibeDoc Remote-SSH")
-                st_save, save_data, _ = self._http_call(
+                st_save, save_data, _ = request(
                     local_port,
                     "POST",
                     "/api/document/save",
@@ -462,7 +456,7 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
                 self.assertFalse((remote_ws / ".vibedoc").exists(), "Review data must not pollute web root")
 
                 # 6. 经本地端口调用远端目录浏览与在线切换目录
-                st_br, br_data, _ = self._http_call(
+                st_br, br_data, _ = request(
                     local_port,
                     "POST",
                     "/api/remote/browse",
@@ -473,7 +467,7 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
                 dir_names = [d["name"] for d in br_data["dirs"]]
                 self.assertIn("nginx_conf", dir_names)
 
-                st_sw, sw_data, _ = self._http_call(
+                st_sw, sw_data, _ = request(
                     local_port,
                     "POST",
                     "/api/remote/switch_path",
@@ -482,9 +476,17 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
                 )
                 self.assertEqual(st_sw, 200)
                 self.assertIn("site.conf", sw_data["files"])
+                with mock.patch("core.map_layout.get_user_data_dir", return_value=desktop_data):
+                    st, switched, _ = request(local_port, "GET", layout_path)
+                    self.assertEqual(st, 200)
+                    self.assertNotEqual(switched["layout_id"], current["layout_id"])
+                    self.assertEqual(switched["layouts"], {})
+                    st, stale, _ = request(local_port, "POST", layout_path, payload, {"Content-Type": "application/json"})
+                    self.assertEqual(st, 409)
+                    self.assertEqual(stale["error_code"], "layout_project_changed")
 
                 # 7. 断开连接 -> 关闭 stdin -> 远端代理必须在 3 秒内自动退出（零孤儿进程）
-                st_disc, disc_data, _ = self._http_call(
+                st_disc, disc_data, _ = request(
                     local_port,
                     "POST",
                     "/api/remote/disconnect",
@@ -494,7 +496,7 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
                 self.assertEqual(st_disc, 200)
                 self.assertTrue(disc_data["disconnected"])
                 exit_code = agent_proc.wait(timeout=4)
-                self.assertIsNotNone(exit_code)
+                self.assertEqual(exit_code, 0, "Agent must exit normally on stdin EOF")
             finally:
                 vibedoc_app.REMOTE_SSH_MANAGER.disconnect()
                 if agent_proc.poll() is None:
@@ -506,11 +508,6 @@ class RemoteAgentSubprocessAndProxyIntegrationTests(unittest.TestCase):
                             strm.close()
                         except OSError:
                             pass
-                if local_server is not None:
-                    local_server.shutdown()
-                    local_server.server_close()
-                if local_thread is not None:
-                    local_thread.join(timeout=3)
 
 
 if __name__ == "__main__":

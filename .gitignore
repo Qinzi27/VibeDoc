@@ -53,6 +53,9 @@ windows/VibeDocLauncher/obj/
 /examples/review_showcase/*
 !/examples/review_showcase/README.md
 !/examples/review_showcase/billing_service.py
+!/examples/review_showcase/checkout/
+/examples/review_showcase/checkout/*
+!/examples/review_showcase/checkout/summary.py
 !/examples/review_showcase/qc_config.json
 !/examples/review_showcase/qc_metrics_synthetic.csv
 !/examples/review_showcase/analysis_script.R

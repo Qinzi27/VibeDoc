@@ -73,6 +73,8 @@
   border-color: var(--edit-border);
 }
 
+.rssh-sidebar-banner.hidden, .rssh-sidebar-banner:empty { display: none; }
+
 .rssh-sidebar-banner {
   margin-top: 8px;
   padding: 8px 10px;

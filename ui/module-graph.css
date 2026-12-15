@@ -1,0 +1,288 @@
+/* Keep the HTML hit targets and the SVG in the same coordinate space. */
+.mg-graph {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  box-shadow: var(--shadow-xs);
+}
+.mg-plot {
+  position: relative;
+  background-color: var(--bg-app);
+  background-image: radial-gradient(circle, var(--border-strong) .75px, transparent .95px);
+  background-position: center;
+  background-size: 14px 14px;
+}
+.mg-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mg-edge {
+  color: var(--text-muted);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  opacity: .72;
+  transition: opacity var(--dur-fast);
+}
+/* Leave a small break in the lower line at a crossing. The copy references
+   the live path, so dragging never leaves a stale gap on the canvas. */
+.mg-underlay {
+  color: var(--bg-app);
+  stroke-width: 6;
+  pointer-events: none;
+}
+/* A continuous hit target follows the same path as the visible stroke,
+   including the spaces in a dashed reference. */
+.mg-hit {
+  opacity: 0;
+  stroke-dasharray: none;
+  stroke-width: 9;
+  pointer-events: stroke;
+}
+.mg-edge[role="button"] { cursor: pointer; outline: none; }
+.mg-edge.mg-ref { stroke-dasharray: 4 3; }
+.mg-ref .mg-underlay { stroke-dasharray: none; }
+.mg-edge.mg-active, .mg-edge:hover {
+  color: var(--accent-primary);
+  stroke-width: 2;
+  opacity: 1;
+}
+.mg-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 0 clamp(8px, 1vw, 14px);
+  appearance: none;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  text-align: start;
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.mg-node.mg-neighbor { border-color: var(--accent-border); }
+.mg-node:hover, .mg-node:focus-visible {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: var(--shadow-md);
+}
+.mg-node[aria-pressed="true"] {
+  border-color: var(--accent-primary);
+  background-image: linear-gradient(var(--accent-soft), var(--accent-soft));
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-sm);
+}
+.mg-node:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.mg-name, .mg-counts, .mg-proposals {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+.mg-name {
+  gap: 7px;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mg-name bdi, .mg-counts {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mg-name .vibe-ico { color: var(--text-muted); }
+.mg-neighbor .mg-name .vibe-ico, .mg-node[aria-pressed="true"] .mg-name .vibe-ico {
+  color: var(--accent-primary);
+}
+.mg-counts {
+  max-width: 100%;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.mg-counts .vibe-ico + .vibe-ico { margin-inline-start: 7px; }
+.mg-proposals {
+  position: absolute;
+  top: -8px;
+  right: 6px;
+  gap: 4px;
+  background: var(--bg-surface);
+  background-image: linear-gradient(var(--status-warn-bg), var(--status-warn-bg));
+  border: 1px solid var(--status-warn-border);
+  color: var(--status-warn);
+  height: 17px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+}
+.mg-key, .mg-key > span {
+  display: flex;
+  align-items: center;
+}
+.mg-key {
+  min-height: 34px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.mg-key > span { gap: 6px; }
+.mg-key .vibe-ico, .mg-notice.mg-partial { color: var(--status-warn); }
+.mg-notice { margin-inline-start: auto; color: var(--text-muted); }
+.mg-wire-hint { color: var(--text-muted); }
+@container project-map (max-width: 735px) {
+  .mg-key .mg-wire-hint { display: none; }
+}
+.mg-key i {
+  width: 20px;
+  position: relative;
+  border-top: 1.5px solid currentColor;
+}
+.mg-key .mg-ref { border-top-style: dashed; }
+.mg-key i::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: 0;
+  border: 3px solid transparent;
+  border-right: none;
+  border-left: 5px solid currentColor;
+}
+/* The heat strip stays inside the card so it never competes with wire ports. */
+#view-project {
+  --mh-warm-1: #e5b64b;
+  --mh-warm-2: #e88931;
+  --mh-warm-3: #d65421;
+  --mh-impact: #2b6ac4;
+  --mh-risk: var(--status-fail);
+  --ma-added: var(--diff-add-text);
+  --ma-removed: var(--diff-del-text);
+  --ma-modified: var(--mh-impact);
+}
+html[data-vibe-mode="dark"] #view-project {
+  --mh-warm-1: #efd27b;
+  --mh-warm-2: #ffae54;
+  --mh-warm-3: #ff7846;
+  --mh-impact: #78b4ff;
+}
+.mg-warm-1 { --mg-heat-color: var(--mh-warm-1); --mg-mix: 10%; }
+.mg-warm-2 { --mg-heat-color: var(--mh-warm-2); --mg-mix: 16%; }
+.mg-warm-3 { --mg-heat-color: var(--mh-warm-3); --mg-mix: 22%; }
+.mg-caller { --mg-heat-color: var(--mh-impact); --mg-mix: 10%; }
+.mg-node.mg-heat {
+  background-color: color-mix(in srgb, var(--mg-heat-color) var(--mg-mix), var(--bg-surface));
+}
+.mg-heat::before {
+  content: "";
+  position: absolute;
+  inset: 6px auto 6px 0;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: var(--mg-heat-color);
+}
+.mg-heat .mg-counts {
+  display: block;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--text-main);
+}
+.mg-heat .mg-name { width: 100%; }
+.mg-risk {
+  flex: none;
+  margin-inline-start: auto;
+  border-radius: var(--radius-sm);
+  padding: 1px 4px;
+  color: var(--mh-risk);
+  background: var(--bg-surface);
+  border: 1px solid currentColor;
+  font: 700 11px/1.15 var(--font-sans);
+}
+.mg-edge.mg-impact:not(.mg-traced) {
+  color: var(--mh-impact);
+  opacity: 1;
+  stroke-width: 2.2;
+}
+/* Git comparison uses signs as well as color. The small badge follows
+   the routed line without changing the original link's hit target. */
+.mg-added { --mg-change: var(--ma-added); }
+.mg-removed { --mg-change: var(--ma-removed); }
+.mg-modified { --mg-change: var(--ma-modified); }
+.mg-node.mg-delta {
+  background: color-mix(in srgb, var(--mg-change) 7%, var(--bg-surface));
+}
+.mg-node.mg-delta:not([aria-pressed="true"],.mg-endpoint,:hover,:focus-visible) {
+  border-color: color-mix(in srgb, var(--mg-change) 36%, var(--border-color));
+}
+.mg-node.mg-removed { border-style: dashed; }
+.mg-delta .mg-counts { gap: 6px; font-size: 11px; color: var(--text-main); }
+.mg-delta-state {
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-weight: 650;
+  color: var(--mg-change);
+  background: var(--bg-surface);
+}
+.mg-edge.mg-delta { color: var(--mg-change); stroke-width: 1.9; opacity: 1; }
+.mg-edge.mg-removed > path[transform] {
+  fill: var(--bg-app);
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-dasharray: none;
+}
+.mg-delta-mark circle {
+  fill: var(--bg-surface);
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-dasharray: none;
+}
+.mg-delta-mark text { fill: currentColor; font: 700 10px var(--font-sans); }
+.mg-tracing .mg-edge:not(.mg-traced) { opacity: .18; }
+.mg-tracing .mg-traced { stroke-width: 2.6; }
+.mg-links:not(.mg-tracing,.mg-selecting) .mg-edge.mg-dim { opacity: .17; }
+.mg-links:not(.mg-tracing,.mg-selecting) .mg-edge.mg-inspect {
+  color: var(--mg-change,var(--accent-primary));
+  stroke-width: 2.2;
+  opacity: 1;
+}
+.mg-links.mg-selecting .mg-edge:not(.mg-selected,.mg-traced,:hover,:focus-visible) { opacity: .2; }
+.mg-links .mg-edge[role="button"]:is(.mg-selected, :hover, :focus-visible) {
+  color: var(--mg-change,var(--accent-primary));
+  stroke-width: 2.8;
+  opacity: 1;
+}
+.mg-edge[role="button"]:focus-visible .mg-underlay {
+  color: var(--accent-soft);
+  stroke-width: 8;
+}
+.mg-node.mg-endpoint {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-sm);
+}
+.mg-endpoint .mg-name { color: var(--accent-primary); }
+.mg-node.mg-on-path { border-color: var(--accent-primary); }
+.mg-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  min-width: 18px;
+  padding-inline: 4px;
+  font-size: 11px;
+  color: var(--bg-surface);
+  background: var(--accent-primary);
+  border-radius: 9px;
+}

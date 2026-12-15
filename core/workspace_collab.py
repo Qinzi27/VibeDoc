@@ -23,9 +23,11 @@ VibeDoc 跨文件多模块协作编排引擎 (Cross-File Multi-Module Collaborat
 from __future__ import annotations
 
 import hashlib
+import posixpath
 import re
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from core.collab import (
     _estimate_tokens,
@@ -74,10 +76,19 @@ FILE_ROLE_META: Dict[str, Dict[str, str]] = {
 }
 
 _MAX_INDEX_FILE_BYTES = 300_000
+_MAX_MAP_REFERENCES = 6000
+_MAX_REFERENCE_SECONDS = 2.0
 
 _PY_IMPORT_RE = re.compile(r"^\s*(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.,\s]+))")
 _JS_IMPORT_RE = re.compile(
     r"""(?:import\s+(?:[^'"]+\s+from\s+)?|export\s+[^'"]+\s+from\s+|require(?:\.resolve)?\s*\(\s*)['"]([^'"]+)['"]"""
+)
+_JS_EXTENSIONS = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx")
+# Keep strings and comments intact so examples in them cannot open an import.
+_JS_MAP_TOKEN = re.compile(
+    r"""//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"""
+    r"""'(?:\\[\s\S]|[^'\\])*(?:'|\Z)|"(?:\\[\s\S]|[^"\\])*(?:"|\Z)|"""
+    r"""`(?:\\[\s\S]|[^`\\])*(?:`|\Z)|[\w$]+|\S"""
 )
 _MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#?\s]+)")
 _INLINE_PATH_RE = re.compile(
@@ -100,6 +111,11 @@ def _normalize_rel_path(base_dir: str, rel_target: str) -> str:
         else:
             stack.append(p)
     return "/".join(stack)
+
+
+def _skill_folders(rel_files: Iterable[str]) -> Set[str]:
+    """Find module boundaries in a single inventory of workspace-relative paths."""
+    return {Path(rel).parent.as_posix() for rel in rel_files if Path(rel).name.upper() == "SKILL.MD"}
 
 
 def _infer_module_key(rel_path: str, skill_folders: Set[str]) -> Tuple[str, str, bool]:
@@ -258,12 +274,71 @@ def _resolve_workspace_reference(
     return None
 
 
+def _js_map_imports(text: str, source: str, files: Set[str], *, lines: Optional[Dict[str, int]] = None) -> Iterable[str]:
+    """Resolve static, relative JS/TS imports against one captured inventory."""
+    if not any(word in text for word in ("import", "export", "require")):
+        return
+    tokens, literal_lines = [], {}
+    cursor, line = 0, 1
+    for match in _JS_MAP_TOKEN.finditer(text):
+        token = match[0]
+        if token.startswith(("//", "/*")):
+            continue
+        # The module specifier can be several lines below the import keyword.
+        if lines is not None and token[0] in ("'", '"'):
+            line += text.count("\n", cursor, match.start())
+            cursor = match.start()
+            literal_lines[len(tokens)] = line
+        tokens.append(token)
+    declaration = False
+    for i, token in enumerate(tokens):
+        previous = tokens[i - 1] if i else ""
+        if token in ("import", "export"):
+            declaration = previous != "."
+        elif token in (";", "=", "(", ":", "."):
+            declaration = False
+        if token[0] not in ("'", '"', "`"):
+            continue
+        static = declaration and previous in ("import", "from")
+        declaration = False
+        if token[0] == "`" or token[-1] != token[0] or "\\" in token:
+            continue
+        if not static:
+            # Only a complete literal argument to require or require.resolve.
+            if previous != "(" or tokens[i + 1:i + 2] != [")"]:
+                continue
+            start = i - (4 if tokens[i - 3:i] == [".", "resolve", "("] else 2)
+            if start < 0 or tokens[start] != "require" or (start and tokens[start - 1] == "."):
+                continue
+
+        # No package, Python stem, workspace-root or suffix fallback. With
+        # several possible extensions, choosing one could invent a cycle.
+        ref = token[1:-1].split("?", 1)[0].split("#", 1)[0]
+        if not ref.startswith(("./", "../")) and ref not in (".", ".."):
+            continue
+        base = posixpath.normpath(posixpath.join(posixpath.dirname(source), ref))
+        if base in files:
+            target = base
+        else:
+            index = posixpath.normpath(posixpath.join(base, "index"))
+            candidates = [stem + ext for stem in (base, index)
+                          for ext in (*_JS_EXTENSIONS, ".json") if stem + ext in files]
+            if len(candidates) != 1:
+                continue
+            target = candidates[0]
+        if target != source:
+            if lines is not None:
+                lines.setdefault(target, literal_lines[i])
+            yield target
+
+
 def _extract_file_references(
     text: str,
     source_path: str,
     file_set: Set[str],
     all_files: List[str],
     py_module_map: Dict[str, str],
+    *, map_mode: bool = False,
 ) -> List[Tuple[str, str]]:
     """从单个文件内容提取指向工作区内其他文件的 (target_path, edge_kind) 列表。"""
     found: Dict[str, str] = {}
@@ -292,7 +367,10 @@ def _extract_file_references(
                     if tgt and tgt not in found:
                         found[tgt] = "import"
 
-    if ext in (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx"):
+    if ext in _JS_EXTENSIONS and map_mode:
+        for target in _js_map_imports(text, source_path, file_set):
+            found[target] = "import"
+    elif ext in _JS_EXTENSIONS:
         for m in _JS_IMPORT_RE.finditer(text):
             tgt = _resolve_workspace_reference(m.group(1), source_path, file_set, all_files, py_module_map)
             if tgt and tgt not in found:
@@ -313,25 +391,7 @@ def _extract_file_references(
     return [(tgt, kind) for tgt, kind in found.items()]
 
 
-def scan_workspace_collab_index(
-    workspace_dir: Path,
-    rel_files: List[str],
-) -> Dict[str, Any]:
-    """
-    构建整个工作区的语义治理与跨文件依赖索引，同时驱动：
-    1. 侧边栏更清晰的多模式文件浏览器（目录树 / 模块分组 / 协作角色 + 微徽章）
-    2. Lab 的跨文件多模块协作编排与上下游依赖雷达
-    """
-    ws = workspace_dir.resolve()
-    file_set = set(rel_files)
-
-    # 识别 Skill 目录作为天然模块分组边界
-    skill_folders: Set[str] = set()
-    for rel in rel_files:
-        if Path(rel).name.upper() == "SKILL.MD":
-            parent = str(Path(rel).parent).replace("\\", "/")
-            skill_folders.add(parent)
-
+def _python_module_map(rel_files: List[str]) -> Dict[str, str]:
     # 建立 Python 模块名 -> 相对路径映射表（支持 core.parser / scripts.guardrail_engine 等）
     py_module_map: Dict[str, str] = {}
     for rel in rel_files:
@@ -344,6 +404,57 @@ def scan_workspace_collab_index(
             stem = Path(rel).stem
             if stem not in ("__init__", "__main__", "app", "main"):
                 py_module_map.setdefault(stem, rel)
+    return py_module_map
+
+
+def snapshot_edges(sources: Dict[str, bytes], imports: List[dict]) -> Optional[List[dict]]:
+    """Resolve module-map links from one captured Git side, with no filesystem reads.
+
+    The normal map overlays the Python AST imports on references by file pair.
+    A bounded, partial reference list cannot be used to infer link removals.
+    """
+    deadline = time.monotonic() + _MAX_REFERENCE_SECONDS
+    paths = sorted(sources)
+    file_set = set(paths)
+    modules = _python_module_map(paths)
+    links = {}
+    for path in paths:
+        raw = sources[path]
+        if len(raw) > _MAX_INDEX_FILE_BYTES or time.monotonic() >= deadline:
+            return None
+        text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        for target, kind in _extract_file_references(text, path, file_set, paths, modules, map_mode=True):
+            if path.lower().endswith(".py") and kind == "import":
+                continue
+            if len(links) >= _MAX_MAP_REFERENCES:
+                return None
+            links[path, target] = kind
+    if time.monotonic() >= deadline:
+        return None
+    for edge in imports:
+        links[edge["source"], edge["target"]] = "import"
+    return [{"from": source, "to": target, "kind": kind}
+            for (source, target), kind in sorted(links.items())]
+
+
+def scan_workspace_collab_index(
+    workspace_dir: Path,
+    rel_files: List[str],
+    *, map_stats: Optional[dict] = None,
+) -> Dict[str, Any]:
+    """
+    构建整个工作区的语义治理与跨文件依赖索引，同时驱动：
+    1. 侧边栏更清晰的多模式文件浏览器（目录树 / 模块分组 / 协作角色 + 微徽章）
+    2. Lab 的跨文件多模块协作编排与上下游依赖雷达
+    """
+    ws = workspace_dir.resolve()
+    remaining_bytes = 16 * 1024 * 1024
+    file_set = set(rel_files)
+
+    # 识别 Skill 目录作为天然模块分组边界
+    skill_folders = _skill_folders(rel_files)
+
+    py_module_map = _python_module_map(rel_files)
 
     files_meta: Dict[str, Dict[str, Any]] = {}
     outgoing_map: Dict[str, List[Dict[str, str]]] = {f: [] for f in rel_files}
@@ -353,13 +464,24 @@ def scan_workspace_collab_index(
     for rel in rel_files:
         lang_spec = get_language_by_filename(rel)
         mod_id, mod_label, is_skill_mod = _infer_module_key(rel, skill_folders)
-        target = (ws / rel).resolve()
+        target = ws / rel
         text = ""
         try:
-            if target.exists() and target.is_file() and target.stat().st_size <= _MAX_INDEX_FILE_BYTES:
-                text = target.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            text = ""
+            limit = _MAX_INDEX_FILE_BYTES if map_stats is None else min(_MAX_INDEX_FILE_BYTES, remaining_bytes)
+            if target.resolve(strict=True) == target and target.is_file() and target.stat().st_size <= limit:
+                with target.open("rb") as stream:
+                    raw = stream.read(limit + 1)
+                remaining_bytes = max(0, remaining_bytes - len(raw))
+                if len(raw) <= limit:
+                    # Match Path.read_text's universal newlines for the legacy index.
+                    text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+                elif map_stats is not None:
+                    map_stats["truncated"] = True
+            elif map_stats is not None:
+                map_stats["truncated"] = True
+        except (OSError, RuntimeError):
+            if map_stats is not None:
+                map_stats["truncated"] = True
 
         tag_counts = {"LOCK": 0, "EDIT": 0, "CONSTRAINT": 0, "CONTEXT": 0, "SKIP": 0}
         for ln in text.splitlines():
@@ -379,8 +501,15 @@ def scan_workspace_collab_index(
         else:
             governed_level = "plain"
 
-        refs = _extract_file_references(text, rel, file_set, rel_files, py_module_map)
+        refs = _extract_file_references(text, rel, file_set, rel_files, py_module_map, map_mode=map_stats is not None)
         for tgt, kind in refs:
+            if map_stats is not None:
+                # The project map uses unambiguous AST resolution for Python imports.
+                if rel.lower().endswith(".py") and kind == "import":
+                    continue
+                if len(edges) >= _MAX_MAP_REFERENCES:
+                    map_stats["truncated"] = True
+                    break
             edge = {"from": rel, "to": tgt, "kind": kind}
             edges.append(edge)
             outgoing_map[rel].append({"path": tgt, "kind": kind})

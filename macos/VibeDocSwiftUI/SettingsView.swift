@@ -408,7 +408,8 @@ struct SettingsView: View {
             (appState.txt("展开 / 收起左侧目录栏", "Toggle Navigator"), "⌘B"),
             (appState.txt("展开 / 收起右侧检查器", "Toggle Inspector"), "⌘\\"),
             (appState.txt("专注阅读模式", "Focus Mode"), "⇧⌘F"),
-            (appState.txt("切换 5 大工作区视图", "Switch Views"), "⌘1 – ⌘5"),
+            (appState.txt("切换工作区视图", "Switch Views"), "⌘1 – ⌘6"),
+            (appState.txt("项目架构", "Project Map"), "⌘6"),
         ]
 
         return Form {

@@ -25,12 +25,16 @@ def verify_signature(secret: str, payload: str, signature: str) -> bool:
     return hmac.compare_digest(expected, signature.strip().lower())
 # @AI:END
 
+def is_vip(tier: str) -> bool:
+    return tier == "vip"
+
+
 # @AI:EDIT calculate_discount
 def calculate_discount(subtotal: float, tier: str = "standard") -> float:
     """计算订单折扣金额（允许在授权范围内优化阶梯逻辑与边界校验）。"""
     if subtotal <= 0:
         return 0.0
-    if tier == "vip":
+    if is_vip(tier):
         return round(subtotal * 0.15, 2)
     return round(subtotal * 0.05, 2)
 # @AI:END
@@ -43,3 +47,13 @@ def calculate_discount(subtotal: float, tier: str = "standard") -> float:
 def format_invoice_line(order_id: str, amount: float) -> str:
     """格式化账单日志行（非本次 @AI:EDIT 目标，用于验证越界修改阻断）。"""
     return f"[INVOICE] id={order_id} amount={amount:.2f}"
+
+
+def invoice_total(subtotal: float, tier: str) -> float:
+    """折扣变更会影响调用本函数的账单。"""
+    return round(subtotal - calculate_discount(subtotal, tier), 2)
+
+
+def receipt_line(order_id: str, subtotal: float, tier: str) -> str:
+    """收据通过账单总额间接使用折扣规则。"""
+    return format_invoice_line(order_id, invoice_total(subtotal, tier))

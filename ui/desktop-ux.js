@@ -439,6 +439,19 @@
       el.style.top = `${Math.round(top)}px`;
     }
 
+    function projectMapItem(filepath) {
+      return {
+        label: txt("在项目架构中定位", "Reveal in Project Map"),
+        icon: "layers",
+        run() {
+          const tab = document.querySelector('.mode-tab[data-mode="project"]');
+          if (!tab) return;
+          if (!tab.classList.contains("active")) tab.click();
+          if (tab.classList.contains("active")) window.VibeProjectMap?.focusFile(filepath);
+        },
+      };
+    }
+
     function buildFileMenuItems(filepath) {
       const host = window.VibeDocHost;
       const selected = host && host.getCollabSelection ? host.getCollabSelection() : [];
@@ -451,6 +464,7 @@
             if (host && host.openFile) host.openFile(filepath);
           },
         },
+        projectMapItem(filepath),
         {
           label: txt("在变更审查中查看", "Inspect in Change Review"),
           icon: "shield-check",
@@ -529,6 +543,7 @@
           },
         },
         { type: "sep" },
+        projectMapItem(filepath),
         {
           label: txt("在变更审查中打开", "Open in Change Review"),
           icon: "shield-check",
@@ -712,7 +727,7 @@
       ".app-menubar button[title], .app-menubar button[data-vibe-tip], " +
       ".statusbar button[title], .statusbar button[data-vibe-tip], " +
       ".flowchart-toolbar button[title], .flowchart-toolbar button[data-vibe-tip], " +
-      ".sidebar-btn-group button[title], .sidebar-btn-group button[data-vibe-tip], " +
+      ".sidebar-btn-group button[title], .sidebar-btn-group button[data-vibe-tip], #btn-project-map, " +
       ".right-inspector-actions button[title], .right-inspector-actions button[data-vibe-tip]";
 
     function ensureTip() {

@@ -8,45 +8,48 @@
 
 from __future__ import annotations
 
-import http.client
-import json
-import threading
+import errno
+import io
+import sys
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 import app as vibedoc_app
 import core.platform_utils as platform_utils
+from tests.http_transport import LocalHTTP, request
+
+
+class ServerStartupTests(unittest.TestCase):
+    def test_bind_failure_reaches_launcher_instead_of_claiming_success(self):
+        for args, failure, service in (
+            (["--no-window"], PermissionError(errno.EPERM, "not permitted"), "VibeDoc"),
+            (["--no-window"], OSError(errno.EADDRINUSE, "address in use"), "VibeDoc"),
+            (["--remote-agent"], PermissionError(errno.EACCES, "access denied"), "Remote-SSH"),
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            with self.subTest(args=args, failure=failure):
+                with mock.patch.object(sys, "argv", ["app.py", *args]), \
+                        mock.patch.object(vibedoc_app, "REMOTE_AGENT_MODE", False), \
+                        mock.patch.object(vibedoc_app, "ReusableHTTPServer", side_effect=failure), \
+                        mock.patch.object(vibedoc_app, "launch_desktop_window") as launch, \
+                        redirect_stderr(err), redirect_stdout(out), self.assertRaises(SystemExit) as exit_result:
+                    vibedoc_app.main()
+                self.assertEqual(exit_result.exception.code, 1)
+                self.assertIn(service, err.getvalue())
+                self.assertIn(str(failure), err.getvalue())
+                self.assertEqual(out.getvalue(), "")
+                launch.assert_not_called()
 
 
 class LocalServerTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = vibedoc_app.ReusableHTTPServer(("127.0.0.1", 0), vibedoc_app.VibeDocRequestHandler)
-        cls.port = cls.server.server_address[1]
+        cls.port = LocalHTTP(cls.addClassCleanup).port
         cls.origin = f"http://127.0.0.1:{cls.port}"
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.thread.join(timeout=5)
 
     def request(self, method, path, body=None, headers=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        try:
-            payload = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode("utf-8")
-            conn.request(method, path, body=payload, headers=headers or {})
-            resp = conn.getresponse()
-            raw = resp.read()
-        finally:
-            conn.close()
-        try:
-            data = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            data = None
-        return resp.status, data, raw
+        return request(self.port, method, path, body, headers)
 
     def post_json(self, path, body, **extra_headers):
         headers = {"Content-Type": "application/json", "Origin": self.origin}
@@ -168,8 +171,11 @@ class ErrorHandlingAndHardeningTests(LocalServerTestCase):
                 self.assertEqual(data["error_code"], "invalid_request")
 
     def test_unhandled_route_exception_returns_500_json_instead_of_dropping_connection(self):
-        with mock.patch.object(vibedoc_app, "get_workspace_payload", side_effect=RuntimeError("synthetic boom")):
+        errors = io.StringIO()
+        with redirect_stderr(errors), \
+                mock.patch.object(vibedoc_app, "get_workspace_payload", side_effect=RuntimeError("synthetic boom")):
             status, data, _ = self.request("GET", "/api/workspace")
+        self.assertIn("synthetic boom", errors.getvalue())
         self.assertEqual(status, 500)
         self.assertIsInstance(data, dict)
         self.assertFalse(data["ok"])

@@ -59,6 +59,14 @@ IGNORED_DIRS = {
 }
 
 
+def is_map_directory(name: str) -> bool:
+    """Use identical directory boundaries for live, proposed and Git maps."""
+    return ((not name.startswith(".") or name == ".claude-plugin")
+            and name not in IGNORED_DIRS
+            and name not in {"site-packages", "vendor", "virtualenv", "target", "venv3"}
+            and not name.endswith((".app", ".egg-info")))
+
+
 def extract_skill_frontmatter(md_path: Path) -> Dict[str, str]:
     """从 SKILL.md 顶部提取 YAML Frontmatter 中的 name 与 description"""
     info = {"name": md_path.parent.name, "description": ""}
@@ -98,12 +106,18 @@ def extract_skill_frontmatter(md_path: Path) -> Dict[str, str]:
     return info
 
 
-def scan_workspace_files(workspace_dir: Path, app_root_dir: Path, max_depth: int = 4) -> List[str]:
+def scan_workspace_files(workspace_dir: Path, app_root_dir: Path, max_depth: int = 4,
+                         *, map_stats: Optional[dict] = None, include_app: bool = False) -> List[str]:
     """扫描目标项目文件夹下的支持文档与代码文件（返回相对路径列表）"""
     workspace_dir = workspace_dir.resolve()
     app_root_dir = app_root_dir.resolve()
 
     collected: List[str] = []
+    # Map requests can look deeper than the navigator. Keep their traversal bounded.
+    remaining_entries = 16000
+    def partial():
+        if map_stats is not None:
+            map_stats["truncated"] = True
 
     HIGH_PRIORITY_DIRS = {
         "skills": 0,
@@ -152,26 +166,44 @@ def scan_workspace_files(workspace_dir: Path, app_root_dir: Path, max_depth: int
         return (4, low)
 
     def _walk(current: Path, depth: int):
-        if depth > max_depth:
+        nonlocal remaining_entries
+        if depth > max_depth or (map_stats is not None and (remaining_entries <= 0 or len(collected) >= 1600)):
+            partial()
             return
         try:
-            entries = list(current.iterdir())
-        except PermissionError:
+            if map_stats is not None:
+                from itertools import islice
+                entries = list(islice(current.iterdir(), remaining_entries + 1))
+                if len(entries) > remaining_entries:
+                    partial()
+                entries = entries[:remaining_entries]
+                remaining_entries -= len(entries)
+            else:
+                entries = list(current.iterdir())
+        except OSError:
+            partial()
             return
 
         files_in_dir = []
         dirs_in_dir = []
         for entry in entries:
+            if map_stats is not None and entry.is_symlink():
+                continue
             if entry.name.startswith(".") and entry.name not in (".claude-plugin",):
                 continue
             if entry.is_dir():
-                if entry.name not in IGNORED_DIRS and not entry.name.endswith(".app"):
+                visible = (is_map_directory(entry.name) if map_stats is not None else
+                           entry.name not in IGNORED_DIRS and not entry.name.endswith(".app"))
+                if visible:
                     dirs_in_dir.append(entry)
             elif entry.is_file():
                 if entry.suffix.lower() in SUPPORTED_EXTS:
                     files_in_dir.append(entry)
 
         for f in sorted(files_in_dir, key=_file_sort_key):
+            if map_stats is not None and len(collected) >= 1600:
+                partial()
+                return
             rel = str(f.relative_to(workspace_dir)).replace("\\", "/")
             if rel not in collected:
                 collected.append(rel)
@@ -180,11 +212,16 @@ def scan_workspace_files(workspace_dir: Path, app_root_dir: Path, max_depth: int
             _walk(d, depth + 1)
 
     # 若当前处于默认 VibeDoc 自身根目录，保持精简示例视图（仅展示 examples/ 及其子项目与根目录文档）
-    if workspace_dir == app_root_dir:
+    if workspace_dir == app_root_dir and not include_app:
         examples_dir = workspace_dir / "examples"
-        if examples_dir.exists():
+        if examples_dir.is_dir() and not examples_dir.is_symlink():
             _walk(examples_dir, 1)
         for p in sorted(workspace_dir.iterdir(), key=_file_sort_key):
+            if map_stats is not None and len(collected) >= 1600:
+                partial()
+                break
+            if p.is_symlink():
+                continue
             if (
                 p.is_file()
                 and p.suffix.lower() in SUPPORTED_EXTS

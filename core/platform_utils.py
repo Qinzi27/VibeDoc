@@ -26,7 +26,7 @@ from typing import Callable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 
-DEFAULT_VERSION = "0.8.0"
+DEFAULT_VERSION = "0.9.0-preview.20"
 
 
 def get_app_version(app_root: Path) -> str:

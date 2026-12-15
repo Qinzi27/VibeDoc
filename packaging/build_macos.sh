@@ -180,6 +180,8 @@ write_info_plist() {
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
+	<string>${ver%%[-+]*}</string>
+	<key>VibeDocVersion</key>
 	<string>${ver}</string>
 	<key>CFBundleVersion</key>
 	<string>${build_num}</string>
@@ -356,6 +358,8 @@ cp "${ROOT_DIR}/VibeDoc.app/Contents/Resources/AppIcon.icns" "${APP_BUNDLE}/Cont
 echo "==> Staging VibeDoc application sources..."
 rsync -a --files-from="${SCRIPT_DIR}/app-files.txt" \
   "${ROOT_DIR}/" "${APP_BUNDLE}/Contents/Resources/app/"
+# The release tag or an explicit --version may override the source VERSION.
+printf '%s\n' "${VERSION}" > "${APP_BUNDLE}/Contents/Resources/app/VERSION"
 xattr -cr "${APP_BUNDLE}" 2>/dev/null || true
 
 # 3. Embed standalone Python runtime (when mode == standalone)

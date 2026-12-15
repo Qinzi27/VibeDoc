@@ -17,7 +17,7 @@ enum BackendPhase: Equatable {
 final class BackendManager: ObservableObject {
     @Published private(set) var phase: BackendPhase = .starting
     @Published private(set) var serverPort: UInt16 = 0
-    @Published private(set) var appVersion: String = "0.8.0"
+    @Published private(set) var appVersion: String = "0.9.0-preview.20"
     @Published private(set) var isPackagedMode: Bool = false
     @Published private(set) var usingBundledPython: Bool = false
 
@@ -47,9 +47,19 @@ final class BackendManager: ObservableObject {
         "core/pbmc_reference.py",
         "core/platform_utils.py",
         "core/project.py",
+        "core/git_snapshot.py",
+        "core/git_impact.py",
+        "core/git_changes.py",
+        "core/project_map.py",
+        "core/map_layout.py",
+        "core/map_rules.py",
         "core/protocol_import.py",
         "core/qc_preview.py",
         "core/remote_ssh.py",
+        "core/review_crossfile.py",
+        "core/review_impact.py",
+        "core/review_architecture.py",
+        "core/review_merge.py",
         "core/review_service.py",
         "core/review_store.py",
         "core/updater.py",
@@ -59,7 +69,22 @@ final class BackendManager: ObservableObject {
         "ui/tokens.css",
         "ui/style.css",
         "ui/layout.css",
+        "ui/review-compare.css",
+        "ui/review-impact.css",
+        "ui/review-architecture.css",
         "ui/review.css",
+        "ui/module-graph.css",
+        "ui/map-canvas.css",
+        "ui/map-diff.css",
+        "ui/map-heat.css",
+        "ui/map-health.css",
+        "ui/map-health-trend.css",
+        "ui/map-regression.css",
+        "ui/map-architecture.css",
+        "ui/map-timeline.css",
+        "ui/map-git.css",
+        "ui/project-map.css",
+        "ui/map-rules.css",
         "ui/flowchart-studio.css",
         "ui/remote-ssh.css",
         "ui/icons.js",
@@ -67,7 +92,30 @@ final class BackendManager: ObservableObject {
         "ui/theme-studio.js",
         "ui/renderers.js",
         "ui/flowchart-studio.js",
+        "ui/review-compare.js",
+        "ui/review-impact.js",
+        "ui/map-rules.js",
+        "ui/map-rules-view.js",
+        "ui/review-architecture.js",
         "ui/review.js",
+        "ui/module-graph.js",
+        "ui/map-canvas.js",
+        "ui/map-diff.js",
+        "ui/map-layout.js",
+        "ui/map-heat.js",
+        "ui/map-health.js",
+        "ui/map-health-view.js",
+        "ui/map-health-trend.js",
+        "ui/map-regressions.js",
+        "ui/map-regression-view.js",
+        "ui/map-regression-monitor.js",
+        "ui/map-trend-series.js",
+        "ui/map-health-trend-view.js",
+        "ui/map-architecture.js",
+        "ui/map-timeline.js",
+        "ui/map-architecture-view.js",
+        "ui/map-git.js",
+        "ui/project-map.js",
         "ui/backlog.js",
         "ui/guide.js",
         "ui/lab.js",
@@ -112,8 +160,11 @@ final class BackendManager: ObservableObject {
                 return
             }
         }
-        if let infoVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, !infoVer.isEmpty {
-            appVersion = infoVer
+        for key in ["VibeDocVersion", "CFBundleShortVersionString"] {
+            if let infoVer = Bundle.main.object(forInfoDictionaryKey: key) as? String, !infoVer.isEmpty {
+                appVersion = infoVer
+                return
+            }
         }
     }
 
@@ -220,6 +271,7 @@ final class BackendManager: ObservableObject {
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
         if usingBundledPython {
             env["PYTHONNOUSERSITE"] = "1"
             env.removeValue(forKey: "PYTHONHOME")
@@ -263,7 +315,7 @@ final class BackendManager: ObservableObject {
         }
 
         Task { [weak self] in
-            await self?.pollUntilHealthy(port: port)
+            await self?.pollUntilHealthy(port: port, process: proc)
         }
 
         if !isPackagedMode {
@@ -271,23 +323,26 @@ final class BackendManager: ObservableObject {
         }
     }
 
-    private func pollUntilHealthy(port: UInt16) async {
+    private func pollUntilHealthy(port: UInt16, process: Process) async {
         guard let healthURL = URL(string: "http://127.0.0.1:\(port)/api/health") else { return }
 
+        let request = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
         for _ in 0..<60 {
-            if isStopping { return }
-            if let proc = serverProcess, !proc.isRunning {
+            guard !isStopping, serverProcess === process else { return }
+            if !process.isRunning {
                 let tail = stderrLog.isEmpty ? "后台进程提前退出。" : stderrLog
                 phase = .failed(title: "VibeDoc 本地服务启动异常", detail: tail)
                 return
             }
             do {
-                let (data, resp) = try await URLSession.shared.data(from: healthURL)
-                if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
-                    if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       let ver = obj["version"] as? String, !ver.isEmpty {
-                        appVersion = ver
-                    }
+                let (data, resp) = try await URLSession.shared.data(for: request)
+                guard !isStopping, serverProcess === process else { return }
+                // An older launcher may still be shutting down on the preferred port.
+                if let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   obj["ok"] as? Bool == true, obj["pid"] as? Int == Int(process.processIdentifier),
+                   let ver = obj["version"] as? String, !ver.isEmpty {
+                    appVersion = ver
                     phase = .ready(port: port)
                     return
                 }
@@ -297,6 +352,7 @@ final class BackendManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
 
+        guard !isStopping, serverProcess === process else { return }
         let tail = stderrLog.isEmpty ? "等待本地服务就绪超时（http://127.0.0.1:\(port)）。" : stderrLog
         phase = .failed(title: "VibeDoc 本地服务未响应", detail: tail)
     }

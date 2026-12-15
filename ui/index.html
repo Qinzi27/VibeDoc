@@ -8,7 +8,22 @@
   <link rel="stylesheet" href="/ui/tokens.css" />
   <link rel="stylesheet" href="/ui/style.css" />
   <link rel="stylesheet" href="/ui/layout.css" />
+  <link rel="stylesheet" href="/ui/review-compare.css" />
+  <link rel="stylesheet" href="/ui/review-impact.css" />
+  <link rel="stylesheet" href="/ui/review-architecture.css" />
   <link rel="stylesheet" href="/ui/review.css" />
+  <link rel="stylesheet" href="/ui/module-graph.css" />
+  <link rel="stylesheet" href="/ui/map-canvas.css" />
+  <link rel="stylesheet" href="/ui/project-map.css" />
+  <link rel="stylesheet" href="/ui/map-rules.css" />
+  <link rel="stylesheet" href="/ui/map-diff.css" />
+  <link rel="stylesheet" href="/ui/map-heat.css" />
+  <link rel="stylesheet" href="/ui/map-health.css" />
+  <link rel="stylesheet" href="/ui/map-health-trend.css" />
+  <link rel="stylesheet" href="/ui/map-regression.css" />
+  <link rel="stylesheet" href="/ui/map-architecture.css" />
+  <link rel="stylesheet" href="/ui/map-timeline.css" />
+  <link rel="stylesheet" href="/ui/map-git.css" />
   <link rel="stylesheet" href="/ui/flowchart-studio.css" />
   <link rel="stylesheet" href="/ui/remote-ssh.css" />
 </head>
@@ -109,6 +124,10 @@
         <button type="button" class="mode-tab" data-mode="lab" role="tab" aria-selected="false" title="⌘/Ctrl + 5">
           <span data-icon="flask" data-icon-size="14"></span>
           <span class="mode-tab-label" data-i18n="tab_lab">协作 Lab</span>
+        </button>
+        <button type="button" class="mode-tab" data-mode="project" role="tab" aria-controls="view-project" aria-selected="false" title="⌘/Ctrl + 6">
+          <span data-icon="layers" data-icon-size="14"></span>
+          <span class="mode-tab-label" data-i18n="tab_project">项目架构</span>
         </button>
       </div>
     </div>
@@ -240,7 +259,7 @@
           <div class="prefs-update-section">
             <div class="prefs-row-top">
               <span class="prefs-label" data-i18n="upd_section_title">软件更新</span>
-              <span id="pref-update-version" class="prefs-version-badge">v0.8.0</span>
+              <span id="pref-update-version" class="prefs-version-badge">v0.9.0-preview.20</span>
             </div>
             <div id="pref-update-status-hint" class="prefs-update-hint"></div>
 
@@ -295,7 +314,7 @@
             <span><kbd>⌘B</kbd> <em data-i18n="sc_left">左侧栏</em></span>
             <span><kbd>⌘\</kbd> <em data-i18n="sc_right">右侧栏</em></span>
             <span><kbd>⌘⇧F</kbd> <em data-i18n="sc_focus">专注</em></span>
-            <span><kbd>⌘1-5</kbd> <em data-i18n="sc_views">视图</em></span>
+            <span><kbd>⌘/Ctrl 1–6</kbd> <em data-i18n="sc_views">视图</em></span>
           </div>
         </div>
       </div>
@@ -355,6 +374,10 @@
           </div>
           <div id="remote-workspace-banner" class="rssh-sidebar-banner hidden" role="region" aria-label="Remote SSH Status"></div>
           <div id="project-profile-card" class="project-profile-card"></div>
+          <button type="button" id="btn-project-map" class="btn" aria-controls="view-project" title="查看模块依赖与函数调用 (⌘6 / Ctrl+6)">
+            <span data-icon="layers" data-icon-size="13"></span>
+            <span data-i18n="tab_project">项目架构</span>
+          </button>
           <div id="protocol-onboarding-banner" class="proto-onboarding-banner hidden" role="region" aria-label="Protocol Setup"></div>
         </div>
 
@@ -430,7 +453,14 @@
     <!-- 中间：Main Workspace (文件标签栏 + 稳定主画布) -->
     <div class="main-column">
       <!-- 已打开文件标签栏（轻量、按需显示） -->
-      <div id="workspace-tabs-bar" class="workspace-tabs-bar hidden" role="tablist" aria-label="Open Files"></div>
+      <div class="workspace-doc-bar">
+        <div id="workspace-tabs-bar" class="workspace-tabs-bar hidden" role="tablist" aria-label="Open Files"></div>
+        <button id="btn-save-current" type="button" class="btn btn-xs" disabled
+                title="保存当前文件 / Save file (⌘/Ctrl+S)" aria-keyshortcuts="Meta+s Control+s">
+          <span data-icon="save" data-icon-size="13"></span>
+          <span data-i18n="inline_save">保存</span>
+        </button>
+      </div>
 
       <!-- 未保存草稿与外部磁盘变更冲突保护横幅 (A13) -->
       <div id="draft-conflict-banner" class="draft-conflict-banner hidden" role="alert">
@@ -639,13 +669,18 @@
 
         <!-- 模式 4: 统一变更审查视图 -->
         <div id="view-review" class="canvas-container" style="display:none;">
+          <div id="review-regressions" class="reg-slot" aria-live="polite" hidden></div>
           <div id="review-stage-root"></div>
         </div>
 
         <!-- 模式 5: 人机协作实验室视图 -->
         <div id="view-lab" class="canvas-container" style="display:none;">
+          <div id="lab-regressions" class="reg-slot" aria-live="polite" hidden></div>
           <div id="lab-stage-root"></div>
         </div>
+
+        <!-- 模式 6: 项目架构 -->
+        <div id="view-project" class="canvas-container" style="display:none;"></div>
       </main>
     </div>
 
@@ -730,7 +765,7 @@
     <div class="statusbar-right">
       <span id="status-save-state" class="status-item status-save-ok">
         <span class="status-dot" aria-hidden="true"></span>
-        <span id="status-save-text" data-i18n="status_saved">已保存</span>
+        <span id="status-save-text" data-i18n="status_saved" role="status">已保存</span>
       </span>
       <span class="status-sep" aria-hidden="true"></span>
       <span class="status-item status-mono">UTF-8</span>
@@ -739,7 +774,7 @@
       <span class="status-sep status-hide-sm" aria-hidden="true"></span>
       <button type="button" id="status-theme-name" class="status-btn status-hide-sm" title="打开主题工作室">VibeDoc 晴空浅色</button>
       <span class="status-sep" aria-hidden="true"></span>
-      <button type="button" id="status-update-btn" class="status-btn status-update-btn status-mono" title="软件版本与更新设置">v0.8.0</button>
+      <button type="button" id="status-update-btn" class="status-btn status-update-btn status-mono" title="软件版本与更新设置">v0.9.0-preview.20</button>
     </div>
   </footer>
 
@@ -926,7 +961,7 @@
             </button>
           </nav>
           <div class="settings-sidebar-foot">
-            <span id="settings-sidebar-version" class="settings-ver-foot">VibeDoc v0.8.0</span>
+            <span id="settings-sidebar-version" class="settings-ver-foot">VibeDoc v0.9.0-preview.20</span>
           </div>
         </aside>
 
@@ -981,7 +1016,30 @@
   <script src="/ui/theme-studio.js"></script>
   <script src="/ui/renderers.js"></script>
   <script src="/ui/flowchart-studio.js"></script>
+  <script src="/ui/review-compare.js"></script>
+  <script src="/ui/review-impact.js"></script>
+  <script src="/ui/map-rules.js"></script>
+  <script src="/ui/map-rules-view.js"></script>
+  <script src="/ui/review-architecture.js"></script>
   <script src="/ui/review.js"></script>
+  <script src="/ui/module-graph.js"></script>
+  <script src="/ui/map-layout.js"></script>
+  <script src="/ui/map-canvas.js"></script>
+  <script src="/ui/map-diff.js"></script>
+  <script src="/ui/map-heat.js"></script>
+  <script src="/ui/map-health.js"></script>
+  <script src="/ui/map-health-view.js"></script>
+  <script src="/ui/map-health-trend.js"></script>
+  <script src="/ui/map-regressions.js"></script>
+  <script src="/ui/map-regression-view.js"></script>
+  <script src="/ui/map-regression-monitor.js"></script>
+  <script src="/ui/map-trend-series.js"></script>
+  <script src="/ui/map-health-trend-view.js"></script>
+  <script src="/ui/map-architecture.js"></script>
+  <script src="/ui/map-timeline.js"></script>
+  <script src="/ui/map-architecture-view.js"></script>
+  <script src="/ui/map-git.js"></script>
+  <script src="/ui/project-map.js"></script>
   <script src="/ui/lab.js"></script>
   <script src="/ui/backlog.js"></script>
   <script src="/ui/guide.js"></script>

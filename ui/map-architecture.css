@@ -1,0 +1,81 @@
+/* Git architecture uses a separate, temporary canvas, with file evidence below. */
+.ma-summary, .ma-key, .ma-summary strong, .ma-tabs, .ma-detail h3,
+.ma-file, .ma-path, .ma-pair, .ma-pair > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.ma-summary, .ma-key, .ma-tabs, .ma-detail h3 {
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.ma-summary, .ma-key { gap: 6px 12px; color: var(--text-secondary); }
+.ma-summary strong { color: var(--text-main); font-size: 13px; font-weight: 600; }
+.ma-summary code, .ma-count { font: 11.5px var(--font-mono); }
+.ma-summary .pm-btn, .ma-tabs small, .ma-key small { margin-inline-start: auto; }
+.ma-summary .pm-btn:disabled { cursor: default; opacity: .55; }
+.ma-key small, .ma-tabs small, .ma-note, .ma-detail small {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.ma-tag.ma-added { color: var(--ma-added); }
+.ma-tag.ma-removed { color: var(--ma-removed); }
+.ma-tag.ma-modified { color: var(--ma-modified); }
+.ma-unchanged, .ma-kind { color: var(--text-secondary); }
+#view-project .ma-tag {
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: color-mix(in srgb,currentColor 9%,transparent);
+  white-space: nowrap;
+}
+.ma-tabs, .ma-detail h3 { padding: 8px 12px; min-height: 45px; border-bottom: 1px solid var(--border-subtle); }
+.ma-tabs button {
+  background: transparent;
+  color: var(--text-secondary);
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 5px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.ma-tabs button:disabled { opacity: .55; cursor: default; }
+.ma-tabs button:hover:not(:disabled) { background: var(--bg-hover); }
+.ma-tabs button[aria-pressed="true"] { color: var(--accent-primary); background: var(--accent-soft); font-weight: 600; }
+.ma-tabs span { font-variant-numeric: tabular-nums; }
+.ma-index .ma-search { max-width: none; margin: 6px 9px 2px; }
+#view-project .ma-search input { padding-block: 5px; font-size: 12px; }
+.ma-item, .ma-file, .ma-pair { gap: 8px; padding: 7px 9px; font-size: 12px; }
+.ma-item > span:nth-child(2), .ma-detail h3 b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ma-detail h3 b { font-size: 13px; font-weight: 600; }
+.ma-item .ma-count, .ma-detail h3 .ma-count { color: var(--text-secondary); white-space: nowrap; }
+.ma-pair { flex-wrap: wrap; gap: 4px 8px; }
+.ma-pair + .ma-pair { border-top: 1px solid var(--border-subtle); }
+.ma-pair > div { width: 100%; color: var(--text-secondary); }
+.ma-path {
+  color: var(--text-main);
+  font: 11.5px/1.5 var(--font-mono);
+  gap: 3px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.ma-path bdi { min-width: 0; }
+.ma-path .vibe-ico { flex: none; }
+button.ma-path { border: 0; border-radius: var(--radius-xs); padding: 2px; background: transparent; color: var(--accent-primary); cursor: pointer; }
+button.ma-path:hover { background: var(--accent-soft); text-decoration: underline; }
+.ma-note, .ma-sub { margin: 0; padding: 8px 10px; }
+.ma-sub { border-top: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 12px; font-weight: 550; }
+@container project-map (max-width: 810px) {
+  .pm-controls .pm-switch { flex-wrap: wrap; }
+  .ma-columns { grid-template-columns: minmax(0,1fr); }
+  .ma-index .pm-list { max-height: 164px; }
+}
+@container project-map (max-width: 470px) {
+  .ma-key small { margin-inline-start: 0; }
+  .ma-pair > div { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .ma-pair > div > span[aria-hidden] { transform: rotate(90deg); }
+}

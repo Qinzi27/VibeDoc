@@ -663,8 +663,8 @@ window.VibeGuide = (function () {
         <div class="guide-section-title">${ico("sparkles", 13)} ${txt("VibeDoc 简介", "What is VibeDoc")}</div>
         <p class="guide-lead">
           ${txt(
-            "打开即纯文本、保存零丢失。帮你快速读懂任意本地代码包库，并用 @AI:* 语义块与侧栏待定事项高效协作。",
-            "Lossless plain-text architecture viewer & editor. Quickly understand any local repo and collaborate with @AI:* blocks and per-folder backlogs."
+            "沿函数调用阅读源码，用 @AI:* 标注可修改的范围，在写回前审查候选改动。",
+            "Follow function calls, mark editable regions with @AI:* tags, and review proposed changes before applying them."
           )}
         </p>
         <div class="guide-mode-grid">
@@ -680,9 +680,17 @@ window.VibeGuide = (function () {
             <strong>${ico("source", 13)} ${txt("源码", "Source")}</strong>
             <span>${txt("直接编辑完整原始文本，不丢失任何字符", "Edit exact raw source with zero loss")}</span>
           </button>
+          <button type="button" class="guide-mode-card" data-switch-mode="review">
+            <strong>${ico("shield-check", 13)} ${txt("变更审查", "Review")}</strong>
+            <span>${txt("筛选审查队列，查看调用图、并排差异和 QC 预览", "Filter proposals and inspect calls, side-by-side diffs and QC previews")}</span>
+          </button>
           <button type="button" class="guide-mode-card" data-switch-mode="lab">
             <strong>${ico("flask", 13)} ${txt("协作 Lab", "Collab Lab")}</strong>
             <span>${txt("编译受控上下文、门禁校验与 AI 改盘盯防", "Compile scoped prompts & guard locked blocks")}</span>
+          </button>
+          <button type="button" class="guide-mode-card" data-switch-mode="project">
+            <strong>${ico("layers", 13)} ${txt("项目架构", "Project Map")}</strong>
+            <span>${txt("追踪依赖路径，查看提案和 Git 改动涉及的函数与调用", "Trace dependencies and inspect function changes in proposals and Git diffs")}</span>
           </button>
         </div>
       </section>
@@ -741,7 +749,11 @@ window.VibeGuide = (function () {
           <div><kbd>⌘/Ctrl</kbd> + <kbd>B</kbd> <span>${txt("展开 / 收起左侧目录栏（也可拖拽边线调宽）", "Toggle left sidebar (drag edge to resize)")}</span></div>
           <div><kbd>⌘/Ctrl</kbd> + <kbd>\\</kbd> <span>${txt("展开 / 收起右侧功能面板（支持停靠 / 浮窗）", "Toggle right inspector (docked / floating)")}</span></div>
           <div><kbd>⌘/Ctrl</kbd> + <kbd>⇧</kbd> + <kbd>F</kbd> <span>${txt("专注阅读模式（一键隐藏 / 恢复双侧栏）", "Focus mode (hide / restore both sidebars)")}</span></div>
-          <div><kbd>⌘/Ctrl</kbd> + <kbd>1–4</kbd> <span>${txt("快速切换架构 / 流程图 / 源码 / 协作 Lab", "Switch Blocks / Flowchart / Source / Lab")}</span></div>
+          <div><kbd>⌘/Ctrl</kbd> + <kbd>1–3</kbd> <span>${txt("架构渲染 / 流程图 / 源码", "Blocks / Flowchart / Source")}</span></div>
+          <div><kbd>⌘/Ctrl</kbd> + <kbd>4</kbd> <span>${txt("变更审查", "Review")}</span></div>
+          <div><kbd>⌘/Ctrl</kbd> + <kbd>5</kbd> <span>${txt("协作 Lab", "Collab Lab")}</span></div>
+          <div><kbd>⌘/Ctrl</kbd> + <kbd>6</kbd> <span>${txt("项目架构", "Project Map")}</span></div>
+          <div><kbd>⌘/Ctrl</kbd> + <kbd>S</kbd> <span>${txt("保存当前修改", "Save changes")}</span></div>
           <div><kbd>⌘/Ctrl</kbd> + <kbd>Enter</kbd> <span>${txt("保存当前编辑区块 / 提交待定备注", "Save active block / submit note")}</span></div>
           <div><kbd>Option / Alt</kbd> + ${txt("悬停", "Hover")} <span>${txt("在 Shell 脚本中临时查看命令释义", "Peek Shell command docs")}</span></div>
         </div>

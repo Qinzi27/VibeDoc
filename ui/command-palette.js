@@ -5,7 +5,7 @@
  * 支持毫秒级模糊搜索与键盘导航：
  * - 项目文件跳转
  * - 当前文档章节 / @AI:* 语义块直达
- * - 5 大工作区视图切换（架构渲染 / 流程图 / 源码 / 变更审查 / 协作 Lab）
+ * - 工作区视图切换（架构渲染 / 流程图 / 源码 / 变更审查 / 协作 Lab / 项目架构）
  * - 常用工作区命令（浅/深色切换、侧栏、专注模式、软件更新、自动下载开关等）
  * - 一键切换外观主题
  */
@@ -104,6 +104,7 @@ window.VibeCommandPalette = (function () {
       { mode: "raw", label: t("tab_raw"), icon: "source", kbd: `${m}3`, keywords: "source raw text 源码 纯文本" },
       { mode: "review", label: t("tab_review"), icon: "shield-check", kbd: `${m}4`, keywords: "review diff proposal 变更 审查" },
       { mode: "lab", label: t("tab_lab"), icon: "flask", kbd: `${m}5`, keywords: "collab lab ai sandbox 协作 实验室" },
+      { mode: "project", label: t("tab_project"), icon: "layers", kbd: `${m}6`, keywords: "project map architecture modules dependencies call graph impact 全项目 架构 依赖 模块 调用 影响" },
     ];
     views.forEach((v) => {
       items.push({
@@ -132,6 +133,15 @@ window.VibeCommandPalette = (function () {
     const isDark = document.documentElement.getAttribute("data-vibe-mode") === "dark";
 
     const actions = [
+      {
+        id: "act:save",
+        icon: "save",
+        title: txt("保存当前文件", "Save Current File"),
+        subtitle: currentFile,
+        kbd: `${m}S`,
+        searchText: "save file document 保存 文件 修改 写回",
+        run() { window.VibeDocHost?.saveCurrentDocument(); },
+      },
       {
         id: "act:import-protocol",
         icon: "shield-check",

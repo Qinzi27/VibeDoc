@@ -8,6 +8,7 @@ VibeDoc 极简桌面渲染编辑器主入口 (Zero-Dependency Python Backend + D
 """
 
 import argparse
+import errno
 import hmac
 import importlib
 import json
@@ -35,9 +36,12 @@ import core.collab
 import core.content_adapters
 import core.flowchart_blueprint
 import core.languages
+import core.map_layout
+import core.map_rules
 import core.parser
 import core.platform_utils
 import core.project
+import core.project_map
 import core.protocol_import
 import core.qc_preview
 import core.remote_ssh
@@ -126,6 +130,33 @@ def get_active_workspace() -> Path:
 
 def get_active_review_service() -> core.review_service.ReviewService:
     return core.review_service.get_review_service(get_active_workspace())
+
+
+def _map_scope(ws_dir, repo):
+    """Resolve the source visibility without scanning a mutable working tree."""
+    can_include_app = ws_dir == ROOT_DIR and not is_packaged_runtime() and not REMOTE_AGENT_MODE
+    return can_include_app, can_include_app and repo
+
+
+def _map_inventory(ws_dir, repo):
+    """Use the same visibility and completeness rules for all map snapshots."""
+    can_include_app, full = _map_scope(ws_dir, repo)
+    stats = {"truncated": False}
+    files = core.project.scan_workspace_files(
+        ws_dir, DEFAULT_WORKSPACE, max_depth=12, map_stats=stats, include_app=full)
+    return files, stats, can_include_app, full
+
+
+def _map_layout_context():
+    """Keep the desktop's canvas preferences local, including for remote workspaces."""
+    remote = REMOTE_SSH_MANAGER.get_active_session_public()
+    path = str(remote["remote_path"]) if remote else str(get_active_workspace())
+    can_expand = not remote and Path(path) == ROOT_DIR and not is_packaged_runtime()
+    return {
+        "workspace_path": path,
+        "layout_id": core.map_layout.layout_id(path, remote),
+        "remote_session": remote["session_id"] if remote else "",
+    }, can_expand
 
 
 def safe_resolve_workspace_path(rel_path: str) -> Path:
@@ -233,6 +264,25 @@ class _InvalidRequestError(ValueError):
         self.code = code
         self.message = message
         self.status = status
+
+
+def _edit_snapshot(rel_path: str, data: dict):
+    """Accept both editor LF and original text, but bind the write to exact disk bytes."""
+    service = get_active_review_service()
+    if "expected_workspace" in data and data["expected_workspace"] != str(service.workspace_dir):
+        raise _InvalidRequestError("document_conflict", "document_conflict", 409)
+    try:
+        _, _, _, meta = service._read_disk_snapshot(rel_path)
+    except core.review_service.ReviewError as err:
+        raise _InvalidRequestError(err.code, str(err), err.http_status) from err
+    except OSError as err:
+        raise _InvalidRequestError("read_failed", str(err), 404 if isinstance(err, FileNotFoundError) else 500) from err
+    if not meta["encoding_supported"]:
+        raise _InvalidRequestError("unsupported_encoding", meta["error"], 422)
+    if (("expected_base_digest" in data and data["expected_base_digest"] != meta["byte_digest"])
+            or ("expected_content" in data and data["expected_content"] not in (meta["text"], meta["normalized_text"]))):
+        raise _InvalidRequestError("document_conflict", "document_conflict", 409)
+    return service, meta
 
 
 def _int_field(
@@ -411,6 +461,67 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if not self._responded:
                 self._fail("internal_error", "服务器内部错误 / Internal server error", 500)
 
+    def _get_map_git(self, route, params):
+        """Local, read-only map requests, bound to one workspace per request."""
+        if REMOTE_AGENT_MODE or REMOTE_SSH_MANAGER.is_connected():
+            self._send_json({"ok": True, "workspace_path": "", "status": "remote"})
+            return
+        ws_dir = get_active_workspace()
+
+        def send(result):
+            self._send_json({"ok": True, "workspace_path": str(ws_dir), **result})
+
+        if route.endswith("/history"):
+            from core.git_snapshot import history
+            values = params.get("offset", ["0"])
+            offset = values[0]
+            if len(values) != 1 or len(offset) > 5 or not offset.isascii() or not offset.isdecimal():
+                return send({"status": "invalid_page"})
+            return send(history(ws_dir, offset=int(offset)))
+
+        from core.git_changes import changes
+        target = params.get("path", [None])[0]
+        token = params.get("binding", [None])[0]
+        if (target is not None or token is not None) and (not target or not token):
+            self._fail("missing_binding", "Expected both path and Git snapshot binding", 400)
+            return
+        repo = params.get("scope") == ["repo"]
+        revisions = None
+        if "before" in params or "after" in params:
+            if any(len(params.get(k, [])) != 1 for k in ("before", "after")):
+                return send({"status": "invalid_revision"})
+            revisions = (params["before"][0], params["after"][0])
+            _, full = _map_scope(ws_dir, repo)
+            files = None
+        else:
+            files, stats, _, full = _map_inventory(ws_dir, repo)
+            if stats["truncated"]:
+                return send({"status": "incomplete"})
+        return send(changes(ws_dir, files, examples_only=ws_dir == DEFAULT_WORKSPACE and not full,
+                            path=target, binding=token, revisions=revisions,
+                            architecture=target is None and params.get("architecture") == ["1"]))
+
+    def _get_review_architecture(self, params):
+        """Read only the revision held by the active workspace, never a caller-supplied source."""
+        if REMOTE_AGENT_MODE or REMOTE_SSH_MANAGER.is_connected():
+            self._send_json({"ok": True, "workspace_path": "", "architecture": {"status": "remote"}})
+            return
+        if any(len(params.get(key, [])) != 1 or not params[key][0].strip() for key in ("id", "binding")):
+            self._fail("missing_revision", "Expected proposal ID and revision binding", 400)
+            return
+        scope = params.get("scope", ["workspace"])
+        if scope not in (["workspace"], ["repo"]) or set(params) - {"id", "binding", "scope"}:
+            self._fail("invalid_request", "Expected only a proposal ID, binding and map scope", 400)
+            return
+        ws_dir = get_active_workspace()
+        files, stats, _, _ = _map_inventory(ws_dir, scope == ["repo"])
+        try:
+            service = core.review_service.get_review_service(ws_dir, reconcile_on_init=False)
+            self._send_json(service.get_review_architecture(
+                params["id"][0].strip(), params["binding"][0].strip(), files, truncated=stats["truncated"]))
+        except core.review_service.ReviewError as err:
+            self._send_json(err.to_payload(), err.http_status)
+
     def _handle_get(self):
         if self._reject_untrusted_request(is_post=False):
             return
@@ -454,6 +565,27 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         # =====================================================================
         # Remote-SSH 本地会话与隧道管理 API (GET /api/remote/*)
         # =====================================================================
+        if route in ("/api/workspace/project-map/git", "/api/workspace/project-map/git/history"):
+            self._get_map_git(route, parse_qs(parsed_url.query, keep_blank_values=True))
+            return
+
+        if route == "/api/workspace/project-map/rules":
+            self._project_rules(parsed_url.query)
+            return
+
+        if route == "/api/workspace/project-map/layout":
+            self._project_layout()
+            return
+
+        if route == "/api/review/architecture/example":
+            from core.review_architecture import example
+            self._send_json(example())
+            return
+
+        if route == "/api/review/architecture":
+            self._get_review_architecture(parse_qs(parsed_url.query, keep_blank_values=True))
+            return
+
         if route.startswith("/api/remote/"):
             if REMOTE_AGENT_MODE:
                 self._fail("forbidden_in_remote_agent", "远端代理不支持嵌套 Remote-SSH 管理接口", 403)
@@ -497,6 +629,42 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if not REMOTE_AGENT_MODE:
                 payload["remote"] = None
             self._send_json(payload)
+            return
+
+        if route == "/api/workspace/project-map/example":
+            try:
+                self._send_json(core.project_map.project_map_example(ROOT_DIR))
+            except (OSError, ValueError, RuntimeError):
+                self._fail("example_unavailable", "Bundled example unavailable", 404)
+            return
+
+        if route in ("/api/workspace/project-map", "/api/workspace/project-map/diff"):
+            ws_dir = get_active_workspace()
+            compare = route.endswith("/diff")
+            if compare:
+                pid = qs.get("id", [""])[0].strip()
+                binding = qs.get("binding", [""])[0].strip()
+                if not pid or not binding:
+                    self._fail("missing_revision", "Expected proposal ID and revision binding", 400)
+                    return
+            files, stats, can_include_app, full = _map_inventory(ws_dir, qs.get("scope") == ["repo"])
+            if compare:
+                try:
+                    service = core.review_service.get_review_service(ws_dir)
+                    self._send_json(service.get_project_map_diff(
+                        pid, binding, files, truncated=stats["truncated"]))
+                except core.review_service.ReviewError as err:
+                    self._send_json(err.to_payload(), err.http_status)
+                return
+            index = core.workspace_collab.scan_workspace_collab_index(ws_dir, files, map_stats=stats)
+            python = core.project_map.build_project_map(ws_dir, files)
+            fields = ("path", "module_id", "module_label", "lines", "tag_counts")
+            self._send_json({
+                "ok": True, "workspace_path": str(ws_dir), "can_include_app": can_include_app,
+                "truncated": stats["truncated"], "python": python, "edges": index["edges"],
+                "files": [{**{key: meta[key] for key in fields}, "language": meta["language"]["label"]}
+                          for meta in index["files_meta"].values()],
+            })
             return
 
         if route == "/api/workspace/graph":
@@ -599,6 +767,18 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(err.to_payload(), err.http_status)
             return
 
+        if route == "/api/review/impact":
+            pid = qs.get("id", [""])[0].strip()
+            binding = qs.get("binding", [""])[0].strip()
+            if not pid or not binding:
+                self._fail("missing_revision", "Expected proposal ID and revision binding", 400)
+                return
+            try:
+                self._send_json(get_active_review_service().get_crossfile_impact(pid, binding))
+            except core.review_service.ReviewError as err:
+                self._send_json(err.to_payload(), err.http_status)
+            return
+
         if route == "/api/review/authorizations":
             active_only = qs.get("active_only", ["0"])[0].strip() in ("1", "true", "yes")
             self._send_json({
@@ -675,6 +855,66 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
 
         self._fail("not_found", "Not found", 404)
 
+    def _project_rules(self, query, body=None):
+        """Bind rule changes to the current local workspace and last observed revision."""
+        if REMOTE_AGENT_MODE or REMOTE_SSH_MANAGER.is_connected():
+            self._fail("rules_local_only", "Architecture rules require a local workspace", 403)
+            return
+        try:
+            context, _ = _map_layout_context()
+            if context["remote_session"]:
+                self._fail("rules_local_only", "Architecture rules require a local workspace", 403)
+                return
+            if query:
+                raise ValueError("Unexpected rule parameters")
+            project_id = context["layout_id"]
+            if body is None:
+                saved = core.map_rules.load_rules(project_id)
+            else:
+                data = core.map_rules.decode(body)
+                if (data.keys() != {"project_id", "revision", "rules"}
+                        or not core.map_rules.is_digest(data["project_id"])):
+                    raise ValueError("Invalid rule request")
+                if data["project_id"] != project_id:
+                    self._fail("rules_project_changed", "Project changed before rules were saved", 409)
+                    return
+                saved = core.map_rules.save_rules(project_id, data["revision"], data["rules"])
+            self._send_json({"ok": True, "workspace_path": context["workspace_path"],
+                             "project_id": project_id, **saved})
+        except core.map_rules.RevisionConflict:
+            self._fail("rules_changed", "Rules changed. Reload them before saving.", 409)
+        except ValueError:
+            self._fail("invalid_rules", "Invalid architecture rules", 400)
+        except OSError:
+            self._fail("rules_unavailable", "Cannot access local architecture rules", 500)
+
+    def _project_layout(self, data=None):
+        if REMOTE_AGENT_MODE:
+            self._fail("forbidden_in_remote_agent", "Layouts are local desktop preferences", 403)
+            return
+        try:
+            context, can_expand = _map_layout_context()
+            key = context["layout_id"]
+            if data is None:
+                saved = core.map_layout.load_layout(key)
+                if not can_expand:
+                    saved["scope"] = "workspace"
+                    saved["layouts"].pop("repo", None)
+                self._send_json({"ok": True, **context, **saved})
+                return
+            if data.get("layout_id") != key:
+                self._fail("layout_project_changed", "Project changed before the layout was saved", 409)
+                return
+            scope = data.get("scope")
+            if scope not in ("workspace", "repo") or (scope == "repo" and not can_expand):
+                raise ValueError("Invalid scope")
+            core.map_layout.save_layout(key, scope, data.get("layout", ...))
+            self._send_json({"ok": True, "layout_id": key, "scope": scope})
+        except ValueError:
+            self._fail("invalid_layout", "Invalid project map layout", 400)
+        except OSError:
+            self._fail("layout_unavailable", "Cannot access local layout settings", 500)
+
     def do_POST(self):
         self._responded = False
         try:
@@ -692,6 +932,9 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             return
         parsed_url = urlparse(self.path)
         route = parsed_url.path
+        if route == "/api/workspace/project-map/rules":
+            self._project_rules(parsed_url.query, self._read_raw_body_bytes())
+            return
         try:
             raw_body = self._read_raw_body_bytes()
             parsed_json = json.loads(raw_body.decode("utf-8"))
@@ -704,9 +947,34 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._fail("invalid_json_body", f"无效的 JSON 请求体: {err}", 400)
             return
 
-        # =====================================================================
+        if route in ("/api/workspace/project-map/git/preview", "/api/workspace/project-map/git/proposal",
+                     "/api/workspace/project-map/git/definition"):
+            if REMOTE_AGENT_MODE or REMOTE_SSH_MANAGER.is_connected():
+                self._fail("git_local_only", "Git selection requires a local workspace", 403)
+                return
+            from core.git_changes import definition, selection
+            ws_dir = get_active_workspace()
+            files, stats, _, full = _map_inventory(ws_dir, data.get("scope") == "repo")
+            if stats["truncated"]:
+                self._fail("incomplete", "Incomplete Git inventory", 409)
+                return
+            try:
+                examples_only = ws_dir == DEFAULT_WORKSPACE and not full
+                if route.endswith("/definition"):
+                    result = definition(ws_dir, files, data, examples_only=examples_only)
+                else:
+                    result = selection(ws_dir, files, data, examples_only=examples_only,
+                                       propose=route.endswith("/proposal"))
+                self._send_json({"ok": True, "workspace_path": str(ws_dir), **result})
+            except core.review_service.ReviewError as err:
+                self._send_json(err.to_payload(), err.http_status)
+            return
+
+        if route == "/api/workspace/project-map/layout":
+            self._project_layout(data)
+            return
+
         # Remote-SSH 本地会话与隧道管理 API (POST /api/remote/*)
-        # =====================================================================
         if route.startswith("/api/remote/"):
             if REMOTE_AGENT_MODE:
                 self._fail("forbidden_in_remote_agent", "远端代理不支持嵌套 Remote-SSH 管理接口", 403)
@@ -977,6 +1245,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                         selected_group_ids=data.get("selected_group_ids") if isinstance(data.get("selected_group_ids"), list) else None,
                         restore_protected=bool(data.get("restore_protected", False)),
                         rebase_on_disk=bool(data.get("rebase_on_disk", False)),
+                        rebase_resolution=data.get("rebase_resolution"),
                         mutation_note=str(data.get("mutation_note", "")),
                         recheck=bool(data.get("recheck", False)),
                         allow_split_dependent=bool(data.get("allow_split_dependent", False)),
@@ -1020,6 +1289,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                     pid = str(data.get("proposal_id", "")).strip()
                     out = svc.record_decision(
                         pid,
+                        expected_binding_digest=data.get("expected_binding_digest"),
                         decision=str(data.get("decision", "")).strip(),
                         reason=str(data.get("reason", "")),
                         waived_check_ids=data.get("waived_check_ids") if isinstance(data.get("waived_check_ids"), list) else None,
@@ -1194,31 +1464,8 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 }, 400)
                 return
 
-            # 可选快照检查兼容旧弹窗，并阻止行内草稿覆盖已变化的文档或工作区。
-            # Optional snapshot checks preserve legacy dialogs and prevent stale inline drafts from overwriting changed documents or workspaces.
-            if ("expected_workspace" in data
-                    and data["expected_workspace"] != str(get_active_workspace())):
-                self._send_json({"ok": False, "error": "document_conflict"}, 409)
-                return
-            try:
-                target = safe_resolve_workspace_path(rel_path)
-            except ValueError:
-                self._send_json({
-                    "ok": False,
-                    "error": "文件路径超出当前工作区 / File path is outside the active workspace",
-                }, 403)
-                return
-            try:
-                orig_text = target.read_text(encoding="utf-8", errors="replace")
-            except OSError as error:
-                self._send_json({
-                    "ok": False,
-                    "error": f"无法读取文件 / Cannot read file: {error}",
-                }, 404 if isinstance(error, FileNotFoundError) else 500)
-                return
-            if "expected_content" in data and data["expected_content"] != orig_text:
-                self._send_json({"ok": False, "error": "document_conflict"}, 409)
-                return
+            svc, orig_meta = _edit_snapshot(rel_path, data)
+            orig_text = orig_meta["text"]
             if not 1 <= start_line <= end_line <= len(orig_text.splitlines()):
                 self._send_json({
                     "ok": False,
@@ -1231,12 +1478,11 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             _reload_modules(core.languages, core.parser)
             parsed = core.parser.parse_document(updated_text, filename=rel_path)
             try:
-                saved = get_active_review_service().save_human_edit(
+                saved = svc.save_human_edit(
                     rel_path=rel_path,
                     new_text=updated_text,
                     channel="human_segment_save",
-                    expected_content=data.get("expected_content") if "expected_content" in data else orig_text,
-                    expected_base_digest=data.get("expected_base_digest"),
+                    expected_base_digest=orig_meta["byte_digest"],
                     allow_create=False,
                     note=f"L{start_line}-L{end_line}",
                 )
@@ -1266,11 +1512,16 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if not isinstance(rel_path, str) or not rel_path.strip() or not isinstance(content, str):
                 self._send_json({"ok": False, "error_code": "invalid_save_payload", "error": "Invalid path or content"}, 400)
                 return
-            if "expected_workspace" in data and data["expected_workspace"] != str(get_active_workspace()):
+            svc = get_active_review_service()
+            if "expected_workspace" in data and data["expected_workspace"] != str(svc.workspace_dir):
                 self._send_json({"ok": False, "error_code": "document_conflict", "error": "document_conflict"}, 409)
                 return
+            parsed = None
+            if data.get("include_parsed") is True:
+                _reload_modules(core.languages, core.parser)
+                parsed = core.parser.parse_document(content, filename=rel_path)
             try:
-                saved = get_active_review_service().save_human_edit(
+                saved = svc.save_human_edit(
                     rel_path=rel_path,
                     new_text=content,
                     channel="human_raw_save",
@@ -1284,12 +1535,9 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             except OSError as err:
                 self._send_json({"ok": False, "error_code": "write_failed", "error": f"Cannot save file: {err}"}, 500)
                 return
-            self._send_json({
-                "ok": True,
-                "path": saved["path"],
-                "base_digest": saved["base_digest"],
-                "receipt": saved["receipt"],
-            })
+            if parsed is not None:
+                saved["parsed"] = parsed
+            self._send_json(saved)
             return
 
         # =====================================================================
@@ -1307,7 +1555,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 try:
                     target = safe_resolve_workspace_path(rel_path)
                     if target.exists() and target.is_file():
-                        disk_text = target.read_text(encoding="utf-8", errors="replace")
+                        disk_text = target.read_text(encoding="utf-8-sig", errors="replace")
                 except (ValueError, OSError) as err:
                     if content is None:
                         self._send_json({"ok": False, "error": str(err)}, 400)
@@ -1338,7 +1586,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 return
             try:
                 target = safe_resolve_workspace_path(rel_path)
-                disk_text = target.read_text(encoding="utf-8", errors="replace")
+                disk_text = target.read_text(encoding="utf-8-sig", errors="replace")
             except (ValueError, OSError) as err:
                 self._send_json({"ok": False, "error": str(err)}, 400)
                 return
@@ -1385,28 +1633,17 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if not confirmed:
                 self._send_json({"ok": False, "error": "confirmation_required"}, 400)
                 return
-            if "expected_workspace" in data and data["expected_workspace"] != str(get_active_workspace()):
-                self._send_json({"ok": False, "error": "document_conflict"}, 409)
-                return
-            try:
-                target = safe_resolve_workspace_path(rel_path)
-                orig_text = target.read_text(encoding="utf-8", errors="replace")
-            except (ValueError, OSError) as err:
-                self._send_json({"ok": False, "error": str(err)}, 400)
-                return
-            if "expected_content" in data and data["expected_content"] != orig_text:
-                self._send_json({"ok": False, "error": "document_conflict"}, 409)
-                return
+            svc, orig_meta = _edit_snapshot(rel_path, data)
+            orig_text = orig_meta["normalized_text"]
             _reload_modules(core.languages, core.parser, core.collab)
             diff_report = core.collab.compute_boundary_diff(orig_text, new_content, filename=rel_path)
             parsed = core.parser.parse_document(new_content, filename=rel_path)
             try:
-                saved = get_active_review_service().save_human_edit(
+                saved = svc.save_human_edit(
                     rel_path=rel_path,
                     new_text=new_content,
                     channel="human_boundary_apply",
-                    expected_content=data.get("expected_content") if "expected_content" in data else orig_text,
-                    expected_base_digest=data.get("expected_base_digest"),
+                    expected_base_digest=orig_meta["byte_digest"],
                     allow_create=False,
                     note="Lab boundary sandbox apply",
                 )
@@ -1429,13 +1666,12 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 disk_text=new_content,
                 handoff_options=handoff_options,
             )
-            import hashlib as _hl, time as _t
             receipt = {
                 "receipt_id": saved["receipt"]["receipt_id"],
-                "timestamp": int(_t.time()),
+                "timestamp": int(time.time()),
                 "path": rel_path,
-                "before_hash": _hl.sha256(orig_text.encode("utf-8")).hexdigest()[:16],
-                "after_hash": _hl.sha256(new_content.encode("utf-8")).hexdigest()[:16],
+                "before_hash": orig_meta["byte_digest"][:16],
+                "after_hash": saved["base_digest"][:16],
                 "added": diff_report["added"],
                 "removed": diff_report["removed"],
                 "preserved": diff_report["code_integrity"]["preserved"],
@@ -1443,7 +1679,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "ok": True,
                 "path": rel_path,
-                "raw_text": new_content,
+                "raw_text": saved["raw_text"],
                 "base_digest": saved["base_digest"],
                 "parsed": parsed,
                 "packet": packet,
@@ -1499,7 +1735,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if original_text is None:
                 try:
                     target = safe_resolve_workspace_path(rel_path)
-                    original_text = target.read_text(encoding="utf-8", errors="replace")
+                    original_text = target.read_text(encoding="utf-8-sig", errors="replace")
                 except (ValueError, OSError) as err:
                     self._send_json({"ok": False, "error": str(err)}, 400)
                     return
@@ -1521,7 +1757,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if original_text is None:
                 try:
                     target = safe_resolve_workspace_path(rel_path)
-                    original_text = target.read_text(encoding="utf-8", errors="replace")
+                    original_text = target.read_text(encoding="utf-8-sig", errors="replace")
                 except (ValueError, OSError) as err:
                     self._send_json({"ok": False, "error": str(err)}, 400)
                     return
@@ -1539,9 +1775,6 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if not rel_path or not isinstance(candidate_text, str):
                 self._send_json({"ok": False, "error_code": "invalid_params", "error": "Invalid apply parameters"}, 400)
                 return
-            if "expected_workspace" in data and data["expected_workspace"] != str(get_active_workspace()):
-                self._send_json({"ok": False, "error_code": "document_conflict", "error": "document_conflict"}, 409)
-                return
             # 受管理 AI 候选应用必须提供基线版本，禁止缺少版本信息直接覆写（A11）
             if "expected_content" not in data and "expected_base_digest" not in data:
                 self._send_json({
@@ -1550,32 +1783,19 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                     "error": "受管理 AI 应用请求缺少基线版本信息 (expected_content 或 expected_base_digest)，请改用统一变更审查入口 /api/review/proposals",
                 }, 409)
                 return
-            try:
-                target = safe_resolve_workspace_path(rel_path)
-                orig_bytes = target.read_bytes()
-                orig_meta = core.content_adapters.inspect_raw_bytes(orig_bytes)
-                orig_text = orig_meta["text"] if orig_meta["encoding_supported"] else orig_bytes.decode("utf-8", errors="replace")
-            except (ValueError, OSError) as err:
-                self._send_json({"ok": False, "error_code": "read_failed", "error": str(err)}, 400)
-                return
-            if "expected_base_digest" in data and data["expected_base_digest"] != orig_meta["byte_digest"]:
-                self._send_json({"ok": False, "error_code": "document_conflict", "error": "document_conflict"}, 409)
-                return
-            if "expected_content" in data and data["expected_content"] != orig_text and data["expected_content"] != orig_meta.get("normalized_text"):
-                self._send_json({"ok": False, "error_code": "document_conflict", "error": "document_conflict"}, 409)
-                return
-
+            svc, orig_meta = _edit_snapshot(rel_path, data)
+            orig_text = orig_meta["normalized_text"]
             _reload_modules(core.languages, core.parser, core.collab)
             legacy_review = core.collab.review_ai_proposal(
-                orig_text, candidate_text, filename=rel_path, auto_restore_locks=auto_restore
+                orig_text, candidate_text.replace("\r\n", "\n"), filename=rel_path, auto_restore_locks=auto_restore
             )
             effective_cand = legacy_review["final_text"]
-            svc = get_active_review_service()
             try:
                 # 统一经由 ReviewService 创建提案、执行严格检查（越界 Scope Drift 不可再靠 legacy passed=true 绕过）
                 prop_detail = svc.create_proposal(
                     target_path=rel_path,
                     candidate_text=effective_cand,
+                    expected_base_digest=orig_meta["byte_digest"],
                     title=f"Lab Apply: {Path(rel_path).name}",
                     reason=str(data.get("reason", "Applied via Lab Review")),
                     source_kind="agent_sandbox",
@@ -1621,16 +1841,18 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(payload, err.http_status)
                 return
 
-            final_text = applied["proposal"]["candidate_text"]
+            # Proposal detail normalizes line endings. Use the exact applied snapshot
+            # so the returned text and digest describe the same version as /api/document.
+            written = svc.store.read_snapshot_bytes(applied["receipt"]["after_snapshot_id"])
+            final_text = written.decode("utf-8-sig") if written is not None else applied["proposal"]["candidate_text"]
             parsed = core.parser.parse_document(final_text, filename=rel_path)
-            import hashlib as _hl, time as _t
             receipt = {
                 "receipt_id": applied["receipt"]["receipt_id"],
                 "proposal_id": applied["proposal"]["proposal"]["proposal_id"],
-                "timestamp": int(_t.time()),
+                "timestamp": int(time.time()),
                 "path": rel_path,
-                "before_hash": _hl.sha256(orig_text.encode("utf-8")).hexdigest()[:16],
-                "after_hash": _hl.sha256(final_text.encode("utf-8")).hexdigest()[:16],
+                "before_hash": applied["receipt"]["before_digest"][:16],
+                "after_hash": applied["receipt"]["after_digest"][:16],
                 "auto_restored_locks": legacy_review["auto_restored_locks"],
                 "diff_stats": legacy_review["diff_stats"],
             }
@@ -1652,23 +1874,15 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             if not rel_path or not rule_text:
                 self._send_json({"ok": False, "error": "Missing path or rule_text"}, 400)
                 return
-            try:
-                target = safe_resolve_workspace_path(rel_path)
-                orig_text = target.read_text(encoding="utf-8", errors="replace")
-            except (ValueError, OSError) as err:
-                self._send_json({"ok": False, "error": str(err)}, 400)
-                return
-            if "expected_content" in data and data["expected_content"] != orig_text:
-                self._send_json({"ok": False, "error": "document_conflict"}, 409)
-                return
+            svc, orig_meta = _edit_snapshot(rel_path, data)
             _reload_modules(core.languages, core.parser, core.collab)
-            updated = core.collab.insert_constraint_block(orig_text, rel_path, rule_text)
+            updated = core.collab.insert_constraint_block(orig_meta["normalized_text"], rel_path, rule_text)
             try:
-                saved = get_active_review_service().save_human_edit(
+                saved = svc.save_human_edit(
                     rel_path=rel_path,
                     new_text=updated,
                     channel="human_add_constraint",
-                    expected_content=data.get("expected_content") if "expected_content" in data else orig_text,
+                    expected_base_digest=orig_meta["byte_digest"],
                     allow_create=False,
                     note="Insert @AI:CONSTRAINT",
                 )
@@ -1679,7 +1893,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "ok": True,
                 "path": rel_path,
-                "raw_text": updated,
+                "raw_text": saved["raw_text"],
                 "base_digest": saved["base_digest"],
                 "receipt": saved["receipt"],
                 "parsed": parsed,
@@ -2163,14 +2377,17 @@ def main():
 
     try:
         server = ReusableHTTPServer((args.host, args.port), VibeDocRequestHandler)
-    except OSError:
-        if args.remote_agent:
-            print(f"Failed to bind remote agent on {args.host}:{args.port}", file=sys.stderr, flush=True)
-            sys.exit(1)
-        print(f"VibeDoc 服务已在 {url} 运行，正在打开窗口...")
-        if not args.no_window:
+    except OSError as exc:
+        # A desktop launcher owns its backend process. A failed bind must be
+        # visible to the launcher, even if a different process occupies the port.
+        if exc.errno == errno.EADDRINUSE and not args.no_window:
+            print(f"端口已占用，正在打开现有地址 {url} ...")
             launch_desktop_window(url)
-        return
+            return
+        service = "Remote-SSH 代理" if args.remote_agent else "VibeDoc 本地服务"
+        port = args.port or "自动分配"
+        print(f"{service}无法监听 {args.host}:{port} ({exc})", file=sys.stderr, flush=True)
+        sys.exit(1)
 
     # Host / Origin 守卫允许的主机名：本机回环名 + 显式指定的具体监听地址（通配地址不放行任意 Host）。
     allowed_hosts = list(LOOPBACK_HOSTS)

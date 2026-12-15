@@ -1,0 +1,75 @@
+/* The preview belongs to one proposal. Keep it visually distinct from the
+   workspace-wide Git strip and independent of check / authorization pills. */
+#rev-preflight[hidden], #rev-example-body[hidden] { display: none; }
+#rev-example-body { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); }
+.pa-demo p, .pa-note, .pa-jump-note { font-size: 12px; color: var(--text-secondary); line-height: 1.55; }
+.pa-demo p { margin: 8px 0; }
+.pa-demo code { font: 12px var(--font-mono); }
+.pa-jump-note:empty { display: none; }
+.pa-check {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-muted);
+  margin-block-start: 10px;
+  font: 12px/1.55 var(--font-sans);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.pa-check.pa-warn {
+  border-color: var(--status-warn-border);
+  background: color-mix(in srgb, var(--status-warn-bg) 55%, var(--bg-surface));
+}
+.pa-summary, .pa-summary strong, .pa-options, .pa-options label, .pa-route, .pa-edge,
+.pa-finding > div:first-child { display: flex; align-items: center; gap: 5px 10px; flex-wrap: wrap; }
+.pa-summary { padding: 8px 10px; }
+.pa-summary strong { color: var(--text-main); font-weight: 600; gap: 5px; }
+.pa-summary code, .pa-finding code, .pa-route { font: 12px/1.5 var(--font-mono); }
+.pa-warn .pa-summary b, .pa-warn .pa-summary svg:first-child, .pa-finding b { color: var(--status-warn); }
+.pa-clear .pa-summary b { color: var(--text-main); font-weight: 500; }
+.pa-summary .rev-btn:first-of-type { margin-inline-start: auto; }
+.pa-summary .rev-btn { background: transparent; }
+.pa-options { padding: 0 10px 8px; font-size: 11.5px; }
+.pa-options label { margin-inline-start: auto; }
+.pa-options select {
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 3px;
+  font: inherit;
+}
+.pa-body { max-height: 330px; overflow: auto; scrollbar-width: thin; }
+.pa-findings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,275px),1fr));
+  gap: 8px;
+  padding: 0 10px 9px;
+}
+.pa-finding {
+  min-width: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+.pa-finding small { font-size: 11.5px; font-weight: normal; margin-inline-start: auto; }
+.pa-route { gap: 2px 6px; color: var(--text-main); }
+.pa-finding .pa-route { margin: 5px 0 2px; }
+.pa-route i { font-style: normal; color: var(--text-secondary); }
+.pa-route bdi { min-width: 0; }
+.pa-edge, .pa-note { padding: 7px 10px; border-top: 1px solid var(--border-subtle); }
+.pa-edge .pa-route { flex: 1 1 235px; min-width: 0; }
+.pa-edge .rev-btn { margin-inline-start: auto; color: var(--accent-primary); }
+.pa-policies {
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+}
+.pa-policies summary { cursor: pointer; }
+.pa-policies[open] summary { margin-block-end: 4px; }
+.pa-policies:not(details) .pa-rule { display: inline; }
+.pa-rule { font: 11.5px/1.5 var(--font-sans); }
+.pa-rule bdi { font-family: var(--font-mono); }
+.pa-edge .pa-rule { flex: 0 0 100%; }
+.pa-rule.pa-new { color: var(--status-warn); }
+.pa-rule.pa-resolved { color: var(--status-pass); }

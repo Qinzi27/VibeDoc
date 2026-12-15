@@ -85,6 +85,56 @@ class TestUpdaterCore(unittest.TestCase):
         self.assertFalse(updater.is_newer_version("0.7.0-rc.1", "0.7.0"))
         self.assertTrue(updater.is_newer_version("0.7.0-rc.2", "0.7.0-rc.1"))
         self.assertTrue(updater.is_newer_version("0.7.0-rc.1", "0.6.0"))
+        self.assertTrue(updater.is_newer_version("v0.9.0-preview.10", "0.9.0-preview.2"))
+        self.assertTrue(updater.is_newer_version("v0.9.0", "0.9.0-preview.2"))
+        self.assertFalse(updater.is_newer_version("v0.9.0-preview.2", "0.9.0"))
+
+    def test_preview_tag_requires_opt_in_even_without_feed_flag(self):
+        preview = {"tag_name": "v0.9.0-preview.2", "prerelease": False}
+        stable = {"tag_name": "v0.8.0+build-1"}
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = updater.UpdateManager("0.9.0-preview.1", data_dir=Path(tmp))
+            for feed in (preview, [preview, stable]):
+                with mock.patch.object(mgr, "_http_get_bytes", return_value=json.dumps(feed).encode()):
+                    status = mgr.check_for_updates(force=True)
+                self.assertFalse(status["has_update"])
+                self.assertEqual(status["status"], "up_to_date")
+                self.assertEqual(status["latest_version"], "" if feed is preview else "0.8.0+build-1")
+            mgr.update_settings({"include_prerelease": True})
+            with mock.patch.object(mgr, "_http_get_bytes", return_value=json.dumps([stable, preview]).encode()):
+                status = mgr.check_for_updates(force=True)
+            self.assertEqual(status["latest_version"], "0.9.0-preview.2")
+            self.assertTrue(status["release"]["prerelease"])
+            self.assertTrue(status["has_update"])
+            disabled = mgr.update_settings({"include_prerelease": False})
+            self.assertEqual(disabled["status"], "idle")
+            self.assertFalse(disabled["has_update"])
+            self.assertIsNone(disabled["release"])
+
+    def test_opt_out_during_check_does_not_offer_a_stale_preview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = updater.UpdateManager("0.9.0-preview.1", data_dir=Path(tmp))
+            mgr.update_settings({"include_prerelease": True})
+
+            def finish_check(*args, **kwargs):
+                mgr.update_settings({"include_prerelease": False})
+                return b'[{"tag_name":"v0.9.0-preview.2","prerelease":true}]'
+
+            with mock.patch.object(mgr, "_http_get_bytes", side_effect=finish_check):
+                status = mgr.check_for_updates(force=True)
+            self.assertEqual(status["status"], "idle")
+            self.assertFalse(status["has_update"])
+            self.assertIsNone(status["release"])
+
+    def test_empty_feed_forgets_previous_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = updater.UpdateManager("0.9.0-preview.2", data_dir=Path(tmp))
+            with mock.patch.object(mgr, "_http_get_bytes", side_effect=[b'{"tag_name":"v0.9.0"}', b'[]']):
+                self.assertTrue(mgr.check_for_updates(force=True)["has_update"])
+                status = mgr.check_for_updates(force=True)
+            self.assertEqual(status["status"], "up_to_date")
+            self.assertFalse(status["has_update"])
+            self.assertEqual(status["latest_version"], "")
 
     def test_asset_selection_across_platforms(self):
         assets = [

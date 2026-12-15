@@ -105,21 +105,12 @@ struct MainWorkspaceShell: View {
             }
 
             ToolbarItem(placement: .principal) {
-                Picker(
-                    appState.txt("工作区视图", "Workspace View"),
-                    selection: Binding(
-                        get: { appState.activeMode },
-                        set: { appState.setWorkspaceMode($0) }
-                    )
-                ) {
-                    ForEach(WorkspaceMode.allCases) { mode in
-                        Text(mode.label(isEnglish: appState.isEnglish))
-                            .tag(mode)
-                    }
+                ViewThatFits(in: .horizontal) {
+                    workspacePicker.pickerStyle(.segmented).frame(width: 470)
+                    workspacePicker.pickerStyle(.segmented).controlSize(.small).frame(width: 384)
+                    workspacePicker.pickerStyle(.menu).fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 440)
+                .frame(minWidth: 150, idealWidth: 470, maxWidth: 470)
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -193,6 +184,22 @@ struct MainWorkspaceShell: View {
                 .help(appState.txt("展开/收起右侧检查器 (⌘\\)", "Toggle Right Inspector (⌘\\)"))
             }
         }
+    }
+
+    private var workspacePicker: some View {
+        Picker(
+            appState.txt("工作区视图", "Workspace View"),
+            selection: Binding(
+                get: { appState.activeMode },
+                set: { appState.setWorkspaceMode($0) }
+            )
+        ) {
+            ForEach(WorkspaceMode.allCases) { mode in
+                Text(mode.label(isEnglish: appState.isEnglish))
+                    .tag(mode)
+            }
+        }
+        .labelsHidden()
     }
 
     private var updatePillText: String {
@@ -362,6 +369,11 @@ struct VibeDocMenuCommands: Commands {
                 appState.setWorkspaceMode(.lab)
             }
             .keyboardShortcut("5", modifiers: .command)
+
+            Button(appState.txt("项目架构", "Project Map")) {
+                appState.setWorkspaceMode(.project)
+            }
+            .keyboardShortcut("6", modifiers: .command)
 
             Divider()
 

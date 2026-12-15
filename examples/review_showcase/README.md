@@ -6,6 +6,10 @@
 
 在 2,700 个细胞中比较两套 QC 阈值，按 barcode 导出新增保留和新增排除清单。随附的 R 脚本可从原始矩阵重建指标与参考结果。The application compares the preset against these reference calls offline. [PBMC3K 案例与数据署名](pbmc3k/README.md)
 
+## 函数调用图 · Call graph
+
+在「Python 合规源码提案」中选中 `calculate_discount`，查看 `receipt_line → invoice_total → calculate_discount` 这条间接调用路径。点击函数可跳到定义，用「返回调用图」回到原处。点击「分析跨文件调用」后，选择图中的 `order_summary` 可预览 `checkout/summary.py`。请从包含 `examples` 的项目根目录打开示例，让相对导入能解析到同一个包。分析发生在本机，应用变更前可随时退出。
+
 ## 包含文件
 
 1. **`billing_service.py`**（Python 源码审查示例）：

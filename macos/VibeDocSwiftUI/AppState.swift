@@ -14,6 +14,7 @@ enum WorkspaceMode: String, CaseIterable, Identifiable {
     case raw
     case review
     case lab
+    case project
 
     var id: String { rawValue }
 
@@ -24,6 +25,7 @@ enum WorkspaceMode: String, CaseIterable, Identifiable {
         case .raw: return isEnglish ? "Source" : "源码"
         case .review: return isEnglish ? "Review" : "变更审查"
         case .lab: return isEnglish ? "Collab Lab" : "协作 Lab"
+        case .project: return isEnglish ? "Project Map" : "项目架构"
         }
     }
 
@@ -34,6 +36,7 @@ enum WorkspaceMode: String, CaseIterable, Identifiable {
         case .raw: return "doc.plaintext"
         case .review: return "checkmark.shield"
         case .lab: return "flask"
+        case .project: return "square.3.layers.3d"
         }
     }
 }
@@ -47,7 +50,7 @@ struct ThemeOption: Identifiable, Equatable {
 
 struct UpdateSnapshot: Equatable {
     var status: String = "idle"
-    var currentVersion: String = "0.8.0"
+    var currentVersion: String = "0.9.0-preview.20"
     var latestVersion: String = ""
     var hasUpdate: Bool = false
     var isSkipped: Bool = false
@@ -76,7 +79,7 @@ struct UpdateSnapshot: Equatable {
     static func parse(from dict: [String: Any]) -> UpdateSnapshot {
         var snap = UpdateSnapshot()
         snap.status = dict["status"] as? String ?? "idle"
-        snap.currentVersion = dict["current_version"] as? String ?? "0.8.0"
+        snap.currentVersion = dict["current_version"] as? String ?? "0.9.0-preview.20"
         snap.latestVersion = dict["latest_version"] as? String ?? ""
         snap.hasUpdate = dict["has_update"] as? Bool ?? false
         snap.isSkipped = dict["is_skipped"] as? Bool ?? false

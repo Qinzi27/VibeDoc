@@ -38,12 +38,16 @@ from core.content_adapters import (
     infer_json_schema_id,
     inspect_raw_bytes,
     parse_json_strict,
+    restore_mixed_newlines,
     run_json_checks,
     run_source_checks,
 )
 from core.platform_utils import is_path_within
 from core.pbmc_reference import compare_reference, reference_is_current
 from core.qc_preview import CALCULATOR_NAME, CALCULATOR_VERSION, compute_qc_preview
+from core.review_crossfile import build_crossfile_impact
+from core.review_impact import build_review_impact
+from core.review_merge import merge_revision
 from core.review_store import (
     ReviewStateChanged,
     ReviewStore,
@@ -233,6 +237,33 @@ def _evidence_binding_digest(evidence_list: List[Dict[str, Any]]) -> str:
         key=lambda x: x["evidence_id"],
     )
     return canonical_digest(items)
+
+
+def _review_queue_item(gate: Dict[str, Any], checks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Describe the evaluated revision without inferring permission from check counts."""
+    blocked = gate["blocking_reasons"]
+    requests = gate["review_items"]
+    follow_up = next((r for r in requests if r["code"] == "changes_requested"), None)
+    reason = None
+    if gate["proposal_status"] in ("applied", "rejected"):
+        bucket = "closed"
+    elif gate["can_apply"]:
+        bucket = "ready"
+    elif blocked or follow_up:
+        bucket = "attention"
+        reason = blocked[0] if blocked else follow_up
+    else:
+        bucket = "review"
+        reason = next((r for r in requests if r["code"] != "approval_required"), None)
+    return {
+        "bucket": bucket,
+        "reason": reason,
+        "blocking_count": len(blocked) if bucket == "attention" else 0,
+        "passed": sum(c["status"] == "PASS" and not (
+            c["checker_id"] == "project_tests" and gate["project_tests_stale"]
+        ) for c in checks),
+        "total": len(checks),
+    }
 
 
 class ReviewService:
@@ -458,8 +489,11 @@ class ReviewService:
         candidate_text: str,
         policy_data: Dict[str, Any],
     ) -> Dict[str, Any]:
+        disk_text = candidate_text
+        if base_meta.get("newline_style") == "MIXED":
+            disk_text = restore_mixed_newlines(base_meta["text"], candidate_text)
         cand_bytes = encode_text_for_snapshot(
-            candidate_text,
+            disk_text,
             has_bom=base_meta.get("has_bom", False),
             newline_style=base_meta.get("newline_style", "LF"),
             preserve_exact_newlines=(base_meta.get("newline_style") in ("MIXED", "NONE")),
@@ -733,6 +767,7 @@ class ReviewService:
         selected_group_ids: Optional[List[str]] = None,
         restore_protected: bool = False,
         rebase_on_disk: bool = False,
+        rebase_resolution: Optional[Dict[str, Any]] = None,
         mutation_note: str = "",
         recheck: bool = False,
         allow_split_dependent: bool = False,
@@ -756,15 +791,16 @@ class ReviewService:
         norm_path = prop["target_path"]
         content_kind = prop["content_kind"]
 
-        if rebase_on_disk:
-            _, _, base_bytes, base_meta = self._read_disk_snapshot(norm_path)
-            base_text = base_meta["normalized_text"] if base_meta["encoding_supported"] else ""
-        else:
-            base_bytes = self.store.read_snapshot_bytes(cur_rev["base_snapshot_id"])
-            if base_bytes is None:
-                raise ReviewError("snapshot_missing", "基线快照文件丢失，无法修订", 500)
-            base_meta = inspect_raw_bytes(base_bytes)
-            base_text = base_meta["normalized_text"] if base_meta["encoding_supported"] else ""
+        if rebase_resolution is not None and not rebase_on_disk:
+            raise ReviewError("invalid_rebase", "冲突选择仅适用于重建提案 / Resolution requires rebase")
+        if rebase_on_disk and (restore_protected or selected_group_ids is not None
+                               or field_updates is not None or candidate_text is not None):
+            raise ReviewError("invalid_rebase", "请单独重建提案 / Rebase separately from editing the proposal")
+        base_bytes = self.store.read_snapshot_bytes(cur_rev["base_snapshot_id"])
+        if base_bytes is None:
+            raise ReviewError("snapshot_missing", "基线快照文件丢失，无法修订", 500)
+        base_meta = inspect_raw_bytes(base_bytes)
+        base_text = base_meta["normalized_text"] if base_meta["encoding_supported"] else ""
 
         prev_cand_bytes = self.store.read_snapshot_bytes(cur_rev["candidate_snapshot_id"])
         if prev_cand_bytes is None:
@@ -810,8 +846,33 @@ class ReviewService:
                 raise ReviewError("invalid_json_update", str(err), 400) from err
             note = note or f"结构化更新 JSON 字段: {', '.join(field_updates.keys())}"
         elif rebase_on_disk:
-            new_cand_text = prev_cand_text
-            note = note or "基于最新磁盘基线重建提案"
+            old_meta = base_meta
+            _, _, base_bytes, base_meta = self._read_disk_snapshot(norm_path)
+            if not all(m["encoding_supported"] for m in (old_meta, base_meta, prev_cand_meta)):
+                raise ReviewError("unsupported_encoding", "无法合并无效 UTF-8 文档 / Cannot merge invalid UTF-8", 422)
+            # Bind per-conflict selections to both the revision and the exact disk bytes.
+            merge_id = canonical_digest([proposal_id, cur_rev["binding_digest"], base_meta["byte_digest"]])
+            choices = []
+            if rebase_resolution is not None:
+                if not isinstance(rebase_resolution, dict) or rebase_resolution.get("merge_id") != merge_id:
+                    raise ReviewError("stale_rebase", "磁盘或提案已更新，请重新合并 / Disk or proposal changed. Merge again.", 409)
+                choices = rebase_resolution.get("choices")
+                if not isinstance(choices, list) or any(side not in ("disk", "candidate") for side in choices):
+                    raise ReviewError("invalid_rebase", "冲突选项无效 / Invalid conflict choices")
+            base_text = base_meta["normalized_text"]
+            try:
+                new_cand_text, conflicts = merge_revision(
+                    old_meta["normalized_text"], base_text, prev_cand_meta["normalized_text"],
+                    json_config=content_kind == "json_config", choices=choices,
+                )
+            except ValueError as err:
+                raise ReviewError("invalid_rebase", str(err), 422) from err
+            if new_cand_text is None:
+                raise ReviewError(
+                    "rebase_conflict", "请选择每处冲突要保留的版本 / Resolve each overlap before rebasing", 409,
+                    {"merge_id": merge_id, "conflicts": conflicts},
+                )
+            note = note or f"基于最新磁盘合并提案（手动解决 {len(conflicts)} 处冲突）"
         else:
             raise ReviewError("missing_revision_input", "请提供 candidate_text、field_updates 或 selected_group_ids", 400)
 
@@ -1384,6 +1445,7 @@ class ReviewService:
         decision: str,
         reason: str = "",
         waived_check_ids: Optional[List[str]] = None,
+        expected_binding_digest: Optional[str] = None,
         host_actor: str = "human_ui",
     ) -> Dict[str, Any]:
         """由真实宿主 UI 操作记录用户决定，精确绑定当前修订与 binding_digest。"""
@@ -1392,6 +1454,10 @@ class ReviewService:
         detail = self.get_proposal_detail(proposal_id)
         prop = detail["proposal"]
         rev = detail["revision"]
+        if expected_binding_digest is not None and expected_binding_digest != rev["binding_digest"]:
+            raise ReviewError(
+                "stale_decision", "提案版本或检查结果已变化，请刷新后重新审查 / Review changed. Refresh before deciding.", 409,
+            )
         gate = detail["gate"]
         if gate["project_tests_stale"] and decision in ("approved", "waiver"):
             raise ReviewError(
@@ -1877,6 +1943,9 @@ class ReviewService:
             },
             "revision": rev,
             "revisions": revisions_summary,
+            "impact": (build_review_impact(base_text, cand_text)
+                       if prop["content_kind"] == "python_source" and base_bytes is not None and cand_bytes is not None
+                       else None),
             "base_text": base_text,
             "candidate_text": cand_text,
             "policy": policy_rec,
@@ -1896,6 +1965,73 @@ class ReviewService:
                 "downstream_status_en": "External analysis has not been run (saving config or previewing does not rerun downstream pipelines)",
             },
         }
+
+    def _impact_revision(self, proposal_id: str, binding_digest: str, *,
+                         python_only: bool = True, require_open: bool = False):
+        prop = self.store.get_proposal_record(proposal_id)
+        if not prop:
+            raise ReviewError("proposal_not_found", "未找到提案 / Proposal not found", 404)
+        rev = self.store.get_proposal_revision(proposal_id, prop["current_revision"])
+        if not rev or rev["binding_digest"] != binding_digest:
+            raise ReviewError("stale_impact", "提案已更新，请刷新后重试 / Refresh this proposal", 409)
+        if python_only and prop["content_kind"] != "python_source":
+            raise ReviewError("unsupported_impact", "仅支持 Python 源码 / Python only", 422)
+        if require_open and prop["status"] in ("applied", "rejected"):
+            raise ReviewError("closed_proposal", "提案已结束 / Proposal closed", 409)
+        return prop, rev
+
+    def _impact_texts(self, rev):
+        texts = []
+        for side in ("base", "candidate"):
+            raw = self.store.read_snapshot_bytes(rev[side + "_snapshot_id"])
+            if raw is None or sha256_bytes(raw) != rev[side + "_digest"]:
+                raise ReviewError("snapshot_missing", "快照缺失或已变化 / Snapshot unavailable", 409)
+            texts.append(inspect_raw_bytes(raw)["normalized_text"])
+        return texts
+
+    def get_crossfile_impact(self, proposal_id: str, binding_digest: str) -> Dict[str, Any]:
+        """Scan on request only. A graph is advisory and never alters a check or decision."""
+        prop, rev = self._impact_revision(proposal_id, binding_digest)
+        texts = self._impact_texts(rev)
+        impact = build_review_impact(*texts)
+        result = build_crossfile_impact(self.workspace_dir, prop["target_path"], *texts, impact)
+        self._impact_revision(proposal_id, binding_digest)
+        return {"ok": True, "proposal_id": proposal_id, "binding_digest": binding_digest, **result}
+
+    def get_project_map_diff(self, proposal_id: str, binding_digest: str,
+                             files: List[str], *, truncated: bool) -> Dict[str, Any]:
+        """Compare one verified revision against one inventory without applying the proposal."""
+        from core.project_map import build_project_map_diff
+
+        prop, rev = self._impact_revision(proposal_id, binding_digest, require_open=True)
+        if truncated or prop["target_path"] not in files:
+            result = {"ok": False, "status": "incomplete", "truncated": True, "scanned": 0,
+                      "functions": [], "imports": [], "calls": []}
+        else:
+            result = build_project_map_diff(
+                self.workspace_dir, files, prop["target_path"], *self._impact_texts(rev),
+                base_digest=rev["base_digest"])
+        self._impact_revision(proposal_id, binding_digest, require_open=True)
+        return {"ok": True, "workspace_path": str(self.workspace_dir), "proposal_id": proposal_id,
+                "binding_digest": binding_digest, "target_path": prop["target_path"], "diff": result}
+
+    def get_review_architecture(self, proposal_id: str, binding_digest: str,
+                                files: List[str], *, truncated: bool) -> Dict[str, Any]:
+        """Preview one stored candidate against saved files without changing its review gate."""
+        from core.review_architecture import preview
+
+        prop, rev = self._impact_revision(proposal_id, binding_digest, python_only=False, require_open=True)
+        target = prop["target_path"]
+        if truncated or target not in files:
+            result = {"status": "incomplete"}
+        else:
+            result = preview(self.workspace_dir, files, target, *self._impact_texts(rev),
+                             base_digest=rev["base_digest"])
+        # Closing or revising a proposal during the scan invalidates both sides.
+        self._impact_revision(proposal_id, binding_digest, python_only=False, require_open=True)
+        return {"ok": True, "workspace_path": str(self.workspace_dir), "proposal_id": proposal_id,
+                "binding_digest": binding_digest, "target_path": target,
+                "revision": rev["revision"], "architecture": result}
 
     def list_proposals(self, target_path: Optional[str] = None) -> List[Dict[str, Any]]:
         props = self.store.list_proposals(target_path=target_path, limit=80)
@@ -1920,6 +2056,7 @@ class ReviewService:
                 "title": p["title"],
                 "reason": p["reason"],
                 "current_revision": p["current_revision"],
+                "binding_digest": rev["binding_digest"],
                 "status": p["status"],
                 "status_label": PROPOSAL_STATUS_LABELS.get(p["status"], {"zh": p["status"], "en": p["status"]}),
                 "source_kind": p["source_kind"],
@@ -1930,6 +2067,7 @@ class ReviewService:
                 "policy_outcome_label": gate["policy_outcome_label"],
                 "baseline_status": gate["baseline_status"],
                 "evidence_status": gate["evidence_status"],
+                "queue": _review_queue_item(gate, checks),
                 "can_apply": gate["can_apply"],
                 "updated_at": p["updated_at"],
             })
@@ -2208,6 +2346,7 @@ class ReviewService:
         expected_base_digest: Optional[str] = None,
         allow_create: bool = False,
         note: str = "",
+        restore_snapshot: Optional[bytes] = None,
     ) -> Dict[str, Any]:
         """
         人工主动保存入口（原文保存、区块保存、边界沙盒确认保存、新建文件）：
@@ -2240,24 +2379,35 @@ class ReviewService:
                         409,
                         {"disk_digest": orig_digest},
                     )
+                file_mode = stat.S_IMODE(target_full.stat().st_mode)
+            else:
+                if not allow_create or expected_base_digest not in (None, ""):
+                    raise ReviewError("document_conflict", "文件已被移除，请保留草稿并重新确认", 409)
+                orig_bytes = b""
+                orig_meta = {"has_bom": False, "newline_style": "LF"}
+                orig_digest = ""
+                file_mode = 0o644
+
+            # Only an explicit timeline revert can change the file's original
+            # UTF-8 BOM / newline style. Verify the chosen snapshot before writing.
+            if restore_snapshot is not None:
+                if channel != "human_revert" or expected_base_digest != orig_digest:
+                    raise ReviewError("invalid_recovery", "回退需要指定文件基线", 400)
+                new_bytes = restore_snapshot
+            else:
+                if orig_meta["newline_style"] == "MIXED" and channel != "human_segment_save":
+                    new_text = restore_mixed_newlines(orig_meta["text"], new_text)
                 new_bytes = encode_text_for_snapshot(
                     new_text,
                     has_bom=orig_meta["has_bom"],
                     newline_style=orig_meta["newline_style"],
                     preserve_exact_newlines=(orig_meta["newline_style"] in ("MIXED", "NONE")),
                 )
-                file_mode = stat.S_IMODE(target_full.stat().st_mode)
-            else:
-                orig_bytes = b""
-                orig_meta = {
-                    "encoding": "utf-8",
-                    "has_bom": False,
-                    "newline_style": "LF",
-                    "has_trailing_newline": new_text.endswith("\n"),
-                }
-                orig_digest = ""
-                new_bytes = encode_text_for_snapshot(new_text, has_bom=False, newline_style="LF")
-                file_mode = 0o644
+            after_meta = inspect_raw_bytes(new_bytes)
+            if restore_snapshot is not None and (
+                not after_meta["encoding_supported"] or after_meta["text"] != new_text
+            ):
+                raise ReviewError("invalid_recovery", "回退快照与目标文本不一致", 400)
 
             content_kind = detect_content_kind(norm_path)
             before_snap = (
@@ -2277,10 +2427,10 @@ class ReviewService:
                 norm_path,
                 content_kind,
                 new_bytes,
-                encoding=orig_meta["encoding"],
-                has_bom=orig_meta["has_bom"],
-                newline_style=orig_meta["newline_style"],
-                has_trailing_newline=orig_meta["has_trailing_newline"],
+                encoding=after_meta["encoding"],
+                has_bom=after_meta["has_bom"],
+                newline_style=after_meta["newline_style"],
+                has_trailing_newline=after_meta["has_trailing_newline"],
             )
 
             target_full.parent.mkdir(parents=True, exist_ok=True)
@@ -2295,6 +2445,20 @@ class ReviewService:
                     stream.write(new_bytes)
                     stream.flush()
                     os.fsync(stream.fileno())
+
+                # Other editors do not take our lock. Recheck after the slow I/O,
+                # immediately before replacing the file, as for approved proposals.
+                try:
+                    latest_digest = sha256_bytes(target_full.read_bytes())
+                except FileNotFoundError:
+                    latest_digest = ""
+                if latest_digest != orig_digest:
+                    raise ReviewError(
+                        "document_conflict",
+                        "保存期间磁盘文件已变化，已保留磁盘版本，请对比草稿后重试",
+                        409,
+                        {"expected_base_digest": orig_digest, "disk_digest": latest_digest},
+                    )
                 os.replace(tmp_path, target_full)
                 tmp_path = None
             finally:
@@ -2341,7 +2505,7 @@ class ReviewService:
             return {
                 "ok": True,
                 "path": norm_path,
-                "raw_text": inspect_raw_bytes(new_bytes)["text"],
+                "raw_text": after_meta["text"],
                 "base_digest": after_snap["byte_digest"],
                 "receipt": receipt,
             }
@@ -2504,13 +2668,18 @@ _SERVICE_CACHE_LOCK = threading.RLock()
 _SERVICE_CACHE: Dict[str, ReviewService] = {}
 
 
-def get_review_service(workspace_dir: Path, data_dir: Optional[Path] = None) -> ReviewService:
+def get_review_service(workspace_dir: Path, data_dir: Optional[Path] = None, *,
+                       reconcile_on_init: bool = True) -> ReviewService:
     resolved_ws = workspace_dir.resolve()
     resolved_data = data_dir.resolve() if data_dir is not None else None
     key = f"{os.path.normcase(str(resolved_ws))}::{os.path.normcase(str(resolved_data)) if resolved_data else 'default'}"
     with _SERVICE_CACHE_LOCK:
         svc = _SERVICE_CACHE.get(key)
         if svc is None:
+            # A cold preview must neither reconcile old writes nor suppress
+            # normal startup recovery when the review desk is opened later.
+            if not reconcile_on_init:
+                return ReviewService(resolved_ws, data_dir=resolved_data, reconcile_on_init=False)
             svc = ReviewService(resolved_ws, data_dir=resolved_data)
             _SERVICE_CACHE[key] = svc
         return svc

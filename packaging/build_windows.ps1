@@ -41,7 +41,7 @@ try {
     $Csproj = Join-Path $RootDir "windows\VibeDocLauncher\VibeDocLauncher.csproj"
     $LauncherOut = Join-Path $StageRoot "launcher_build"
     Write-Host "==> Building Windows WebView2 launcher (v$Version, net48 x64)..."
-    $BuildVer = if ($Version -match '^\d+\.\d+\.\d+$') { "$Version.0" } else { "0.8.0.0" }
+    $BuildVer = if ($Version -match '^(\d+\.\d+\.\d+)(?:[-+].*)?$') { "$($Matches[1]).0" } else { throw "Invalid version: $Version" }
     & dotnet build $Csproj -c Release `
         -p:PlatformTarget=x64 `
         -p:Version=$Version `
@@ -117,6 +117,8 @@ try {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
         Copy-Item -LiteralPath $source -Destination $destination -Force
     }
+    # Keep the embedded backend version aligned with the launcher for -Version overrides.
+    [System.IO.File]::WriteAllText((Join-Path $AppStageDir "VERSION"), "$Version`n", [System.Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath (Join-Path $RootDir "LICENSE") -Destination $StageDir -Force
 
     # 4. Smoke test embedded Python + app.py in packaged mode

@@ -25,7 +25,7 @@ body {
   background: var(--topbar-bg);
   border-bottom: 1px solid var(--border-color);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--space-3);
   padding: 0 var(--space-3);
@@ -105,7 +105,7 @@ body {
 }
 
 /* 窄窗口渐进响应：优先收起次要文案，始终保留当前文件名可读性 */
-@media (max-width: 1120px) {
+@media (max-width: 1220px) {
   .brand-title {
     display: none;
   }
@@ -120,19 +120,11 @@ body {
   }
 }
 
-@media (max-width: 880px) {
-  .topbar {
-    grid-template-columns: auto 1fr auto;
-    gap: 6px;
-  }
-
-  .topbar-sep-right {
-    display: none;
-  }
-
-  .mode-tab {
-    padding: 0 8px;
-  }
+@media (max-width: 1060px) {
+  .topbar { gap: 6px; }
+  .topbar-sep-right { display: none; }
+  .mode-tabs .mode-tab { padding: 0 7px; }
+  .mode-tab:not(.active) .mode-tab-label { display: none; }
 
   .file-breadcrumb .crumb-file {
     max-width: 150px;
@@ -144,12 +136,10 @@ body {
     display: none;
   }
 
-  .mode-tab {
-    padding: 0 9px;
-  }
+  .mode-tabs .mode-tab { padding: 0 6px; }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 720px) {
   .topbar {
     height: auto;
     min-height: var(--topbar-height);
@@ -268,6 +258,18 @@ body {
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+}
+
+#btn-project-map {
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 5px 8px;
+  color: var(--accent-primary);
+  font-size: var(--text-xs);
+}
+body:has(.mode-tab[data-mode="project"].active) #btn-project-map {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 /* 主体双栏结构 */

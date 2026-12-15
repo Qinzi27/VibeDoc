@@ -22,6 +22,7 @@ from core.languages import get_language_by_filename
 from core.parser import parse_document
 from core.platform_utils import is_path_within
 from core.project import scan_workspace_files
+from core.review_service import ReviewError, get_review_service
 
 MAX_WATCH_FILES = 400
 MAX_WATCH_FILE_BYTES = 512 * 1024  # 512 KB per text file
@@ -42,9 +43,15 @@ def _safe_read_text(path: Path) -> Optional[str]:
         st = path.stat()
         if st.st_size > MAX_WATCH_FILE_BYTES:
             return None
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        # Keep the exact UTF-8 snapshot (including BOM and line endings) for replay.
+        return path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
         return None
+
+
+def _review_text(snapshot: str) -> str:
+    """Normalize for parsing and diffing only. Hash and restore the original bytes."""
+    return snapshot.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _compute_touched_blocks(prev_text: str, new_text: str, filename: str) -> List[Dict[str, Any]]:
@@ -250,10 +257,11 @@ class CollabWatchManager:
         prev_text = fstate.current_text
         new_hash = _sha16(new_text) if not deleted else "DELETED"
 
+        before, after = _review_text(prev_text), _review_text(new_text)
         # 1. 计算针对基线 v0 的累计四重门禁审查
         review = review_ai_proposal(
-            fstate.baseline_text,
-            new_text,
+            _review_text(fstate.baseline_text),
+            after,
             filename=fstate.rel_path,
             auto_restore_locks=False,
         )
@@ -261,9 +269,9 @@ class CollabWatchManager:
         # 2. 计算本步增量 Diff（prev_text -> new_text）与触及模块
         lock_ranges = [(ld["start_line"], ld["end_line"]) for ld in review.get("lock_details", [])]
         step_diff_lines, step_diff_stats = _build_annotated_diff(
-            prev_text, new_text, fstate.rel_path, lock_ranges
+            before, after, fstate.rel_path, lock_ranges
         )
-        touched_blocks = _compute_touched_blocks(prev_text, new_text, fstate.rel_path)
+        touched_blocks = _compute_touched_blocks(before, after, fstate.rel_path)
 
         step_num = len(fstate.steps) + 1
         step = EditStep(
@@ -316,7 +324,6 @@ class CollabWatchManager:
         # 事后外部变化同步写入统一审查历史（来源标记为 external_unknown，不伪装成事前审批）
         if source in ("external_unknown", "external_ai") and self._workspace_dir is not None:
             try:
-                from core.review_service import get_review_service
                 status_kind = "deleted" if deleted else ("created" if not fstate.existed_at_baseline else "modified")
                 get_review_service(self._workspace_dir).record_external_observation(
                     rel_path=fstate.rel_path,
@@ -400,6 +407,46 @@ class CollabWatchManager:
 
             return self._build_status_payload(self._focus_file)
 
+    def _save_recovery(
+        self, ws: Path, fstate: WatchedFileState, text: str, source: str,
+        expected_current_hash: Optional[str], restore_snapshot: Optional[bytes] = None,
+    ) -> Dict[str, Any]:
+        # The UI may be one poll behind. The full digest also covers disk edits
+        # made after the last poll, even if the client omitted its short hash.
+        conflict = {"ok": False, "error": "document_conflict", "message": "磁盘文件已再次变化，请刷新后再恢复"}
+        if expected_current_hash and expected_current_hash != fstate.current_hash:
+            return conflict
+        if fstate.deleted and (expected_current_hash != "DELETED" or restore_snapshot is None):
+            return conflict
+        expected_digest = "" if fstate.deleted else hashlib.sha256(fstate.current_text.encode("utf-8")).hexdigest()
+        try:
+            saved = get_review_service(ws).save_human_edit(
+                rel_path=fstate.rel_path,
+                new_text=text,
+                channel=source,
+                expected_base_digest=expected_digest,
+                allow_create=fstate.deleted,
+                restore_snapshot=restore_snapshot,
+            )
+        except ReviewError as err:
+            if err.code in ("file_not_found", "document_conflict"):
+                return conflict
+            return {"ok": False, "error": err.code, "message": str(err)}
+
+        if restore_snapshot is not None:
+            snapshot = restore_snapshot.decode("utf-8")
+        else:
+            prefix = "\ufeff" if fstate.current_text.startswith("\ufeff") else ""
+            snapshot = prefix + saved["raw_text"]
+        # Re-read on the next poll so an external edit immediately after the
+        # atomic replacement cannot be mistaken for this recovery operation.
+        self._record_transition(fstate, snapshot, -1, len(snapshot.encode("utf-8")), source=source)
+        return {
+            **saved,
+            "parsed": parse_document(_review_text(snapshot), filename=fstate.rel_path),
+            "watch": self._build_status_payload(fstate.rel_path),
+        }
+
     def restore_locks_for_file(
         self, workspace_dir: Path, rel_path: str, expected_current_hash: Optional[str] = None
     ) -> Dict[str, Any]:
@@ -410,30 +457,16 @@ class CollabWatchManager:
             if fstate is None or self._workspace_dir != ws:
                 return {"ok": False, "error": "file_not_watched"}
 
-            target = (ws / rel_path).resolve()
-            if not is_path_within(target, ws) or not target.is_file():
-                return {"ok": False, "error": "invalid_target"}
-
-            disk_text = target.read_text(encoding="utf-8", errors="replace")
-            if expected_current_hash and _sha16(disk_text) != expected_current_hash:
-                return {"ok": False, "error": "document_conflict", "message": "磁盘文件已再次变化，请刷新后再恢复保护块"}
             restored = review_ai_proposal(
-                fstate.baseline_text, disk_text, filename=rel_path, auto_restore_locks=True
+                _review_text(fstate.baseline_text), _review_text(fstate.current_text),
+                filename=rel_path, auto_restore_locks=True,
             )
-            final_text = restored["final_text"]
-            target.write_text(final_text, encoding="utf-8")
-            st = target.stat()
-            self._record_transition(fstate, final_text, st.st_mtime_ns, st.st_size, source="human_restore_lock")
-
-            parsed = parse_document(final_text, filename=rel_path)
-            return {
-                "ok": True,
-                "path": rel_path,
-                "auto_restored_locks": restored["auto_restored_locks"],
-                "raw_text": final_text,
-                "parsed": parsed,
-                "watch": self._build_status_payload(rel_path),
-            }
+            saved = self._save_recovery(
+                ws, fstate, restored["final_text"], "human_restore_lock", expected_current_hash,
+            )
+            if saved["ok"]:
+                saved["auto_restored_locks"] = restored["auto_restored_locks"]
+            return saved
 
     def revert_file_to_step(
         self, workspace_dir: Path, rel_path: str, step_num: int = 0, expected_current_hash: Optional[str] = None
@@ -445,37 +478,27 @@ class CollabWatchManager:
             if fstate is None or self._workspace_dir != ws:
                 return {"ok": False, "error": "file_not_watched"}
 
-            target = (ws / rel_path).resolve()
-            if not is_path_within(target, ws):
-                return {"ok": False, "error": "invalid_target"}
-
-            if expected_current_hash and target.is_file():
-                disk_text = target.read_text(encoding="utf-8", errors="replace")
-                if _sha16(disk_text) != expected_current_hash:
-                    return {"ok": False, "error": "document_conflict", "message": "磁盘文件已再次变化，回退已中止，请先比较差异"}
-
+            # An absent version is different from an existing empty file.
+            missing = {"ok": False, "error": "snapshot_missing", "message": "此版本没有可恢复的文件内容"}
             if step_num <= 0:
+                if not fstate.existed_at_baseline:
+                    return missing
                 target_text = fstate.baseline_text
             else:
                 matched = next((s for s in fstate.steps if s.step_num == step_num), None)
                 if matched is None:
                     return {"ok": False, "error": "step_not_found"}
+                if matched.content_hash == "DELETED":
+                    return missing
                 target_text = matched.content
 
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(target_text, encoding="utf-8")
-            st = target.stat()
-            self._record_transition(fstate, target_text, st.st_mtime_ns, st.st_size, source="human_revert")
-
-            parsed = parse_document(target_text, filename=rel_path)
-            return {
-                "ok": True,
-                "path": rel_path,
-                "reverted_to_step": step_num,
-                "raw_text": target_text,
-                "parsed": parsed,
-                "watch": self._build_status_payload(rel_path),
-            }
+            saved = self._save_recovery(
+                ws, fstate, target_text.removeprefix("\ufeff"), "human_revert", expected_current_hash,
+                restore_snapshot=target_text.encode("utf-8"),
+            )
+            if saved["ok"]:
+                saved["reverted_to_step"] = step_num
+            return saved
 
     def rebaseline_file(self, workspace_dir: Path, rel_path: str) -> Dict[str, Any]:
         """人类认可外部 AI 当前编辑结果，将其提升为新的 v0 基线。"""
@@ -505,7 +528,8 @@ class CollabWatchManager:
             if not has_diff and not fstate.steps:
                 continue
             rev = fstate.latest_review or review_ai_proposal(
-                fstate.baseline_text, fstate.current_text, filename=rel, auto_restore_locks=False
+                _review_text(fstate.baseline_text), _review_text(fstate.current_text),
+                filename=rel, auto_restore_locks=False
             )
             fstate.latest_review = rev
             lang_spec = get_language_by_filename(rel)
@@ -542,7 +566,8 @@ class CollabWatchManager:
         if target_rel and target_rel in self._files:
             fs = self._files[target_rel]
             rev = fs.latest_review or review_ai_proposal(
-                fs.baseline_text, fs.current_text, filename=target_rel, auto_restore_locks=False
+                _review_text(fs.baseline_text), _review_text(fs.current_text),
+                filename=target_rel, auto_restore_locks=False
             )
             fs.latest_review = rev
             focus_detail = {

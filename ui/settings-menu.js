@@ -68,23 +68,7 @@
   }
 
   function triggerSave() {
-    const blockModal = document.getElementById("block-modal");
-    if (blockModal && !blockModal.classList.contains("hidden")) {
-      const saveModalBtn = document.getElementById("btn-save-modal");
-      if (saveModalBtn && !saveModalBtn.disabled) {
-        saveModalBtn.click();
-        return;
-      }
-    }
-    const inlineSave = document.querySelector(".inline-block-editor .btn-inline-save");
-    if (inlineSave && !inlineSave.disabled) {
-      inlineSave.click();
-      return;
-    }
-    const rawSave = document.getElementById("btn-save-raw");
-    if (rawSave && !rawSave.disabled && getActiveMode() === "raw") {
-      rawSave.click();
-    }
+    return window.VibeDocHost?.saveCurrentDocument();
   }
 
   function focusFileSearch() {
@@ -249,6 +233,9 @@
       case "view:lab":
         switchViewMode("lab");
         break;
+      case "view:project":
+        switchViewMode("project");
+        break;
       case "view:toggle-left":
         if (window.VibeLayout) window.VibeLayout.toggleLeft();
         break;
@@ -388,6 +375,7 @@
           { id: "view:raw", label: txt("纯文本源码", "Source View"), kbd: `${m}3`, checked: activeMode === "raw" },
           { id: "view:review", label: txt("变更审查", "Change Review"), kbd: `${m}4`, checked: activeMode === "review" },
           { id: "view:lab", label: txt("协作 Lab", "Collaboration Lab"), kbd: `${m}5`, checked: activeMode === "lab" },
+          { id: "view:project", label: txt("项目架构", "Project Map"), kbd: `${m}6`, checked: activeMode === "project" },
           { type: "sep" },
           { id: "view:toggle-left", label: txt("显示左侧目录栏", "Show Project Navigator"), kbd: `${m}B`, checked: Boolean(lay.leftOpen) },
           { id: "view:left-files", label: txt("左侧视图：仅文件", "Navigator: Files Only"), checked: lay.leftView === "files" },
@@ -583,7 +571,7 @@
         }
 
         // ⌘S / Ctrl+S -> 保存当前修改
-        if (keyLower === "s" && !e.shiftKey) {
+        if (keyLower === "s" && !e.shiftKey && !e.isComposing) {
           e.preventDefault();
           triggerSave();
           return;
@@ -868,7 +856,7 @@
       const s = upd.settings || {};
       const d = upd.download || {};
       const st = upd.status || "idle";
-      const curVer = upd.current_version || "0.8.0";
+      const curVer = upd.current_version || "0.9.0-preview.20";
       const lv = upd.latest_version || curVer;
       const plat = (upd.platform && upd.platform.label) || "Desktop";
       const pct = Math.max(0, Math.min(100, Number(d.progress_pct) || 0));
@@ -1009,7 +997,7 @@
     function renderShortcutsPane() {
       const m = modKey();
       const upd = window.VibeUpdater && window.VibeUpdater.getState ? window.VibeUpdater.getState() : null;
-      const ver = (upd && upd.current_version) || "0.8.0";
+      const ver = (upd && upd.current_version) || "0.9.0-preview.20";
       const plat = (upd && upd.platform && upd.platform.label) || (isMac() ? "macOS" : "Desktop");
 
       const shortcuts = [
@@ -1021,7 +1009,8 @@
         [txt("展开 / 收起左侧目录栏", "Toggle Project Navigator"), `${m}B`],
         [txt("展开 / 收起右侧检查器", "Toggle Right Inspector"), `${m}\\`],
         [txt("专注阅读模式", "Focus Mode"), isMac() ? "⇧⌘F" : "Ctrl+Shift+F"],
-        [txt("切换 5 大工作区视图", "Switch Workspace Views"), `${m}1–5`],
+        [txt("切换工作区视图", "Switch Workspace Views"), `${m}1–6`],
+        [txt("项目架构", "Project Map"), `${m}6`],
         [txt("关闭当前弹窗 / 浮层", "Dismiss Modal / Menu"), "Esc"],
       ];
 

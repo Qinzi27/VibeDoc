@@ -507,7 +507,7 @@ def _find_ai_block_end(lines: List[str], start_idx: int, in_code_fence: bool) ->
     return end_i
 
 
-def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
+def parse_document(text: str, filename: str = "document.txt", *, include_flowchart: bool = True) -> Dict[str, Any]:
     """
     将 .txt / .md（或代码文本）无损解析为段落流（Segments），
     支持顶层 @AI:* 块以及 Markdown ``` 代码块内部的 @AI:* 块。
@@ -656,7 +656,8 @@ def parse_document(text: str, filename: str = "document.txt") -> Dict[str, Any]:
         if b.tag in summary_counts:
             summary_counts[b.tag] += 1
 
-    flowchart = build_flowchart_outline(segments, filename=filename)
+    # Review and Git selection need only the segments, not a rendered outline.
+    flowchart = build_flowchart_outline(segments, filename=filename) if include_flowchart else None
 
     return {
         "filename": filename,
@@ -3160,8 +3161,17 @@ def update_segment_in_document(
     窗口化修改保存：将用户在弹窗中修改后的方块内容精准替换回原文档对应行（1-based），
     保证其余所有文本与格式 100% 无损。
     """
-    lines = original_text.splitlines()
-    before = lines[: max(0, start_line - 1)]
-    after = lines[end_line:]
+    # Keep the original separators outside the edit, even in a mixed LF/CRLF file.
+    lines = original_text.splitlines(keepends=True)
+    start = max(0, start_line - 1)
+    endings = [line[len(line.rstrip("\r\n")):] for line in lines[start:end_line]]
     replacement = new_raw_text.splitlines()
-    return "\n".join(before + replacement + after) + ("\n" if original_text.endswith("\n") else "")
+    if replacement:
+        # New lines inherit a local separator. The final line keeps its boundary
+        # with the next block (or the absence of a trailing newline at EOF).
+        fallback = next((e for e in endings if e), "\r\n" if "\r\n" in original_text else "\n")
+        for i in range(len(replacement) - 1):
+            replacement[i] += (endings[i] if i < len(endings) else "") or fallback
+        replacement[-1] += endings[-1] if endings else ""
+    lines[start:end_line] = replacement
+    return "".join(lines)

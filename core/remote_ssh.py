@@ -834,23 +834,25 @@ def _terminate_proc(proc: Optional[subprocess.Popen], close_stdin: bool = False)
     if proc is None:
         return
     if close_stdin and proc.stdin is not None:
+        # 远端代理以 stdin EOF 为退出信号，留出一次 serve_forever 轮询和 SSH 回传时间。
         try:
             proc.stdin.close()
-        except OSError:
+            proc.wait(timeout=1.2)
+        except (OSError, subprocess.TimeoutExpired):
             pass
-    if proc.poll() is None:
+    # 隧道直接终止。即便升级为强制终止，也要 wait 回收子进程。
+    for stop in (proc.terminate, proc.kill):
+        if proc.poll() is not None:
+            break
         try:
-            proc.terminate()
+            stop()
         except OSError:
             pass
-        deadline = time.time() + 1.2
-        while proc.poll() is None and time.time() < deadline:
-            time.sleep(0.05)
-        if proc.poll() is None:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+        try:
+            proc.wait(timeout=1.2)
+            break
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     for stream in (proc.stdout, proc.stderr):
         if stream is not None:
             try:
@@ -1445,10 +1447,6 @@ class RemoteSSHManager:
                 **_subprocess_kwargs(),
             )
             assert agent_proc.stdin is not None and agent_proc.stdout is not None
-            agent_proc.stdin.write(f"TOKEN={session_token}\n")
-            agent_proc.stdin.flush()
-
-            ready_info: Optional[Dict[str, Any]] = None
             stderr_lines: List[str] = []
 
             def _drain_stderr(stream) -> None:
@@ -1460,8 +1458,10 @@ class RemoteSSHManager:
                 except Exception:
                     pass
 
+            stderr_thread = None
             if agent_proc.stderr is not None:
-                threading.Thread(target=_drain_stderr, args=(agent_proc.stderr,), daemon=True).start()
+                stderr_thread = threading.Thread(target=_drain_stderr, args=(agent_proc.stderr,), daemon=True)
+                stderr_thread.start()
 
             ready_holder: Dict[str, Any] = {}
             ready_evt = threading.Event()
@@ -1486,15 +1486,30 @@ class RemoteSSHManager:
 
             threading.Thread(target=_read_agent_stdout, args=(agent_proc.stdout,), daemon=True).start()
 
-            ready_evt.wait(timeout=AGENT_BOOT_TIMEOUT_SEC)
+            try:
+                agent_proc.stdin.write(f"TOKEN={session_token}\n")
+                agent_proc.stdin.flush()
+                notified = ready_evt.wait(timeout=AGENT_BOOT_TIMEOUT_SEC)
+            except BrokenPipeError:
+                # SSH 可能在收到令牌之前就退出，仍需读取其错误信息。
+                notified = True
             ready_info = ready_holder.get("info")
             if not ready_info or not ready_info.get("port"):
-                err_tail = "\n".join(stderr_lines).strip()
+                # stdout 的 EOF 与 stderr 最后一行由不同线程处理。仅在提前结束时短暂等待读完。
+                if notified and stderr_thread is not None:
+                    stderr_thread.join(timeout=0.3)
+                err_tail = "\n".join(stderr_lines).strip().replace(session_token, "[redacted]")
+                reason = "启动超时"
+                if notified:
+                    code = agent_proc.poll()
+                    reason = f"代理提前退出（退出码 {code}）" if code is not None else "代理就绪前通信中断"
+                    if ready_info:
+                        reason = "代理未返回监听端口"
                 raise RemoteSSHError(
                     "remote_agent_start_failed",
-                    f"远端 VibeDoc 代理未能就绪：{err_tail[:400] or '启动超时'}",
+                    f"远端 VibeDoc 代理未能就绪：{err_tail[-400:] or reason}",
                     502,
-                    {"stderr": err_tail[:1000]},
+                    {"stderr": err_tail[-1000:]},
                 )
 
             remote_port = int(ready_info["port"])

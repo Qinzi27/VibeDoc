@@ -666,17 +666,34 @@ body.is-resizing-panel .right-inspector-inner {
   -webkit-overflow-scrolling: touch;
 }
 
+.workspace-doc-bar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--border-color);
+}
+
+#btn-save-current {
+  flex-shrink: 0;
+  margin: 0 10px 0 4px;
+  white-space: nowrap;
+}
+
+.workspace-tabs-bar.hidden + #btn-save-current {
+  display: none;
+}
+
 .workspace-tabs-bar {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 2px;
   height: 33px;
   padding: 0 10px;
-  background: var(--sidebar-bg);
-  border-bottom: 1px solid var(--border-color);
   overflow-x: auto;
   overflow-y: hidden;
-  flex-shrink: 0;
   scrollbar-width: none;
 }
 

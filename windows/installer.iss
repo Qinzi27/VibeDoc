@@ -2,7 +2,7 @@
 ; Defaults to per-user installation (no UAC elevation required) with optional system-wide install prompt.
 
 #ifndef AppVersion
-  #define AppVersion "0.8.0"
+  #define AppVersion "0.9.0-preview.20"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\stage"

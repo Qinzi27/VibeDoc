@@ -1059,6 +1059,80 @@ class TestReviewHttpEndpoints(unittest.TestCase):
             handler.do_POST()
         return captured["status"], captured["body"]
 
+    def test_crossfile_scan_is_read_only_and_refuses_old_revision(self):
+        filename = "review_showcase/billing_service.py"
+        source = (self.ws / filename).read_text(encoding="utf-8")
+        status, detail = self._call("POST", "/api/review/proposals", {
+            "target_path": filename, "candidate_text": source.replace("0.15", "0.18"),
+            "run_checks_now": True,
+        })
+        self.assertEqual(status, 200)
+        pid = detail["proposal"]["proposal_id"]
+        binding = detail["revision"]["binding_digest"]
+        route = f"/api/review/impact?id={pid}"
+        self.assertEqual(self._call("GET", route)[0], 400)
+        route += f"&binding={binding}"
+        status, result = self._call("GET", route)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["binding_digest"], binding)
+        edge, = result["edges"]
+        self.assertEqual((edge["source"], edge["target"]), ("order_summary", "calculate_discount"))
+        self.assertEqual(edge["digest"], sha256_bytes((self.ws / edge["path"]).read_bytes()))
+        after = self._call("GET", f"/api/review/proposal?id={pid}")[1]
+        for field in ("history", "gate", "decisions", "revision"):
+            self.assertEqual(after[field], detail[field])
+        self.assertEqual((self.ws / filename).read_text(encoding="utf-8"), source)
+        status, _ = self._call("POST", "/api/review/proposals/revise", {
+            "proposal_id": pid, "candidate_text": source.replace("0.15", "0.20"), "recheck": True,
+        })
+        self.assertEqual(status, 200)
+        status, error = self._call("GET", route)
+        self.assertEqual((status, error["error_code"]), (409, "stale_impact"))
+
+    def test_queue_and_decision_are_bound_to_displayed_revision(self):
+        original = (self.ws / "review_showcase" / "billing_service.py").read_text(encoding="utf-8")
+        status, detail = self._call("POST", "/api/review/proposals", {
+            "target_path": "review_showcase/billing_service.py",
+            "candidate_text": original.replace("0.15", "0.18"), "run_checks_now": True,
+        })
+        self.assertEqual(status, 200)
+        pid = detail["proposal"]["proposal_id"]
+        self.assertEqual({(edge["source"], edge["target"]) for edge in detail["impact"]["edges"]},
+                         {("invoice_total", "calculate_discount"), ("calculate_discount", "is_vip")})
+
+        def item():
+            status, payload = self._call("GET", "/api/review/proposals")
+            self.assertEqual(status, 200)
+            row = payload["proposals"][0]
+            self.assertNotIn("candidate_text", row)
+            self.assertNotIn("impact", row)
+            return row["queue"]
+
+        pending = item()
+        self.assertEqual(pending["bucket"], "review")
+        self.assertEqual(pending["passed"], sum(c["status"] == "PASS" for c in detail["checks"]))
+        self.assertEqual(pending["total"], len(detail["checks"]))
+        decision = {"proposal_id": pid, "decision": "approved",
+                    "expected_binding_digest": detail["revision"]["binding_digest"]}
+        status, new = self._call("POST", "/api/review/proposals/revise", {
+            "proposal_id": pid, "candidate_text": original.replace("0.15", "0.20"), "recheck": True,
+        })
+        self.assertEqual(status, 200)
+        route = "/api/review/proposals/decision"
+        status, stale = self._call("POST", route, decision)
+        self.assertEqual((status, stale["error_code"]), (409, "stale_decision"))
+        self.assertEqual(item()["bucket"], "review")
+        decision["expected_binding_digest"] = new["revision"]["binding_digest"]
+        status, result = self._call("POST", route, decision)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["proposal"]["decisions"]), 1)
+        self.assertEqual(item()["bucket"], "ready")
+        status, _ = self._call("POST", "/api/review/proposals/apply", {
+            "proposal_id": pid, "revision": 2, "idempotency_key": "queue_applied",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(item()["bucket"], "closed")
+
     def test_http_versioned_import_matches_cli_preconditions(self):
         target = self.ws / "review_showcase" / "billing_service.py"
         original = target.read_bytes()

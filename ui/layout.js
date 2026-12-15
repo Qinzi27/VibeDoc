@@ -6,7 +6,7 @@
  * 2. 右侧统一检查器 (Right Inspector)：承接「待定事项 / 使用指南 / 主题工作室」三大功能标签，消除多层抽屉互相遮挡；
  *    支持停靠并排 (Docked) 与悬浮覆盖 (Floating) 一键切换、左缘拖拽调宽与右边缘唤出把手
  * 3. 顶栏偏好设置气泡 (Preferences Popover)：收拢编辑方式、函数释义、语言、主题与专注模式，保持顶栏始终单行清爽
- * 4. 快捷键：⌘/Ctrl+B 左侧栏、⌘/Ctrl+\ 右侧栏、⌘/Ctrl+Shift+F 专注阅读、⌘/Ctrl+1~4 主视图切换、Esc 关闭浮层
+ * 4. 快捷键：⌘/Ctrl+B 左侧栏、⌘/Ctrl+\ 右侧栏、⌘/Ctrl+Shift+F 专注阅读、⌘/Ctrl+1~6 主视图切换、Esc 关闭浮层
  */
 
 window.VibeLayout = (function () {
@@ -437,6 +437,27 @@ window.VibeLayout = (function () {
   }
 
   function initKeyboardShortcuts() {
+    // The native picker and web tabs share the same order, including ⌘/Ctrl+6.
+    const modeTabs = Array.from(document.querySelectorAll(".mode-tab[data-mode]"));
+    const projectTab = modeTabs.find(tab => tab.dataset.mode === "project");
+    const projectButton = document.getElementById("btn-project-map");
+    projectButton?.addEventListener("click", () => projectTab?.click());
+
+    function syncModeLabels() {
+      modeTabs.forEach((tab, index) => {
+        const label = window.VibeI18n.t(`tab_${tab.dataset.mode}`);
+        const key = index + 1;
+        tab.setAttribute("aria-label", label);
+        tab.setAttribute("aria-keyshortcuts", `Meta+${key} Control+${key}`);
+        tab.dataset.vibeTip = `${label} (⌘${key} / Ctrl+${key})`;
+      });
+      if (projectButton) {
+        projectButton.dataset.vibeTip = txt("查看模块依赖与函数调用", "Explore module dependencies and function calls") + " (⌘6 / Ctrl+6)";
+      }
+    }
+    syncModeLabels();
+    window.addEventListener("vibedoc:lang-changed", syncModeLabels);
+
     window.addEventListener("keydown", (e) => {
       const mod = e.metaKey || e.ctrlKey;
       const tag = document.activeElement && document.activeElement.tagName;
@@ -504,10 +525,9 @@ window.VibeLayout = (function () {
         return;
       }
 
-      // ⌘/Ctrl + 1/2/3/4/5：切换主视图
-      if (!e.shiftKey && !e.altKey && !isEditingText && ["1", "2", "3", "4", "5"].includes(e.key)) {
-        const modeMap = { "1": "blocks", "2": "flowchart", "3": "raw", "4": "review", "5": "lab" };
-        const tabBtn = document.querySelector(`.mode-tab[data-mode="${modeMap[e.key]}"]`);
+      // ⌘/Ctrl + 1–6：切换主视图
+      if (!e.shiftKey && !e.altKey && !isEditingText && /^[1-9]$/.test(e.key)) {
+        const tabBtn = modeTabs[Number(e.key) - 1];
         if (tabBtn) {
           e.preventDefault();
           tabBtn.click();

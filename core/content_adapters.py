@@ -191,8 +191,8 @@ def inspect_raw_bytes(raw_bytes: bytes) -> Dict[str, Any]:
     else:
         newline_style = "MIXED"
 
-    has_trailing_nl = text.endswith("\r\n") or text.endswith("\n")
-    normalized_text = text.replace("\r\n", "\n")
+    has_trailing_nl = text.endswith(("\r", "\n"))
+    normalized_text = text.replace("\r\n", "\n").replace("\r", "\n")
 
     return {
         "encoding_supported": True,
@@ -206,6 +206,26 @@ def inspect_raw_bytes(raw_bytes: bytes) -> Dict[str, Any]:
         "size_bytes": len(raw_bytes),
         "error": "",
     }
+
+
+def restore_mixed_newlines(original: str, edited: str) -> str:
+    """Restore per-line endings lost when a textarea converted a mixed file to LF."""
+    if "\r" in edited or "\r" not in original or "\n" not in edited:
+        return edited
+    old = re.split(r"\r\n|\r|\n", original)
+    endings = re.findall(r"\r\n|\r|\n", original)
+    new = edited.split("\n")
+    result = []
+    for _, a, b, c, d in difflib.SequenceMatcher(None, old, new).get_opcodes():
+        for pos in range(c, min(d, len(new) - 1)):
+            # Align surviving rows and use the nearest prior separator for insertions.
+            idx = max(0, min(a + pos - c, b - 1, len(endings) - 1))
+            sep = endings[idx]
+            if sep == "\n" and not new[pos] and result and result[-1].endswith("\r"):
+                # A following empty LF row must not collapse into a single CRLF.
+                sep = "\r\n"
+            result.append(new[pos] + sep)
+    return "".join(result) + new[-1]
 
 
 def encode_text_for_snapshot(
@@ -322,7 +342,7 @@ def _python_ast_top_level_map(source: str) -> Tuple[Optional[ast.Module], List[D
 
 def _analyze_python_blocks(source: str, filename: str) -> Dict[str, Any]:
     """结合 parser 分段、tokenize 真实注释与 AST 顶层符号，建立可信源码对象模型。"""
-    parsed = parse_document(source, filename=filename)
+    parsed = parse_document(source, filename=filename, include_flowchart=False)
     comment_markers, tok_err = _extract_python_comment_markers(source)
     tree, top_nodes, ast_err = _python_ast_top_level_map(source)
 
@@ -391,7 +411,7 @@ def _analyze_python_blocks(source: str, filename: str) -> Dict[str, Any]:
 
 
 def _analyze_generic_source_blocks(source: str, filename: str) -> Dict[str, Any]:
-    parsed = parse_document(source, filename=filename)
+    parsed = parse_document(source, filename=filename, include_flowchart=False)
     objects: List[Dict[str, Any]] = []
     for idx, seg in enumerate(parsed.get("segments", [])):
         is_ai = seg.get("kind") == "ai_block"
@@ -1182,6 +1202,37 @@ def run_source_checks(
 # =============================================================================
 
 
+def _json_child_path(parent: str, key: str) -> str:
+    """Keep the existing dotted paths for simple keys, quoting ambiguous keys."""
+    if not key or key != key.strip() or any(ch in key for ch in ".[]\n\r\0"):
+        return f"{parent}[{json.dumps(key, ensure_ascii=False)}]"
+    return f"{parent}.{key}"
+
+
+def _json_path_parts(path: str) -> List[str]:
+    """Read legacy a.b / $.a.b paths and quoted object keys such as $["a.b"]."""
+    path = path.strip()
+    if not path.startswith(("$.", '$["')) or '["' not in path:
+        return [part for part in path.removeprefix("$.").split(".") if part]
+
+    parts = []
+    pos = 1
+    while pos < len(path):
+        if path.startswith('["', pos):
+            key, end = json.JSONDecoder().raw_decode(path, pos + 1)
+            if not path.startswith("]", end):
+                raise ValueError(f"Invalid JSON field path: {path}")
+            parts.append(key)
+            pos = end + 1
+        else:
+            step = re.match(r"\.([^.\[]+)", path[pos:])
+            if not step:
+                raise ValueError(f"Invalid JSON field path: {path}")
+            parts.append(step.group(1))
+            pos += step.end()
+    return parts
+
+
 class _TrackedJsonObject:
     """内部包装：在 json.loads 阶段捕获每个 JSON 对象内的重复键以便报告精确嵌套路径。"""
 
@@ -1200,8 +1251,8 @@ class _TrackedJsonObject:
 def _unwrap_tracked_json(node: Any, path: str, duplicates_out: List[str]) -> Any:
     if isinstance(node, _TrackedJsonObject):
         for dk in node.duplicate_keys:
-            duplicates_out.append(f"{path}.{dk}")
-        return {k: _unwrap_tracked_json(v, f"{path}.{k}", duplicates_out) for k, v in node.data.items()}
+            duplicates_out.append(_json_child_path(path, dk))
+        return {k: _unwrap_tracked_json(v, _json_child_path(path, k), duplicates_out) for k, v in node.data.items()}
     if isinstance(node, list):
         return [_unwrap_tracked_json(v, f"{path}[{idx}]", duplicates_out) for idx, v in enumerate(node)]
     return node
@@ -1444,7 +1495,7 @@ def diff_json_objects(
     props = (schema or {}).get("properties") or {}
 
     def _meta_for(path: str) -> Dict[str, Any]:
-        top_key = path[2:].split(".", 1)[0] if path.startswith("$.") else path
+        top_key = _json_path_parts(path)[0] if path.startswith(("$.", "$[")) else path
         spec = props.get(top_key) or {}
         return {
             "unit": spec.get("unit", ""),
@@ -1468,7 +1519,7 @@ def diff_json_objects(
         if isinstance(a, dict) and isinstance(b, dict):
             all_keys = list(a.keys()) + [k for k in b.keys() if k not in a]
             for k in all_keys:
-                child_path = f"{path}.{k}"
+                child_path = _json_child_path(path, k)
                 if k not in b:
                     m = _meta_for(child_path)
                     diffs.append({
@@ -1501,7 +1552,7 @@ def diff_json_objects(
             m = _meta_for(path)
             diffs.append({
                 "path": path,
-                "key": path.rsplit(".", 1)[-1],
+                "key": _json_path_parts(path)[-1],
                 "op": "replaced",
                 "old_value": copy.deepcopy(a),
                 "new_value": copy.deepcopy(b),
@@ -1516,7 +1567,7 @@ def diff_json_objects(
 
 def apply_json_field_updates(base_text: str, field_updates: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     """
-    结构化更新 JSON 字段（支持顶层键或 `$.a.b` / `a.b` 路径），保留原缩进、键顺序与未改字段值。
+    结构化更新 JSON 字段。$.a.b / a.b 表示嵌套路径，$["a.b"] 表示字面键。
     """
     parsed = parse_json_strict(base_text)
     if not parsed["ok"] or not isinstance(parsed["data"], dict):
@@ -1524,25 +1575,15 @@ def apply_json_field_updates(base_text: str, field_updates: Dict[str, Any]) -> T
     updated = copy.deepcopy(parsed["data"])
 
     for raw_path, new_val in field_updates.items():
-        clean = str(raw_path).strip()
-        if clean.startswith("$."):
-            clean = clean[2:]
-        parts = [p for p in clean.split(".") if p]
-        if not parts:
-            continue
-        cur = updated
-        for part in parts[:-1]:
-            if part not in cur or not isinstance(cur[part], dict):
-                cur[part] = {}
-            cur = cur[part]
-        cur[parts[-1]] = copy.deepcopy(new_val)
+        _set_by_json_path(updated, str(raw_path), new_val)
 
     return serialize_json_preserving_format(updated, base_text), updated
 
 
 def _set_by_json_path(obj: Dict[str, Any], path: str, value: Any) -> None:
-    clean = path[2:] if path.startswith("$.") else path
-    parts = [p for p in clean.split(".") if p]
+    parts = _json_path_parts(path)
+    if not parts:
+        return
     cur = obj
     for part in parts[:-1]:
         if part not in cur or not isinstance(cur[part], dict):
@@ -1552,8 +1593,9 @@ def _set_by_json_path(obj: Dict[str, Any], path: str, value: Any) -> None:
 
 
 def _delete_by_json_path(obj: Dict[str, Any], path: str) -> None:
-    clean = path[2:] if path.startswith("$.") else path
-    parts = [p for p in clean.split(".") if p]
+    parts = _json_path_parts(path)
+    if not parts:
+        return
     cur = obj
     for part in parts[:-1]:
         if part not in cur or not isinstance(cur[part], dict):
@@ -1604,7 +1646,7 @@ def extract_json_change_groups(
 
     effective_allowed: Optional[Set[str]] = None
     if allowed_objects is not None and "*" not in allowed_objects:
-        effective_allowed = {p if p.startswith("$.") else f"$.{p}" for p in allowed_objects}
+        effective_allowed = {p if p.startswith(("$.", "$[")) else f"$.{p}" for p in allowed_objects}
 
     if not base_res["ok"] or not cand_res["ok"]:
         return [], {
@@ -1649,8 +1691,8 @@ def extract_json_change_groups(
     unmodified_fields: List[Dict[str, Any]] = []
     if isinstance(base_res["data"], dict):
         for k, v in base_res["data"].items():
-            p = f"$.{k}"
-            if p not in changed_paths and not any(cp.startswith(p + ".") for cp in changed_paths):
+            p = _json_child_path("$", k)
+            if p not in changed_paths and not any(cp.startswith((p + ".", p + "[")) for cp in changed_paths):
                 unmodified_fields.append({"path": p, "value": v, "type": json_value_type(v)})
 
     return groups, {

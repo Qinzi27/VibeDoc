@@ -67,7 +67,7 @@ window.VibeCollabLab = (function () {
     review: null,
     loadingReview: false,
     applying: false,
-    lastUndoSnapshot: null, // { path, rawText, afterHash }
+    lastUndoSnapshot: null, // { path, workspace, rawText, afterDigest }
     auditLog: [],
     benchmarks: null,
     loadingBenchmarks: false,
@@ -137,6 +137,12 @@ window.VibeCollabLab = (function () {
     return window.VibeDocHost ? window.VibeDocHost.getState() : null;
   }
 
+  function diskChanged(workspace) {
+    if (workspace && workspace === getHostState()?.workspaceProfile?.path) {
+      window.dispatchEvent(new CustomEvent("vibedoc:disk-changed", {detail:{workspace}}));
+    }
+  }
+
   function pushAudit(entry) {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, "0");
@@ -176,7 +182,7 @@ window.VibeCollabLab = (function () {
     } else if (!state.sandboxPath) {
       state.sandboxPath = host.currentFile;
     }
-    if (clearProposalIfFileChanged && state.packet && state.packet.filename !== host.currentFile) {
+    if (fileChanged || (clearProposalIfFileChanged && state.packet && state.packet.filename !== host.currentFile)) {
       state.candidateText = "";
       state.review = null;
       state.simNotice = "";
@@ -316,6 +322,7 @@ window.VibeCollabLab = (function () {
           path: host.currentFile,
           new_content: state.sandboxText,
           expected_content: prevRaw,
+          expected_base_digest: host.currentBaseDigest || undefined,
           expected_workspace: host.workspaceProfile && host.workspaceProfile.path,
           confirmed: true,
           mode: state.compileMode,
@@ -329,23 +336,16 @@ window.VibeCollabLab = (function () {
         state.statusBanner = {
           kind: "err",
           text:
-            out.error === "document_conflict"
+            res.status === 409 || out.error === "document_conflict"
               ? txt("磁盘原文件已被外部修改，已保留你的沙盒草稿；请核对后重试。", "Disk file changed externally; sandbox draft kept.")
               : out.error || txt("写回边界标注失败。", "Failed to apply boundary edits."),
         };
         return;
       }
-      state.lastUndoSnapshot = {
-        path: host.currentFile,
-        rawText: prevRaw,
-        afterHash: out.receipt && out.receipt.after_hash,
-      };
+      rememberAppliedDocument(host, out);
       state.sandboxText = null;
       state.sandboxConfirmed = false;
       if (out.packet) state.packet = out.packet;
-      if (window.VibeDocHost && out.parsed && typeof out.raw_text === "string") {
-        window.VibeDocHost.applyExternalDocumentUpdate(out.parsed, out.raw_text);
-      }
       pushAudit({
         kind: "merge",
         file: host.currentFile,
@@ -381,10 +381,26 @@ window.VibeCollabLab = (function () {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  // A review applies to exactly one version of a file and one candidate.
+  function reviewInput(host) {
+    return {
+      path: host.currentFile, workspace: host.workspaceProfile?.path,
+      digest: host.currentBaseDigest, candidate: state.candidateText,
+    };
+  }
+
+  function matchesReview(input, host = getHostState()) {
+    return Boolean(input && host && input.path === host.currentFile &&
+      input.workspace === host.workspaceProfile?.path && input.digest === host.currentBaseDigest &&
+      input.candidate === state.candidateText);
+  }
+
   async function runSimulation(scenario) {
     const host = getHostState();
     if (!host || !host.currentFile) return;
+    const input = reviewInput(host);
     state.loadingReview = true;
+    state.review = null;
     state.statusBanner = null;
     render();
     try {
@@ -398,13 +414,14 @@ window.VibeCollabLab = (function () {
         }),
       });
       const data = await res.json();
-      if (res.ok && data.ok) {
+      if (res.ok && data.ok && matchesReview(input)) {
         state.candidateText = data.candidate_text || "";
         state.simNotice = isEn() ? data.note_en : data.note_zh;
         await runReview(false);
       }
     } catch (_e) {
       state.statusBanner = { kind: "err", text: txt("生成模拟提案失败。", "Simulation failed.") };
+    } finally {
       state.loadingReview = false;
       render();
     }
@@ -421,6 +438,8 @@ window.VibeCollabLab = (function () {
       render();
       return;
     }
+    const input = reviewInput(host);
+    state.review = null;
     state.loadingReview = true;
     render();
     try {
@@ -435,7 +454,7 @@ window.VibeCollabLab = (function () {
         }),
       });
       const data = await res.json();
-      if (res.ok && data.ok) {
+      if (res.ok && data.ok && matchesReview(input)) {
         state.review = data;
         if (autoRestoreLocks && data.auto_restored_locks > 0) {
           state.candidateText = data.final_text;
@@ -447,6 +466,7 @@ window.VibeCollabLab = (function () {
             ),
           };
         }
+        state.review.inputSnapshot = reviewInput(host);
         pushAudit({
           kind: data.verdict === "PASS" ? "pass" : data.verdict === "WARN" ? "warn" : "block",
           file: host.currentFile,
@@ -470,7 +490,13 @@ window.VibeCollabLab = (function () {
 
   async function applyApprovedProposal() {
     const host = getHostState();
-    if (!host || !host.currentFile || !state.review || !state.review.passed || state.applying) return;
+    if (!host || !host.currentFile || !state.review?.passed || state.applying || state.loadingReview) return;
+    if (!matchesReview(state.review.inputSnapshot, host)) {
+      state.review = null;
+      state.statusBanner = { kind: "warn", text: txt("文件或候选稿已变化，请重新审查。", "The file or candidate changed. Run review again.") };
+      render();
+      return;
+    }
     const prevRaw = host.currentRawText;
     state.applying = true;
     render();
@@ -482,6 +508,7 @@ window.VibeCollabLab = (function () {
           path: host.currentFile,
           candidate_text: state.candidateText,
           expected_content: prevRaw,
+          expected_base_digest: host.currentBaseDigest || undefined,
           expected_workspace: host.workspaceProfile && host.workspaceProfile.path,
           auto_restore_locks: false,
           confirmed: true,
@@ -492,21 +519,14 @@ window.VibeCollabLab = (function () {
         state.statusBanner = {
           kind: "err",
           text:
-            out.error === "document_conflict"
+            res.status === 409 || out.error === "document_conflict"
               ? txt("原文件已发生变化，请刷新后再审查合并。", "File changed externally; refresh before merging.")
               : out.error || txt("服务端统一审查门禁拒绝写入，请检查违规项或越界改动。", "Unified review gate blocked write."),
         };
         if (out.review) state.review = out.review;
         return;
       }
-      state.lastUndoSnapshot = {
-        path: host.currentFile,
-        rawText: prevRaw,
-        afterHash: out.receipt && out.receipt.after_hash,
-      };
-      if (window.VibeDocHost) {
-        window.VibeDocHost.applyExternalDocumentUpdate(out.parsed, out.raw_text);
-      }
+      rememberAppliedDocument(host, out);
       pushAudit({
         kind: "merge",
         file: host.currentFile,
@@ -534,23 +554,46 @@ window.VibeCollabLab = (function () {
     }
   }
 
+  function rememberAppliedDocument(host, out) {
+    const active = getHostState();
+    const workspace = host.workspaceProfile?.path;
+    if (!active || active.workspaceProfile?.path !== workspace) return;
+    diskChanged(workspace);
+    state.lastUndoSnapshot = {
+      path: host.currentFile,
+      workspace,
+      rawText: host.currentRawText,
+      afterDigest: out.base_digest,
+    };
+    if (active.currentFile === host.currentFile && out.parsed && typeof out.raw_text === "string") {
+      window.VibeDocHost.applyExternalDocumentUpdate(out.parsed, out.raw_text, out.base_digest);
+    }
+  }
+
+  function canUndoLastMerge() {
+    const snap = state.lastUndoSnapshot;
+    const host = getHostState();
+    return Boolean(snap?.afterDigest && host?.currentFile === snap.path && host.workspaceProfile?.path === snap.workspace);
+  }
+
   async function undoLastMerge() {
     const snap = state.lastUndoSnapshot;
-    if (!snap) return;
+    if (!canUndoLastMerge()) return;
     try {
-      const host = window.VibeDocHost && window.VibeDocHost.getState ? window.VibeDocHost.getState() : null;
       const res = await fetch("/api/document/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           path: snap.path,
           content: snap.rawText,
-          expected_workspace: host && host.workspaceProfile && host.workspaceProfile.path,
+          expected_workspace: snap.workspace,
+          expected_base_digest: snap.afterDigest,
         }),
       });
       const out = await res.json();
       if (res.ok && out.ok) {
         state.lastUndoSnapshot = null;
+        diskChanged(snap.workspace);
         if (window.VibeDocHost) {
           await window.VibeDocHost.reloadCurrentDocument();
         }
@@ -564,6 +607,14 @@ window.VibeCollabLab = (function () {
           text: txt(`已无损撤销上次合并并恢复 ${snap.path}。`, `Reverted ${snap.path} to pre-merge snapshot.`),
         };
         await refreshCompilePacket(false);
+      } else {
+        state.statusBanner = {
+          kind: "err",
+          text: res.status === 409
+            ? txt("合并后文件有新修改，已停止撤销。请先对比磁盘版本。", "The file changed after the merge. Compare the disk version before reverting.")
+            : out.error || txt("撤销合并失败。", "Failed to undo merge."),
+        };
+        render();
       }
     } catch (_e) {
       state.statusBanner = { kind: "err", text: txt("撤销合并失败。", "Failed to undo merge.") };
@@ -729,6 +780,13 @@ window.VibeCollabLab = (function () {
     render();
   }
 
+  // Step counts stop growing at the watcher's history limit. Compare file
+  // identities and contents independently of the feed's display order.
+  function watchHashes(watch) {
+    return JSON.stringify((watch.changed_files || []).map(f=>[f.path,f.current_hash])
+      .sort(([a],[b])=>a < b ? -1 : a > b ? 1 : 0));
+  }
+
   async function pollWatchStatus(isBackgroundTick) {
     const host = getHostState();
     const targetFile = state.watchSelectedFile || (host && host.currentFile) || "";
@@ -741,7 +799,10 @@ window.VibeCollabLab = (function () {
 
       const prevSteps = (state.watch && state.watch.total_steps) || 0;
       const prevChanged = (state.watch && state.watch.changed_files_count) || 0;
+      const changed = data.active && data.session_id && data.session_id === state.watch?.session_id &&
+        data.workspace === state.watch.workspace && watchHashes(data) !== watchHashes(state.watch);
       state.watch = data;
+      if (changed) diskChanged(data.workspace);
       syncLabTabLiveIndicator();
 
       if (data.active && !state.watchPollingTimer) {
@@ -791,7 +852,7 @@ window.VibeCollabLab = (function () {
       }
 
       if (state.active) {
-        if (isBackgroundTick && data.total_steps === prevSteps && data.changed_files_count === prevChanged) {
+        if (isBackgroundTick && !changed && data.total_steps === prevSteps && data.changed_files_count === prevChanged) {
           // 无新变更时不做 DOM 重绘，保持零抖动
           return;
         }
@@ -805,26 +866,39 @@ window.VibeCollabLab = (function () {
     }
   }
 
-  async function watchRestoreLocks(relPath) {
-    if (!relPath) return;
+  function watchWriteFailed(res, out) {
+    if (res.ok && out.ok) return false;
+    state.statusBanner = {
+      kind: "err",
+      text: res.status === 409
+        ? txt("文件已再次修改。请刷新后比较差异，再决定是否恢复。", "File changed again. Refresh and compare before restoring.")
+        : out.message || out.error || txt("恢复失败。", "Restore failed."),
+    };
+    render();
+    return true;
+  }
+
+  async function watchRestoreLocks(relPath, expectedHash) {
+    if (!relPath || !expectedHash || state.watchBusy) return;
     state.watchBusy = true;
     renderWatchSlotOnly();
     try {
       const res = await fetch("/api/lab/watch/restore_locks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: relPath }),
+        body: JSON.stringify({ path: relPath, expected_current_hash: expectedHash }),
       });
       const out = await res.json();
-      if (res.ok && out.ok) {
+      if (!watchWriteFailed(res, out)) {
         state.watch = out.watch;
+        diskChanged(out.watch?.workspace);
         state.watchSelectedStep = 0;
         if (out.watch && out.watch.focus_detail) {
           state.lastSyncedFileHashes[relPath] = out.watch.focus_detail.current_hash;
         }
         const host = getHostState();
         if (window.VibeDocHost && host && host.currentFile === relPath && out.parsed) {
-          window.VibeDocHost.applyExternalDocumentUpdate(out.parsed, out.raw_text);
+          window.VibeDocHost.applyExternalDocumentUpdate(out.parsed, out.raw_text, out.base_digest);
         }
         pushAudit({
           kind: "pass",
@@ -851,26 +925,34 @@ window.VibeCollabLab = (function () {
     }
   }
 
-  async function watchRevertToStep(relPath, stepNum) {
-    if (!relPath) return;
+  async function watchRevertToStep(relPath, stepNum, expectedHash) {
+    if (!relPath || !expectedHash || state.watchBusy) return;
+    if (expectedHash === "DELETED") {
+      const message = txt(`文件 ${relPath} 已被删除，恢复到 v${stepNum}？`, `Restore deleted file ${relPath} at v${stepNum}?`);
+      const ok = window.VibeDialog
+        ? await window.VibeDialog.confirm({ message, confirmLabel: txt("恢复文件", "Restore File") })
+        : window.confirm(message);
+      if (!ok) return;
+    }
     state.watchBusy = true;
     renderWatchSlotOnly();
     try {
       const res = await fetch("/api/lab/watch/revert", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: relPath, step_num: stepNum }),
+        body: JSON.stringify({ path: relPath, step_num: stepNum, expected_current_hash: expectedHash }),
       });
       const out = await res.json();
-      if (res.ok && out.ok) {
+      if (!watchWriteFailed(res, out)) {
         state.watch = out.watch;
+        diskChanged(out.watch?.workspace);
         state.watchSelectedStep = 0;
         if (out.watch && out.watch.focus_detail) {
           state.lastSyncedFileHashes[relPath] = out.watch.focus_detail.current_hash;
         }
         const host = getHostState();
         if (window.VibeDocHost && host && host.currentFile === relPath && out.parsed) {
-          window.VibeDocHost.applyExternalDocumentUpdate(out.parsed, out.raw_text);
+          window.VibeDocHost.applyExternalDocumentUpdate(out.parsed, out.raw_text, out.base_digest);
         }
         const label = stepNum <= 0 ? txt("基线 v0", "baseline v0") : `v${stepNum}`;
         pushAudit({
@@ -1025,7 +1107,7 @@ window.VibeCollabLab = (function () {
         bodyViewHtml = `
           <div class="lab-step-detail-meta">
             <span>${txt(`正在回放第 ${activeStepObj.step_num} 步编辑 (${activeStepObj.time_str})`, `Replaying Step v${activeStepObj.step_num} (${activeStepObj.time_str})`)}</span>
-            <button class="btn btn-xs" data-watch-revert="${esc(detail.path)}" data-revert-step="${activeStepObj.step_num}">${txt(`↩️ 回退文件到 v${activeStepObj.step_num}`, `↩️ Revert to v${activeStepObj.step_num}`)}</button>
+            <button class="btn btn-xs" data-watch-revert="${esc(detail.path)}" data-watch-hash="${esc(detail.current_hash)}" data-revert-step="${activeStepObj.step_num}" ${activeStepObj.content_hash === "DELETED" || state.watchBusy ? "disabled" : ""}>${txt(`↩️ 回退文件到 v${activeStepObj.step_num}`, `↩️ Revert to v${activeStepObj.step_num}`)}</button>
           </div>
           ${tbHtml ? `<div class="lab-gate-chips">${tbHtml}</div>` : ""}
           <div class="lab-diff-box">
@@ -1048,8 +1130,8 @@ window.VibeCollabLab = (function () {
               <span class="lab-hash-cmp">#${esc(detail.baseline_hash)} → #${esc(detail.current_hash)}</span>
             </div>
             <div class="lab-sim-group">
-              <button class="btn btn-xs ${canRestoreLocks ? "lab-btn-highlight" : ""}" data-watch-restore="${esc(detail.path)}" ${canRestoreLocks && !state.watchBusy ? "" : "disabled"}>${txt("🔧 仅还原被改 LOCK", "🔧 Restore LOCK Only")}</button>
-              <button class="btn btn-xs" data-watch-revert="${esc(detail.path)}" data-revert-step="0" ${detail.has_changes && !state.watchBusy ? "" : "disabled"}>${txt("↩️ 整文件回退基线 v0", "↩️ Revert to Baseline v0")}</button>
+              <button class="btn btn-xs ${canRestoreLocks ? "lab-btn-highlight" : ""}" data-watch-restore="${esc(detail.path)}" data-watch-hash="${esc(detail.current_hash)}" ${canRestoreLocks && !detail.deleted && !state.watchBusy ? "" : "disabled"}>${txt("🔧 仅还原被改 LOCK", "🔧 Restore LOCK Only")}</button>
+              <button class="btn btn-xs" data-watch-revert="${esc(detail.path)}" data-watch-hash="${esc(detail.current_hash)}" data-revert-step="0" ${detail.existed_at_baseline && detail.has_changes && !state.watchBusy ? "" : "disabled"}>${txt("↩️ 整文件回退基线 v0", "↩️ Revert to Baseline v0")}</button>
               <button class="btn btn-xs btn-primary" data-watch-rebaseline="${esc(detail.path)}" ${detail.has_changes && !state.watchBusy ? "" : "disabled"}>${txt("✅ 认可并设为新基线", "✅ Accept as New Baseline")}</button>
             </div>
           </div>
@@ -1192,14 +1274,14 @@ window.VibeCollabLab = (function () {
     });
 
     container.querySelectorAll("[data-watch-restore]").forEach((btn) => {
-      btn.addEventListener("click", () => watchRestoreLocks(btn.getAttribute("data-watch-restore")));
+      btn.addEventListener("click", () => watchRestoreLocks(btn.dataset.watchRestore, btn.dataset.watchHash));
     });
 
     container.querySelectorAll("[data-watch-revert]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const f = btn.getAttribute("data-watch-revert");
         const stNum = Number(btn.getAttribute("data-revert-step") || "0");
-        watchRevertToStep(f, stNum);
+        watchRevertToStep(f, stNum, btn.dataset.watchHash);
       });
     });
 
@@ -2009,8 +2091,9 @@ window.VibeCollabLab = (function () {
   function renderProposalSection() {
     const rev = state.review;
     const canRestore = Boolean(rev && !rev.lock_preserved && rev.lock_details && rev.lock_details.length > 0);
-    const canApply = Boolean(rev && rev.passed && rev.diff_stats && rev.diff_stats.has_changes && !state.applying);
-    const canUndo = Boolean(state.lastUndoSnapshot);
+    const canApply = Boolean(rev?.passed && rev.diff_stats?.has_changes && !state.applying &&
+      !state.loadingReview && matchesReview(rev.inputSnapshot));
+    const canUndo = canUndoLastMerge();
 
     return `
       <section class="lab-card" id="lab-sec-review">
@@ -3329,6 +3412,10 @@ window.VibeCollabLab = (function () {
     if (candTa) {
       candTa.addEventListener("input", () => {
         state.candidateText = candTa.value;
+        if (state.review) {
+          state.review = null;
+          render();
+        }
       });
     }
 
@@ -3393,6 +3480,12 @@ window.VibeCollabLab = (function () {
       if (state.active) render();
     });
     window.addEventListener("vibedoc:workspace-changed", () => {
+      state.lastUndoSnapshot = null;
+      state.review = null;
+      state.candidateText = "";
+      state.sandboxPath = "";
+      state.sandboxText = null;
+      state.sandboxConfirmed = false;
       state.multiFiles = [];
       state.multiBundle = null;
       if (state.active) render();
