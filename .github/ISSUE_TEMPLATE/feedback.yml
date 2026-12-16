@@ -1,0 +1,28 @@
+name: "试用反馈 · First impressions"
+description: "哪一步最有帮助，或让你停了下来？ What helped or got in your way?"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        试试[网页演示](https://qinzi27.github.io/VibeDoc/)或桌面预览版的「变更审查 → 预检示例」。一句话就够了，不需要懂代码。
+
+        Try the [web demo](https://qinzi27.github.io/VibeDoc/) or **Review → Preflight demo** in the desktop preview. A sentence is enough. No coding experience needed.
+
+        反馈公开可见，请省略私人信息和项目源码。 Issues are public. Leave out personal details and private code.
+  - type: textarea
+    id: experience
+    attributes:
+      label: "哪一步最有帮助，或让你困惑？ · What helped or felt confusing?"
+      description: "可以写下你点了哪里、当时期待看到什么。 You can tell us what you clicked and what you expected to see."
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: "在哪里试用的？ · Where did you try it?"
+      options:
+        - "网页演示 · Web demo"
+        - "macOS"
+        - "Windows"
+        - "从源码运行 · Source checkout"
+        - "其他 · Other"

@@ -1,0 +1,21 @@
+name: "改进建议 · Suggest an improvement"
+description: "想让哪件事更容易？ What would you like to make easier?"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        界面、文档、翻译和功能建议都欢迎。反馈会公开，请用虚构例子代替私人资料。
+
+        Suggestions about the interface, docs, translations and features are welcome. Issues are public. Use fictional examples in place of private details.
+  - type: textarea
+    id: goal
+    attributes:
+      label: "你想完成什么，卡在哪里？ · What are you trying to do? What gets in the way?"
+      description: "描述一次具体的使用场景就行。 A single example from your workflow is enough."
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: "怎样会更顺手？ · What would work better?"
+      description: "可以描述理想的结果，或你目前的替代办法。 Share the result you want or a workaround you use today."

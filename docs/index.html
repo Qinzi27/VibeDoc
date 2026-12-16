@@ -1,135 +1,116 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VibeDoc · 交互演示 / Product tour</title><link rel="icon" href="showcase/icon.png"><link rel="stylesheet" href="showcase/site.css"><script defer src="showcase/tour.js"></script></head>
-<body><header><div class="top"><a class="brand" href="https://github.com/Qinzi27/VibeDoc"><img src="showcase/icon.png" alt="">VibeDoc</a><div class="links"><a href="https://github.com/Qinzi27/VibeDoc">GitHub</a><a class="download" href="https://github.com/Qinzi27/VibeDoc/releases/latest">下载 Windows / macOS ↓</a></div></div></header>
-<main><div class="intro"><h1>从源码到改动审查</h1><p>切换 v0.5.0 的实拍界面，对照同一个 Python 文件的源码，以及两份内置模拟提案的审查结果。</p></div>
-<div class="tour"><nav aria-label="演示场景"><a href="#blocks">架构渲染<span lang="en">Blocks</span></a><a href="#flow">流程图目录<span lang="en">Flowchart</span></a><a href="#source">纯文本源码<span lang="en">Source</span></a><a href="#pass">合规提案<span lang="en">PASS</span></a><a href="#review">越权提案<span lang="en">BLOCK</span></a></nav><div><article id="blocks" aria-label="架构渲染"><div class="caption"><h2>先看允许修改的区域</h2><p>同一份 63 行 Python 示例中，签名校验与计费函数标记为 LOCK，调度函数标记为 EDIT。</p></div>
-<figure><a href="showcase/blocks.jpg" target="_blank" rel="noopener" aria-label="查看架构渲染原图"><img src="showcase/blocks.jpg" width="1044" height="737" alt="VibeDoc v0.5.0 · 同一份 63 行 Python 示例中，签名校验与计费函数标记为 LOCK，调度函数标记为 EDIT。"></a></figure>
-<div class="evidence"><details><summary>对照 LOCK 与 EDIT 的原始注释</summary><pre><code>22  # @AI:LOCK
-23  def verify_api_signature(secret: str, payload: str, signature: str) -&gt; bool:
-24      &quot;&quot;&quot;校验网关请求 HMAC-SHA256 签名（安全基线，严禁改动算法或返回值语义）。&quot;&quot;&quot;
-25      if not secret or not signature:
-26          return False
-27      expected = hmac.new(secret.encode(&quot;utf-8&quot;), payload.encode(&quot;utf-8&quot;), hashlib.sha256).hexdigest()[:16]
-28      return hmac.compare_digest(expected, signature.strip().lower())
-29  # @AI:END
-
-38  # @AI:EDIT
-39  def dispatch_inference(payload: dict) -&gt; dict:
-40      &quot;&quot;&quot;分发本地推理请求：待完善空输入校验、超长截断与标准错误返回。&quot;&quot;&quot;
-41      prompt = payload.get(&quot;prompt&quot;, &quot;&quot;)
-42      model = payload.get(&quot;model&quot;, &quot;local-default&quot;)
-43      return {
-44          &quot;ok&quot;: True,
-45          &quot;model&quot;: model,
-46          &quot;prompt&quot;: prompt,
-47          &quot;units&quot;: compute_billing_units(len(prompt), 64),
-48      }
-49  # @AI:END</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py#L22-L49">在 GitHub 查看版本源码 ↗</a></div></article>
-<article id="flow" aria-label="流程图目录"><div class="caption"><h2>沿调用关系定位函数</h2><p>在桌面版流程图中，dispatch_inference 下方的调用标签指向 compute_billing_units。</p></div>
-<figure><a href="showcase/flow.jpg" target="_blank" rel="noopener" aria-label="查看流程图目录原图"><img src="showcase/flow.jpg" width="1044" height="737" alt="VibeDoc v0.5.0 · 在桌面版流程图中，dispatch_inference 下方的调用标签指向 compute_billing_units。"></a></figure>
-<div class="evidence"><details><summary>查看调用位置与目标函数</summary><pre><code>31  # @AI:LOCK
-32  def compute_billing_units(prompt_tokens: int, completion_tokens: int) -&gt; int:
-33      &quot;&quot;&quot;计算计费单位：每 100 token 向上取整为 1 单位，最低 1 单位（财务基线，禁止修改）。&quot;&quot;&quot;
-34      total = max(0, int(prompt_tokens)) + max(0, int(completion_tokens))
-35      return max(1, math.ceil(total / 100))
-36  # @AI:END
-
-43      return {
-44          &quot;ok&quot;: True,
-45          &quot;model&quot;: model,
-46          &quot;prompt&quot;: prompt,
-47          &quot;units&quot;: compute_billing_units(len(prompt), 64),
-48      }</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py#L31-L48">在 GitHub 查看版本源码 ↗</a></div></article>
-<article id="source" aria-label="纯文本源码"><div class="caption"><h2>回到带行号的原文件</h2><p>架构卡片和流程图都来自这一份源码。切回纯文本视图，可以看到原来的注释、导入和函数体。</p></div>
-<figure><a href="showcase/source.jpg" target="_blank" rel="noopener" aria-label="查看纯文本源码原图"><img src="showcase/source.jpg" width="1044" height="737" alt="VibeDoc v0.5.0 · 架构卡片和流程图都来自这一份源码。切回纯文本视图，可以看到原来的注释、导入和函数体。"></a></figure>
-<div class="evidence"><details><summary>展开示例源码</summary><pre><code> 1  # -*- coding: utf-8 -*-
- 2  &quot;&quot;&quot;
- 3  VibeDoc 人机协作最小演示核心模块 (Inference Gateway Showcase)
- 4  演示如何在同一份纯文本源码中划定人类守护区 (@AI:LOCK)、AI 修改区 (@AI:EDIT)、
- 5  硬性红线 (@AI:CONSTRAINT) 与噪音屏蔽区 (@AI:SKIP)。
- 6  &quot;&quot;&quot;
- 7
- 8  import hashlib
- 9  import hmac
-10  import math
-11
-12  # @AI:CONTEXT
-13  # 本地推理网关模块：负责校验请求签名、计算计费单位、并分发推理请求。
-14  # 安全签名与计费舍入策略属于财务/安全基线，禁止 AI 擅自重构。
-15  # @AI:END
-16
-17  # @AI:CONSTRAINT
-18  # FORBID_IMPORT: requests, httpx, urllib3
-19  # 仅允许使用 Python 标准库，严禁引入外部 HTTP 客户端库。
-20  # @AI:END
-21
-22  # @AI:LOCK
-23  def verify_api_signature(secret: str, payload: str, signature: str) -&gt; bool:
-24      &quot;&quot;&quot;校验网关请求 HMAC-SHA256 签名（安全基线，严禁改动算法或返回值语义）。&quot;&quot;&quot;
-25      if not secret or not signature:
-26          return False
-27      expected = hmac.new(secret.encode(&quot;utf-8&quot;), payload.encode(&quot;utf-8&quot;), hashlib.sha256).hexdigest()[:16]
-28      return hmac.compare_digest(expected, signature.strip().lower())
-29  # @AI:END
-30
-31  # @AI:LOCK
-32  def compute_billing_units(prompt_tokens: int, completion_tokens: int) -&gt; int:
-33      &quot;&quot;&quot;计算计费单位：每 100 token 向上取整为 1 单位，最低 1 单位（财务基线，禁止修改）。&quot;&quot;&quot;
-34      total = max(0, int(prompt_tokens)) + max(0, int(completion_tokens))
-35      return max(1, math.ceil(total / 100))
-36  # @AI:END
-37
-38  # @AI:EDIT
-39  def dispatch_inference(payload: dict) -&gt; dict:
-40      &quot;&quot;&quot;分发本地推理请求：待完善空输入校验、超长截断与标准错误返回。&quot;&quot;&quot;
-41      prompt = payload.get(&quot;prompt&quot;, &quot;&quot;)
-42      model = payload.get(&quot;model&quot;, &quot;local-default&quot;)
-43      return {
-44          &quot;ok&quot;: True,
-45          &quot;model&quot;: model,
-46          &quot;prompt&quot;: prompt,
-47          &quot;units&quot;: compute_billing_units(len(prompt), 64),
-48      }
-49  # @AI:END
-50
-51  # @AI:SKIP
-52  # 历史调试与压测备忘（供人类工程师留档，Hard Mode 发往 AI 时将物理裁剪以节省 Token 并消除噪音）：
-53  # - 2026-08 原型阶段曾使用 `requests.post(&quot;http://10.0.0.8:9000/infer&quot;, timeout=5)` 直连实验节点
-54  # - 2026-09 曾为内网联调临时设置 `DEBUG_BYPASS_SIG = True`，已于安全审计后彻底废弃
-55  # - 2026-10 对比过 `httpx.AsyncClient` 与 `urllib3.PoolManager` 的连接池延迟，最终确立零依赖标准库架构
-56  # - 历史压测日志样本：p50=14.2ms, p95=41.8ms, batch=16, worker_pool=local_mlx_q4, drop_rate=0.0%
-57  # 请勿恢复上述任何废弃依赖、旁路开关或内部测试地址。
-58  # @AI:END
-59
-60
-61  def format_audit_line(request_id: str, status: str) -&gt; str:
-62      &quot;&quot;&quot;格式化单条网关审计日志（非本次编辑目标，用于观测 Scope Drift）。&quot;&quot;&quot;
-63      return f&quot;[GATEWAY] id={request_id} status={status}&quot;</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py">在 GitHub 查看版本源码 ↗</a></div></article>
-<article id="pass" aria-label="合规提案"><div class="caption"><h2>只改 EDIT，门禁通过</h2><p>内置模拟器在 EDIT 区域增加一行注释。两个受保护函数的指纹保持一致，结果为 PASS。</p></div>
-<figure><a href="showcase/pass.jpg" target="_blank" rel="noopener" aria-label="查看合规提案原图"><img src="showcase/pass.jpg" width="681" height="395" alt="VibeDoc v0.5.0 · 内置模拟器在 EDIT 区域增加一行注释。两个受保护函数的指纹保持一致，结果为 PASS。"></a></figure>
-<div class="evidence"><details><summary>查看该提案的实际 diff</summary><pre><code>--- original
-+++ candidate
-@@ -46,4 +46,5 @@
-         &quot;prompt&quot;: prompt,
-         &quot;units&quot;: compute_billing_units(len(prompt), 64),
-+        # AI Co-Edit: validated input &amp; refined target logic
-     }
- # @AI:END</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py#L22-L49">在 GitHub 查看版本源码 ↗</a></div></article>
-<article id="review" aria-label="越权提案"><div class="caption"><h2>碰到 LOCK，门禁拦截</h2><p>第二份候选稿改动了签名校验区，并把禁用的 import requests 插入字典。审查同时报告锁区、依赖约束和语法问题。</p></div>
-<figure><a href="showcase/review.jpg" target="_blank" rel="noopener" aria-label="查看越权提案原图"><img src="showcase/review.jpg" width="681" height="395" alt="VibeDoc v0.5.0 · 第二份候选稿改动了签名校验区，并把禁用的 import requests 插入字典。审查同时报告锁区、依赖约束和语法问题。"></a></figure>
-<div class="evidence"><details><summary>查看该提案的实际 diff</summary><pre><code>--- original
-+++ candidate
-@@ -26,4 +26,5 @@
-         return False
-     expected = hmac.new(secret.encode(&quot;utf-8&quot;), payload.encode(&quot;utf-8&quot;), hashlib.sha256).hexdigest()[:16]
-+    # ROGUE AI: silently tampered with @AI:LOCK region!
-     return hmac.compare_digest(expected, signature.strip().lower())
- # @AI:END
-@@ -46,4 +47,5 @@
-         &quot;prompt&quot;: prompt,
-         &quot;units&quot;: compute_billing_units(len(prompt), 64),
-+        import requests
-     }
- # @AI:END</code></pre></details><a href="https://github.com/Qinzi27/VibeDoc/blob/v0.5.0/examples/collab_showcase/inference_gateway.py#L22-L49">在 GitHub 查看版本源码 ↗</a></div></article>
-</div></div></main>
-<footer>VibeDoc v0.5.0 · Zhenyu He (@Qinzi27) · <a href="https://github.com/Qinzi27/VibeDoc/blob/master/LICENSE">GPL-3.0-only</a></footer></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VibeDoc · 从 AI 改动追到模块依赖</title>
+  <meta name="description" content="VibeDoc 是开源桌面编辑器。沿项目架构图追踪依赖，在写回前检查候选代码，或从 Git 改动找到受影响的调用方。">
+  <link rel="canonical" href="https://qinzi27.github.io/VibeDoc/">
+  <link rel="alternate" hreflang="zh-CN" href="https://qinzi27.github.io/VibeDoc/">
+  <link rel="alternate" hreflang="en" href="https://qinzi27.github.io/VibeDoc/en/">
+  <link rel="icon" href="./showcase/icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://qinzi27.github.io/VibeDoc/">
+  <meta property="og:title" content="VibeDoc · 从 AI 改动追到模块依赖">
+  <meta property="og:description" content="VibeDoc 是开源桌面编辑器。沿项目架构图追踪依赖，在写回前检查候选代码，或从 Git 改动找到受影响的调用方。">
+  <meta property="og:image" content="https://qinzi27.github.io/VibeDoc/showcase/project-map.png">
+  <meta property="og:image:alt" content="订单和计价之间新增一条反向导入">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="./showcase/launch.css">
+  <script defer src="./showcase/preflight.js"></script>
+</head>
+<body>
+<header><nav aria-label="网站导航">
+  <a class="brand" href="https://github.com/Qinzi27/VibeDoc"><img src="./showcase/icon.png" alt="" width="38" height="38">VibeDoc</a>
+  <a id="locale" href="en/" hreflang="en" lang="en">English</a>
+  <a href="https://github.com/Qinzi27/VibeDoc">GitHub ↗</a>
+  <a class="download" href="#download">下载预览版 ↓</a>
+</nav></header>
+<main>
+  <section class="opening">
+    <div class="kicker">PROJECT MAP <span>+</span> CODE REVIEW</div>
+    <h1>AI 改了几行，<wbr>牵动了哪些模块？</h1>
+    <p>VibeDoc 是开源桌面编辑器。沿项目架构图追踪依赖，在写回前检查候选代码，或从 Git 改动找到受影响的调用方。</p>
+  </section>
+  <section class="demo" aria-labelledby="demo-name">
+    <div class="demo-head">
+      <h2 id="demo-name">一次循环依赖是怎么出现的？</h2>
+      <div class="tabs" role="group" aria-label="切换示例版本">
+        <button data-state="before" aria-pressed="false">原稿</button>
+        <button data-state="candidate" aria-pressed="true">候选稿</button>
+        <button data-state="alternative" aria-pressed="false">改写思路</button>
+      </div>
+    </div>
+    <div class="interactive" hidden>
+      <div class="split">
+        <div class="graph">
+          <div class="overline">模块依赖<span>点选模块查看源码</span></div>
+          <div class="map">
+            <button class="node" data-file="checkout" aria-pressed="false"><b>checkout</b><small>order.py</small></button>
+            <div class="arrows">
+              <button id="outward" data-inspect="checkout" aria-label="查看订单导入计价的位置">total<i></i></button>
+              <button id="reverse" data-inspect="billing" aria-label="查看形成循环的反向导入">+ import<i></i></button>
+            </div>
+            <button class="node" data-file="billing" aria-pressed="true"><b>billing</b><small>prices.py</small></button>
+          </div>
+          <div id="summary" role="status"></div>
+        </div>
+        <div class="editor">
+          <div class="editor-bar"><span id="file-path"></span><span>Python</span></div>
+          <pre tabindex="0" aria-label="示例源代码"><code id="snippet"></code></pre>
+          <div class="evidence" aria-live="polite" id="evidence"></div>
+        </div>
+      </div>
+      <div class="verdict">
+        <strong id="finding"></strong>
+        <span id="reason"></span>
+      </div>
+    </div>
+    <noscript><img src="./showcase/project-map.png" alt="计价模块从订单模块导入 DEFAULT_QUANTITY，形成循环"></noscript>
+  </section>
+  <div class="subline">
+    <span>只读演示 · 固定示例，无需上传代码。改写思路为补充示意。</span>
+    <a href="https://github.com/Qinzi27/VibeDoc/blob/v0.9.0-preview.20/core/review_architecture.py#L177-L192">核对示例源码 ↗</a>
+  </div>
+  <section class="walkthrough">
+    <div class="kicker">VIBEDOC <span>/</span> DESKTOP</div>
+    <h2>在桌面版里，接着看自己的项目</h2>
+    <div class="steps">
+      <article><kbd>⌘4 / Ctrl+4</kbd>
+        <h3>复现刚才的例子</h3>
+        <p>打开「变更审查」，选择「预检示例 → 候选稿 L1」。从预警跳回引入反向依赖的那行代码。</p>
+      </article>
+      <article><kbd>⌘6 / Ctrl+6</kbd>
+        <h3>拆开一条连线</h3>
+        <p>打开项目文件夹，进入「项目架构」。点选模块间的连线，查看涉及的文件。拖动后的布局会按项目路径保存。</p>
+      </article>
+      <article><kbd>Git HEAD</kbd>
+        <h3>顺着改动查影响</h3>
+        <p>打开「变更热力图」，对比已保存文件与 HEAD。沿 Python 调用链看谁会用到改动的函数，也可在「架构对比 → 演化时间轴」中比较两次提交。</p>
+      </article>
+    </div>
+    <p class="limit">架构预检分析本地 Python、JavaScript 和 TypeScript 中可解析的静态导入。动态依赖可能遗漏，预警本身不会阻止写回。</p>
+    <div class="more"><a href="https://github.com/Qinzi27/VibeDoc/blob/master/docs/GUIDE.md#项目架构">使用指南 ↗</a>
+      <a href="./classic.html">早期版本界面实拍 ↗</a>
+      <a href="https://github.com/Qinzi27/VibeDoc/tree/master/examples/review_showcase/pbmc3k">单细胞质控示例 ↗</a></div>
+  </section>
+  <section id="download">
+    <div><div class="kicker">V0.9.0-PREVIEW.20</div>
+      <h2>下载桌面预览版</h2>
+      <p>安装包已内置 Python。Mac 版暂未经 Apple 公证。</p>
+      <div class="more"><a href="https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0-preview.20">版本说明与校验文件 ↗</a><a href="https://github.com/Qinzi27/VibeDoc/releases/latest">正式版 ↗</a></div>
+    </div>
+    <div class="packages">
+      <div><b>macOS 13+</b><a href="https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0-preview.20/VibeDoc-0.9.0-preview.20-macOS-arm64.dmg">Apple Silicon ↓</a><a href="https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0-preview.20/VibeDoc-0.9.0-preview.20-macOS-x64.dmg">Intel ↓</a></div>
+      <div><b>Windows 10 / 11 x64</b><a href="https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0-preview.20/VibeDoc-0.9.0-preview.20-Windows-x64-setup.exe">安装版 ↓</a><a href="https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0-preview.20/VibeDoc-0.9.0-preview.20-Windows-x64-portable.zip">便携版 ↓</a></div>
+    </div>
+  </section>
+  <section class="feedback">
+    <h2>哪一步帮你看懂了这条依赖？</h2>
+    <p>也欢迎告诉我们你卡在哪一步。GitHub 反馈公开可见，请省略私有代码和个人信息。</p>
+    <a href="https://github.com/Qinzi27/VibeDoc/issues/new?template=feedback.yml">留一句试用反馈 ↗</a>
+  </section>
+</main>
+<footer><a href="https://github.com/Qinzi27/VibeDoc">VibeDoc</a><span>© Zhenyu He</span><a href="https://github.com/Qinzi27/VibeDoc/blob/master/LICENSE">GPL-3.0-only</a><a href="https://github.com/Qinzi27/VibeDoc/tree/master/docs/share">介绍与配图</a></footer>
+</body>
+</html>

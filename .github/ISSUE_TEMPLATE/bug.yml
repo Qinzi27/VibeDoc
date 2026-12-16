@@ -1,0 +1,31 @@
+name: "报告问题 · Bug report"
+description: "帮我们复现一次出错的操作。 Help us reproduce something that went wrong."
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这是公开页面。尽量用内置示例复现，不要粘贴密钥、个人路径、私有代码或未经检查的日志。
+
+        This issue will be public. Use the built-in examples if possible. Omit secrets, personal paths, private code and unreviewed logs.
+  - type: textarea
+    id: steps
+    attributes:
+      label: "如何复现？ · What steps led to the problem?"
+      placeholder: |
+        1. 打开变更审查 → 预检示例 / Open Review → Preflight demo
+        2. 点击候选稿 L1 / Select Candidate L1
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "实际发生了什么？你期待什么？ · What happened and what did you expect?"
+      description: "如有错误提示，可摘录已脱敏的关键一句。 A short, redacted error message can help."
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: "平台和版本 · Platform and version"
+      description: "如知道，请写下系统、版本号或浏览器。 Include the OS, app version or browser if known."
+      placeholder: "Windows 11 · v0.9.0-preview.20 / Web demo · Firefox"
