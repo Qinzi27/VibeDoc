@@ -28,4 +28,4 @@ body:
     attributes:
       label: "平台和版本 · Platform and version"
       description: "如知道，请写下系统、版本号或浏览器。 Include the OS, app version or browser if known."
-      placeholder: "Windows 11 · v0.9.0-preview.20 / Web demo · Firefox"
+      placeholder: "Windows 11 · v0.9.0 / Web demo · Firefox"

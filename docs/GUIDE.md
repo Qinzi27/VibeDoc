@@ -1,8 +1,8 @@
 # VibeDoc 使用指南
 
-[中文首页](../README.md) · [English](../README.en.md) · [免安装交互演示](https://qinzi27.github.io/VibeDoc/) · [版本说明](releases/0.9.0-preview.20.md)
+[中文首页](../README.md) · [English](../README.en.md) · [免安装交互演示](https://qinzi27.github.io/VibeDoc/) · [版本说明](releases/0.9.0.md)
 
-桌面操作以 **v0.9.0-preview.20** 为准。标有「当前源码」的功能请从仓库运行。旧版界面单独收在文末。
+桌面操作以 **v0.9.0** 为准。CLI 与 MCP 的命令示例从源码目录运行。旧版界面单独收在文末。
 
 [快速启动](#快速启动) · [内容导航与表格](#内容导航与表格) · [Contents and tables](#contents-and-tables) · [Git 工具](#git-工具) · [Git tools](#git-tools) · [项目架构](#项目架构) · [Project Map in English](#project-map) · [CLI 与 MCP](#cli-与-mcp) · [变更审查](#变更审查) · [标签协议](#标签协议) · [源码与扩展](#源码目录与扩展) · [经典演示](#经典演示)
 
@@ -12,7 +12,7 @@ Read annotated source as blocks, follow function calls, and review proposed edit
 
 [下载 Windows / macOS 正式版 · Desktop downloads](https://github.com/Qinzi27/VibeDoc/releases/latest) · [查看 v0.5.0 交互演示 · Product tour](https://qinzi27.github.io/VibeDoc/classic.html)
 
-[试用 v0.9.0-preview.20 · Download preview](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0-preview.20) · [项目架构与变更预检 · What's new](releases/0.9.0-preview.20.md)
+[下载 v0.9.0 · Desktop release](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0) · [版本更新 · What's new](releases/0.9.0.md)
 
 **先试试变更审查**　桌面版支持候选代码测试、Remote-SSH 和网页实时预览。在默认示例项目按 `⌘4` / `Ctrl+4`，选择「新建提案 → 公开数据与内置示例 → PBMC3K → 审查 QC 阈值」，查看两项阈值调整让哪些细胞改变了去留。
 
@@ -26,13 +26,17 @@ VibeDoc 可直接打开 `.txt`、`.md` 和源文件。分块与语法高亮覆�
 
 **macOS 13+**　Apple Silicon（M 系列）选择 `macOS-arm64.dmg`，Intel Mac 选择 `macOS-x64.dmg`。打开磁盘映像，把 VibeDoc 拖到「应用程序」。两个版本均内置 Python，采用 ad-hoc 签名，未经 Apple 公证。
 
-**Windows 10 / 11 x64**　v0.8.0 正式版和 v0.9.0-preview.20 都使用 WinForms 和 WebView2。选择 `Windows-x64-setup.exe` 安装，或将 `Windows-x64-portable.zip` 完整解压后双击 `VibeDoc.exe`。两种方式均内置 Python。[WinUI 3 预览版](https://github.com/Qinzi27/VibeDoc/releases/tag/windows-winui3-0.7.0-preview.1)基于 v0.7.0，单独发布。
+**Windows 10 / 11 x64**　v0.9.0 使用 WinForms 和 WebView2。选择 `Windows-x64-setup.exe` 安装，或将 `Windows-x64-portable.zip` 完整解压后双击 `VibeDoc.exe`。两种方式均内置 Python。[WinUI 3 预览版](https://github.com/Qinzi27/VibeDoc/releases/tag/windows-winui3-0.7.0-preview.1)基于 v0.7.0，单独发布。
 
 **English**　For macOS 13+, choose the DMG for your processor. For Windows 10/11 x64, choose the WinForms/WebView2 installer or portable ZIP. The WinUI 3 preview is a separate v0.7.0 build. All desktop packages include Python.
 
+**桌面确认 · Desktop confirmations**　写入 Git 前，先在面板中确认操作。macOS SwiftUI 版还会要求原生确认。若沿用旧的 macOS 开发启动器，在源码根目录运行 `bash packaging/build_macos.sh --mode dev-launcher --shell swiftui` 后重开应用。
+
+Confirm Git writes in the panel. The macOS SwiftUI app also requests native confirmation. If reusing an older macOS development launcher, rebuild it from the source root with the command above and reopen the app.
+
 ### 从源码运行
 
-在仓库根目录运行。推荐使用与持续集成一致的 Python 3.12。基础编辑器使用 Python 标准库，查看 Git 历史需另装 Git。
+在仓库根目录运行。推荐使用与持续集成一致的 Python 3.12。基础编辑器使用 Python 标准库，使用 Git 工具需另装 Git。
 
 ```bash
 # 启动本地编辑器 / Start the local editor.
@@ -45,7 +49,7 @@ python3 app.py
 
 ## 内容导航与表格
 
-**当前源码**　从仓库运行 `python3 app.py`，在默认示例项目中按 `⌘K` / `Ctrl+K` 搜索 `content_tour`，打开[耗时对比报告](../examples/content_tour/README.md)。以下操作使用模拟数据。已发布的 preview.20 安装包不包含本轮新增功能。
+在默认示例项目中按 `⌘K` / `Ctrl+K` 搜索 `content_tour`，打开[耗时对比报告](../examples/content_tour/README.md)。以下操作使用模拟数据。
 
 ### 阅读与定位
 
@@ -82,7 +86,7 @@ CSV 和 TSV 支持引号中的分隔符、换行和成对双引号。达到任�
 
 ### Contents and tables
 
-**Current source checkout.** Start `python3 app.py`, open the default examples and search for `content_tour` with `⌘K` / `Ctrl+K`. In **Blocks**, open the [timing report](../examples/content_tour/README.md). Select a band to jump to its first heading or symbol. Width reflects the number of lines, with up to 24 groups. Choose **Tables** to filter the outline, or **Contents** to see everything. Search by title or starting line such as `L19`. Press Enter for the first result. Choose a title to read the block, its line number for source, or **Flow nodes** for the original outline.
+Open the default examples and search for `content_tour` with `⌘K` / `Ctrl+K`. In **Blocks**, open the [timing report](../examples/content_tour/README.md). Select a band to jump to its first heading or symbol. Width reflects the number of lines, with up to 24 groups. Choose **Tables** to filter the outline, or **Contents** to see everything. Search by title or starting line such as `L19`. Press Enter for the first result. Choose a title to read the block, its line number for source, or **Flow nodes** for the original outline.
 
 Check tasks in the document or sidebar and filter by **Open** or **Done**. Changes remain in your draft until you press `⌘S` / `Ctrl+S`. Finish manual edits first. Fenced samples, comments and recognized `@AI:*` blocks are excluded from task editing. The navigator indexes up to 5,000 items, scanning up to 100,000 Markdown or TXT lines.
 
@@ -92,7 +96,7 @@ Delimited files use the first record as column names. Quoted separators, embedde
 
 ## Git 工具
 
-**当前源码**　安装 Git，用 `⌘O` / `Ctrl+O` 打开本机仓库根目录，点击侧栏 **Git** 或「项目架构 → Git 工具」。也可以按 `⌘K` / `Ctrl+K` 搜索 `Git`，直接进入对应视图。Remote-SSH 工作区不提供这些操作。
+安装 Git，用 `⌘O` / `Ctrl+O` 打开本机仓库根目录，点击侧栏 **Git** 或「项目架构 → Git 工具」。也可以按 `⌘K` / `Ctrl+K` 搜索 `Git`，直接进入对应视图。Remote-SSH 工作区不提供这些操作。
 
 | 想核对什么 | 操作 |
 | --- | --- |
@@ -114,7 +118,7 @@ Delimited files use the first record as column names. Quoted separators, embedde
 
 ### Git tools
 
-**Current source checkout.** Install Git and open a local repository root. Select **Git** in the sidebar, use **Project Map → Git tools**, or press `⌘K` / `Ctrl+K` and search for `Git`. These tools are unavailable in Remote-SSH workspaces.
+Install Git and open a local repository root. Select **Git** in the sidebar, use **Project Map → Git tools**, or press `⌘K` / `Ctrl+K` and search for `Git`. These tools are unavailable in Remote-SSH workspaces.
 
 | Question | Where to look |
 | --- | --- |
@@ -160,7 +164,7 @@ The graph reads local and remote-tracking branches and displays up to 600 commit
 
 打开「架构健康」查看当前已保存文件的静态导入。文件循环和模块互依按相互可达的成员分组，每组显示一条闭合路径和逐步文件证据。不同文件可能分别承担两个方向的导入，模块互依不一定构成文件循环。Python 局部和条件导入也会计入。JS / TS 解析可定位的相对导入，动态路径、外部包和有歧义的路径可能缺失。文档、脚本路径引用不计入。
 
-**当前源码**还会读取工作区根目录的 `tsconfig.json`，缺少时读取 `jsconfig.json`。例如 `compilerOptions` 中设置 `"baseUrl": "."` 和 `"paths": {"@/*": ["src/*"]}` 后，项目图、提案预检和 Git 历史可将 `@/math` 定位到唯一匹配的 `src/math.ts`。解析器不展开 `extends`，也不逐层查找子目录配置。
+VibeDoc 还会读取工作区根目录的 `tsconfig.json`，缺少时读取 `jsconfig.json`。例如 `compilerOptions` 中设置 `"baseUrl": "."` 和 `"paths": {"@/*": ["src/*"]}` 后，项目图、提案预检和 Git 历史可将 `@/math` 定位到唯一匹配的 `src/math.ts`。解析器不展开 `extends`，也不逐层查找子目录配置。
 
 「高耦合模块」按直接导入或被导入的其他模块数排序，双向只计一次。默认阈值为 4，可在当前视图调整到 2–10。「优先复核」对照本机 Git HEAD 与已保存文件，列出移除定义后仍有调用、保护区改动，以及直接参与循环或高耦合跨模块导入的改动文件。点击文件、模块或「查看 Git 改动」可查看依据，再点「返回架构健康」。这些提示用于安排检查顺序，不能证明运行时发生错误。
 
@@ -214,7 +218,7 @@ Under **Modules**, turn on **Change heatmap**. Warm colors indicate 1, 2–4 or 
 
 Open **Health** to inspect static imports in the saved project. File cycles and module cycles group mutually reachable members. Each group shows a closed path with file evidence for each hop. Module cycles can arise from different files without a file cycle. Python includes local and conditional imports. JS and TS analysis focuses on resolvable relative imports and can miss dynamic, package or ambiguous references. Documentation and script path references are excluded.
 
-**Current source** also resolves JS/TS aliases in the live map, proposal checks and Git snapshots. It reads `compilerOptions.baseUrl` and `paths` from the workspace root’s `tsconfig.json` or, if absent, `jsconfig.json`. It skips inherited and nested configurations.
+VibeDoc also resolves JS/TS aliases in the live map, proposal checks and Git snapshots. It reads `compilerOptions.baseUrl` and `paths` from the workspace root’s `tsconfig.json` or, if absent, `jsconfig.json`. It skips inherited and nested configurations.
 
 **High coupling** ranks modules by distinct neighbors across incoming and outgoing imports. Two-way links count once. The threshold defaults to 4 and can be adjusted from 2 to 10. **Review first** compares local HEAD with saved files and flags remaining callers of removed definitions, protected edits and changed files directly involved in a cycle or cross-module imports of a highly coupled module. Inspect files, modules or **View Git diff**, then use **Back to health**. Findings suggest review priorities and do not establish runtime failures.
 
@@ -250,7 +254,7 @@ Click an arrow to see the file pairs behind that direction. Each row identifies 
 
 ## CLI 与 MCP
 
-**当前源码 · Current source**　从 VibeDoc 仓库根目录运行下面的命令。选择整个 `examples` 作为工作区，保留示例中跨文件相对导入所需的目录层级。
+**命令行示例 · Source checkout**　从 VibeDoc 仓库根目录运行下面的命令。选择整个 `examples` 作为工作区，保留示例中跨文件相对导入所需的目录层级。
 
 Run these commands from the VibeDoc source root. Use `examples` as the workspace so the relative import in [checkout/summary.py](../examples/review_showcase/checkout/summary.py) resolves to [billing_service.py](../examples/review_showcase/billing_service.py).
 
@@ -285,9 +289,9 @@ Configure your MCP client to launch the command above over stdio. Four tools ins
 
 ## 变更审查
 
-**0.9.0 预览版 · 人工 QC 工作台**　按 `⌘4` / `Ctrl+4` 打开审查队列，按状态筛选提案，查看阻塞原因和检查结果。选择「新建提案 → 公开数据与内置示例 → Python 合规源码提案 → 创建并检查」。在「变化」页沿 `receipt_line → invoice_total → calculate_discount` 追踪折扣规则如何影响收据。点击任一函数即可定位源码，选择「返回调用图」回到刚才的节点。点击「分析跨文件调用」后，图中还会出现另一个模块里的 `order_summary`。
+**人工 QC 工作台**　按 `⌘4` / `Ctrl+4` 打开审查队列，按状态筛选提案，查看阻塞原因和检查结果。选择「新建提案 → 公开数据与内置示例 → Python 合规源码提案 → 创建并检查」。在「变化」页沿 `receipt_line → invoice_total → calculate_discount` 追踪折扣规则如何影响收据。点击任一函数即可定位源码，选择「返回调用图」回到刚才的节点。点击「分析跨文件调用」后，图中还会出现另一个模块里的 `order_summary`。
 
-**Preview build**　Follow direct and two-hop Python callers in the reviewed file. Click a function to inspect its definition in the side-by-side comparison, then choose **Back to graph**. **Find cross-file calls** adds direct callers and callees from other Python modules to the same graph.
+**Manual review**　Follow direct and two-hop Python callers in the reviewed file. Click a function to inspect its definition in the side-by-side comparison, then choose **Back to graph**. **Find cross-file calls** adds direct callers and callees from other Python modules to the same graph.
 
 在顶栏切换到 **变更审查**（`⌘4` / `Ctrl+4`），可离线审阅 Python 源码或 JSON 参数的候选修改，查看逐项检查、决定和写回记录。PBMC3K 示例支持导出新保留和新排除的细胞清单，逐项列出 barcode、指标值和原因。[审查说明](CHANGE_REVIEW.md)
 

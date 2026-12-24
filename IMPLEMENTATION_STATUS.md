@@ -6,7 +6,7 @@
 
 ## 1. Current Baseline & Environment
 
-- **Version**: `0.9.0-preview.20`（与 `VERSION`、`core/platform_utils.py`、`VibeDoc.app/Contents/Info.plist`、`windows/VibeDocLauncher/VibeDocLauncher.csproj` 保持一致）。
+- **Version**: `0.9.0`（与 `VERSION`、`core/platform_utils.py`、`VibeDoc.app/Contents/Info.plist`、`windows/VibeDocLauncher/VibeDocLauncher.csproj` 保持一致）。
 - **Runtime Policy**: 纯 Python 3.9+ 标准库，零第三方 Python 运行时依赖；原生桌面壳支持 macOS（SwiftUI + WKWebView / ObjC 回退）与 Windows（WebView2）。
 - **Verified Environment**: macOS (`darwin`), Python `3.9.6`, Apple Swift `6.4.2`, Apple JavaScriptCore (`jsc`).
 
@@ -44,7 +44,7 @@
 
 ### 内容导航与表格 · Contents and tables
 
-2026-12-24 工作树验证。版本标识沿用 `0.9.0-preview.20`，以下增量尚未发布安装包。
+2026-12-24 工作树验证。正式版 `0.9.0` 包含以下功能。
 
 - [内容索引](ui/content-index.js)与[大纲](ui/content-nav.js)按源码行号关联章节、任务、表格、代码示例、符号和 AI 区块。Markdown 勾选与源码编辑共用草稿和保存冲突检查。
 - [表格探索](ui/table-explorer.js)为 Markdown、CSV、TSV 提供跨页搜索、排序和正负值条形图。演示见[耗时对比](examples/content_tour/README.md)，使用步骤见[中英文指南](docs/GUIDE.md#内容导航与表格)。
@@ -57,15 +57,15 @@
 | 前端语法检查 | Apple `jsc` 与 `node --check` | **47 / 47 个脚本通过** | JavaScriptCore、Node |
 | 打包与热重载清单 | 核对 `packaging/app-files.txt`、`BackendManager.swift`、`VibeDocLauncher.m` | **149 个文件均存在，前端资源已登记** | macOS |
 | 编辑器与表格 | 原生窗口操作和独立测试 | Mac 窗口已验证大纲筛选、定位、探索与返回原表、源码跳转。勾选、条形图和 TSV 由自动测试覆盖 | macOS |
-| 桌面启动器源码 | `swiftc -typecheck`、`clang -fsyntax-only` | **通过**，本轮未重建安装包 | macOS |
-| macOS SwiftUI 开发启动器的通用二进制与临时签名校验 | `./packaging/build_macos.sh --mode dev-launcher --shell swiftui` + `lipo` + `codesign --verify --deep --strict` | **已通过**（`arm64` + `x86_64`，ad-hoc 签名有效，v0.9.0-preview.20）。未在 Intel Mac 运行 | macOS, Swift 6.4.2 |
-| Windows WinUI 3 / WebView2 运行时与打包 | **未运行** | 本机为 macOS，Windows 运行时与构建需在 Windows 环境实测 | 未验证 |
+| 桌面启动器源码 | `swiftc -typecheck`、`clang -fsyntax-only` | **通过**，独立安装包由 GitHub Actions 构建 | macOS |
+| macOS SwiftUI 开发启动器的通用二进制与临时签名校验 | `./packaging/build_macos.sh --mode dev-launcher --shell swiftui` + `lipo` + `codesign --verify --deep --strict` | **已通过**（`arm64` + `x86_64`，ad-hoc 签名有效，v0.9.0）。未在 Intel Mac 运行 | macOS, Swift 6.4.2 |
+| Windows WinForms / WebView2 运行时与打包 | GitHub Actions 的 Windows 构建任务 | [查看构建与测试记录](https://github.com/Qinzi27/VibeDoc/actions/workflows/build-release.yml)，WinUI 3 预览版另行发布 | Windows x64 |
 | Apple 公证（Notarization）与原生确认弹窗实测 | **未运行** | 需正式 Developer ID 证书与交互式桌面点击验证原生 `NSAlert` 弹窗 | 未验证 |
 
 ---
 
 ## 4. Known Boundaries & Next Steps
 
-1. **Windows 桌面壳实现与实测**：在 Windows 机器上依据 [`windows/WINUI3_HANDOFF.md`](windows/WINUI3_HANDOFF.md) 构建 `windows/VibeDocWinUI3/`（6 视图 + 5.5 节原生 `ContentDialog` 确认通道），并实测 `packaging/build_windows.ps1`。
+1. **Windows WinUI 3 预览壳实现与实测**：在 Windows 机器上依据 [`windows/WINUI3_HANDOFF.md`](windows/WINUI3_HANDOFF.md) 构建 `windows/VibeDocWinUI3/`（6 视图 + 5.5 节原生 `ContentDialog` 确认通道），并实测 `packaging/build_windows.ps1`。
 2. **macOS 桌面端手工冒烟与正式签名公证**：打开重编后的 `VibeDoc.app` 走查变更审查「批准 / 写入」原生 `NSAlert` 弹窗与 `human_ui` 审计记录，发布前配置 Apple Developer ID 签名公证。
 3. **跨平台同步验证**　在 Windows 端验证 Git 工具的凭据交互、文件路径和快进拉取。

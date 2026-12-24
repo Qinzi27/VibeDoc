@@ -11,7 +11,7 @@ Contributions in English and Chinese are welcome. Tell us where you clicked firs
 **Which line makes checkout and billing depend on each other?**
 
 - [网页演示 · Web demo](https://qinzi27.github.io/VibeDoc/) — 打开即可体验，无需安装。 Try the example in your browser.
-- [桌面预览版 · Desktop preview](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0-preview.20) — 按 `⌘4` 或 `Ctrl+4` 打开「变更审查」，选择「预检示例」，点击「候选稿 L1」。 Press `⌘4` or `Ctrl+4` to open **Review**, then choose **Preflight demo → Candidate L1**.
+- [桌面正式版 · Desktop release](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0) — 按 `⌘4` 或 `Ctrl+4` 打开「变更审查」，选择「预检示例」，点击「候选稿 L1」。 Press `⌘4` or `Ctrl+4` to open **Review**, then choose **Preflight demo → Candidate L1**.
 
 <details>
 <summary>核对答案 · Check your answer</summary>

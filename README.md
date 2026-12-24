@@ -1,6 +1,6 @@
 # VibeDoc
 
-[English](README.en.md) · [免安装交互演示](https://qinzi27.github.io/VibeDoc/) · [下载预览版](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0-preview.20) · [使用指南](docs/GUIDE.md) · [反馈问题](https://github.com/Qinzi27/VibeDoc/issues/new/choose)
+[English](README.en.md) · [免安装交互演示](https://qinzi27.github.io/VibeDoc/) · [下载正式版](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0) · [使用指南](docs/GUIDE.md) · [反馈问题](https://github.com/Qinzi27/VibeDoc/issues/new/choose)
 
 **AI 改了一个函数，哪些地方会受影响？**
 
@@ -20,11 +20,11 @@ from checkout.order import DEFAULT_QUANTITY
 
 这条导入让计价模块反过来依赖订单模块，形成 **订单 → 计价 → 订单** 的循环，也违反了示例中「计价不能导入订单」的规则。
 
-在预览版按 `⌘4` / `Ctrl+4` 打开「变更审查」，选择 **预检示例 → 候选稿 L1**，就能从预警定位到这行代码。示例只读，无需连接模型或创建提案。[查看示例源码](core/review_architecture.py#L177-L192) · [了解预检](docs/CHANGE_REVIEW.md)
+在桌面版按 `⌘4` / `Ctrl+4` 打开「变更审查」，选择 **预检示例 → 候选稿 L1**，就能从预警定位到这行代码。示例只读，无需连接模型或创建提案。[查看示例源码](core/review_architecture.py#L191-L206) · [了解预检](docs/CHANGE_REVIEW.md)
 
 ## 从长文档找到一行数据
 
-**当前源码新增**　按 `⌘1` / `Ctrl+1` 进入「架构渲染」，打开[耗时对比示例](examples/content_tour/README.md)。点击顶部的「表格」，就能在大纲里找到耗时对比。点表头摘要跳到表格，点行号查看原文。
+**v0.9.0 新增**　按 `⌘1` / `Ctrl+1` 进入「架构渲染」，打开[耗时对比示例](examples/content_tour/README.md)。点击顶部的「表格」，就能在大纲里找到耗时对比。点表头摘要跳到表格，点行号查看原文。
 
 选 **探索表格 → 条形图 → 变化 ms**。在这组模拟数据里，建立索引多用了 22 ms。点对应的条形会回到该行。试着在大纲筛选「未完成」，勾选一项，再按 `⌘S` / `Ctrl+S` 保存。
 
@@ -32,14 +32,14 @@ from checkout.order import DEFAULT_QUANTITY
 
 ## 从 Git 提交追到具体改动
 
-**当前源码新增**　用 `⌘O` / `Ctrl+O` 打开本机仓库根目录，点侧栏 **Git**，或按 `⌘K` / `Ctrl+K` 搜索 `Git`。
+**v0.9.0 新增**　用 `⌘O` / `Ctrl+O` 打开本机仓库根目录，点侧栏 **Git**，或按 `⌘K` / `Ctrl+K` 搜索 `Git`。
 
 - **分支图**里双圈标出合并提交。选一个父提交对比，或用**逐行追溯**查看 HEAD 中某行对应的提交和作者。
 - 点 **改动对比 ↗ → 文档与表格**，按章节和段落读 Markdown，按行、列和单元格核对 CSV、TSV 与 Markdown 表格。
 - **AI 修改记录**按任务对照审查提案、磁盘文件和 HEAD。匹配结果只说明文件内容是否相同。
 - 在**版本控制**里暂存或取消暂存所选文件，检查全部暂存内容后提交。配置上游后可推送或快进拉取。
 
-macOS 从源码运行时，可在项目根目录执行 `bash packaging/build_macos.sh --mode dev-launcher --shell swiftui`，然后重新打开 `VibeDoc.app`。旧启动器无法确认新增的 Git 写操作。
+Git 写操作在面板中确认，macOS SwiftUI 版还会弹出原生确认窗口。若沿用旧版 macOS 开发启动器，请在源码根目录执行 `bash packaging/build_macos.sh --mode dev-launcher --shell swiftui`，然后重新打开 `VibeDoc.app`。
 
 [查看 Git 工具的操作步骤与限制](docs/GUIDE.md#git-工具)
 
@@ -59,14 +59,15 @@ macOS 从源码运行时，可在项目根目录执行 `bash packaging/build_mac
 
 ## 下载与启动
 
-项目架构与预检请使用 [**v0.9.0-preview.20**](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0-preview.20)。桌面安装包内置 Python。[预览版更新说明](docs/releases/0.9.0-preview.20.md) · [最新正式版](https://github.com/Qinzi27/VibeDoc/releases/latest)
+下载 [**v0.9.0**](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0)。桌面安装包内置 Python，Git 功能需另装 Git。[版本说明](docs/releases/0.9.0.md) · [SHA-256 校验文件](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0/SHA256SUMS.txt)
 
-| 平台 | 下载预览版 | 启动方式 |
+| 平台 | 下载正式版 | 启动方式 |
 | --- | --- | --- |
-| macOS 13+ | [Apple Silicon（M 系列）](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0-preview.20/VibeDoc-0.9.0-preview.20-macOS-arm64.dmg) · [Intel](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0-preview.20/VibeDoc-0.9.0-preview.20-macOS-x64.dmg) | 打开 DMG，将 VibeDoc 拖入「应用程序」。当前版本未经 Apple 公证。 |
-| Windows 10 / 11 x64 | [安装版](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0-preview.20/VibeDoc-0.9.0-preview.20-Windows-x64-setup.exe) · [便携版](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0-preview.20/VibeDoc-0.9.0-preview.20-Windows-x64-portable.zip) | 运行安装程序，或完整解压便携包后打开 `VibeDoc.exe`。 |
+| macOS 13+ · Apple Silicon（M 系列） | [DMG](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0/VibeDoc-0.9.0-macOS-arm64.dmg) · [ZIP](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0/VibeDoc-0.9.0-macOS-arm64.zip) | 将 VibeDoc 拖入「应用程序」。当前版本未经 Apple 公证。 |
+| macOS 13+ · Intel | [DMG](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0/VibeDoc-0.9.0-macOS-x64.dmg) · [ZIP](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0/VibeDoc-0.9.0-macOS-x64.zip) | 选择 Intel 版本，解压 ZIP 或打开 DMG。 |
+| Windows 10 / 11 x64 | [安装版](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0/VibeDoc-0.9.0-Windows-x64-setup.exe) · [便携版](https://github.com/Qinzi27/VibeDoc/releases/download/v0.9.0/VibeDoc-0.9.0-Windows-x64-portable.zip) | 运行安装程序，或完整解压便携包后打开 `VibeDoc.exe`。 |
 
-从源码启动可在仓库根目录运行 `python3 app.py`。推荐 Python 3.12，Git 历史功能需要本机安装 Git。[启动参数与更多示例](docs/GUIDE.md#快速启动) · [命令行审查](docs/REVIEW_CLI.md)
+从源码启动可在仓库根目录运行 `python3 app.py`。推荐 Python 3.12，CLI 与 MCP 示例从源码目录运行。[启动参数与更多示例](docs/GUIDE.md#快速启动) · [命令行审查](docs/REVIEW_CLI.md)
 
 ## 其他示例与贡献
 

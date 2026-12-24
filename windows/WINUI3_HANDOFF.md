@@ -62,7 +62,7 @@
     <SelfContained>true</SelfContained>
     <EnableMsixTooling>false</EnableMsixTooling>
 
-    <Version>0.9.0-preview.20</Version>
+    <Version>0.9.0</Version>
     <AssemblyVersion>0.9.0.0</AssemblyVersion>
     <FileVersion>0.9.0.0</FileVersion>
     <Product>VibeDoc</Product>

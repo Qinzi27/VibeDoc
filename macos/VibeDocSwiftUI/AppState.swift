@@ -50,7 +50,7 @@ struct ThemeOption: Identifiable, Equatable {
 
 struct UpdateSnapshot: Equatable {
     var status: String = "idle"
-    var currentVersion: String = "0.9.0-preview.20"
+    var currentVersion: String = "0.9.0"
     var latestVersion: String = ""
     var hasUpdate: Bool = false
     var isSkipped: Bool = false
@@ -79,7 +79,7 @@ struct UpdateSnapshot: Equatable {
     static func parse(from dict: [String: Any]) -> UpdateSnapshot {
         var snap = UpdateSnapshot()
         snap.status = dict["status"] as? String ?? "idle"
-        snap.currentVersion = dict["current_version"] as? String ?? "0.9.0-preview.20"
+        snap.currentVersion = dict["current_version"] as? String ?? "0.9.0"
         snap.latestVersion = dict["latest_version"] as? String ?? ""
         snap.hasUpdate = dict["has_update"] as? Bool ?? false
         snap.isSkipped = dict["is_skipped"] as? Bool ?? false
