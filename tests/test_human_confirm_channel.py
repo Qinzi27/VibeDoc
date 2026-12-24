@@ -97,7 +97,7 @@ class TestHumanConfirmChannel(unittest.TestCase):
         status = int(head.splitlines()[0].split()[1])
         return status, resp_body
 
-    def test_unauthenticated_local_http_blocked_on_all_five_sensitive_routes(self):
+    def test_unauthenticated_local_http_blocked_on_all_six_sensitive_routes(self):
         # Health reports boolean flag only, never the secret!
         st, raw = self._call("GET", "/api/health")
         self.assertEqual(st, 200)
@@ -127,18 +127,19 @@ class TestHumanConfirmChannel(unittest.TestCase):
         svc = ReviewService(self.ws, data_dir=self.data_dir, reconcile_on_init=False)
         history_before = len(svc.store.list_history_events(target_path="calc.py", limit=200))
 
-        # Without secret OR with wrong secret -> ALL 5 high-authority endpoints return 403 and write ZERO history!
+        # Without secret OR with wrong secret -> ALL 6 high-authority endpoints return 403 and write ZERO history!
         for hdrs in ({}, {"X-VibeDoc-Confirm-Secret": "wrong-" + self.secret}):
             for route, payload in (
                 ("/api/review/proposals/decision", {"proposal_id": pid, "decision": "approved", "expected_binding_digest": binding}),
                 ("/api/review/proposals/apply", {"proposal_id": pid, "revision": 1}),
                 ("/api/review/authorizations", {"title": "forged", "allowed_paths": ["*"]}),
                 ("/api/review/authorizations/revoke", {"auth_id": "auth_nonexistent"}),
+                ("/api/workspace/git/action", {"action": "commit", "confirmed": True, "workspace": str(self.ws)}),
                 ("/api/lab/apply", {
                     "path": "calc.py",
                     "candidate_text": cand,
                     "expected_content": SAMPLE_PY,
-                    "expected_base_digest": hashlib.sha256(SAMPLE_PY.encode()).hexdigest(),
+                    "expected_base_digest": hashlib.sha256(self.target.read_bytes()).hexdigest(),
                     "expected_workspace": str(self.ws),
                     "confirmed": True,
                 }),
@@ -206,16 +207,40 @@ class TestHumanConfirmChannel(unittest.TestCase):
 
         # 4. /api/lab/apply with confirmed=True + valid secret -> 200 and updates file
         cand2 = cand.replace("return n * 4", "return n * 5")
+        # The editor preserves the receipt's disk-byte digest, including CRLF.
+        digest = app_out["receipt"]["after_digest"]
+        self.assertEqual(digest, hashlib.sha256(self.target.read_bytes()).hexdigest())
         st_lab, raw_lab = self._call("POST", "/api/lab/apply", {
             "path": "calc.py",
             "candidate_text": cand2,
             "expected_content": cand,
-            "expected_base_digest": hashlib.sha256(cand.encode()).hexdigest(),
+            "expected_base_digest": digest,
             "expected_workspace": str(self.ws),
             "confirmed": True,
         }, headers=auth_hdr)
         self.assertEqual(st_lab, 200, raw_lab)
         self.assertEqual(self.target.read_text(encoding="utf-8"), cand2)
+
+    def test_crlf_lab_uses_disk_digest_and_preserves_line_endings(self):
+        raw = SAMPLE_PY.replace("\n", "\r\n").encode("utf-8")
+        self.target.write_bytes(raw)
+        headers = {"X-VibeDoc-Confirm-Secret": self.secret}
+        candidate = SAMPLE_PY.replace("return n * 2", "return n * 7")
+        payload = {
+            "path": "calc.py", "candidate_text": candidate, "expected_content": SAMPLE_PY,
+            "expected_base_digest": hashlib.sha256(SAMPLE_PY.encode()).hexdigest(),
+            "expected_workspace": str(self.ws), "confirmed": True,
+        }
+        code, error = self._call("POST", "/api/lab/apply", payload, headers=headers)
+        self.assertEqual((code, json.loads(error)["error_code"]), (409, "document_conflict"))
+        self.assertEqual(self.target.read_bytes(), raw)
+        code, document = self._call("GET", "/api/document?path=calc.py")
+        self.assertEqual(code, 200, document)
+        payload["expected_base_digest"] = json.loads(document)["base_digest"]
+        self.assertEqual(payload["expected_base_digest"], hashlib.sha256(raw).hexdigest())
+        code, response = self._call("POST", "/api/lab/apply", payload, headers=headers)
+        self.assertEqual(code, 200, response)
+        self.assertEqual(self.target.read_bytes(), candidate.replace("\n", "\r\n").encode("utf-8"))
 
     def test_cli_confirm_secret_stdin_fails_closed_on_missing_or_short_secret(self):
         for bad_stdin in ("", "\n", "too-short\n", "CONFIRM_SECRET=short\n"):

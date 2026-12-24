@@ -51,14 +51,14 @@
 
 | 检查项 | 命令 / 方式 | 状态 | 环境 |
 | :--- | :--- | :--- | :--- |
-| 全量测试（76 个测试文件） | `python3 -m unittest discover -s tests`，本机监听受限时由测试工具使用 socketpair | **656 / 656 通过** | macOS, Python 3.9.6 |
-| 公开文件集（75 个测试文件） | 排除个人实验和本地状态，在独立目录运行相同的测试套件 | **641 通过，1 跳过**。缺少仅本机存在的待办记录 | macOS |
-| Git 工具交互 | 临时仓库、临时上游、本地 HTTP 请求、DOM 交互和桌面确认通道测试 | **通过**。未点击真实系统弹窗或在真实项目试运行写操作 | macOS |
+| 全量测试（76 个测试文件） | `python3 -m unittest discover -s tests`，本机监听受限时由测试工具使用 socketpair | **657 / 657 通过** | macOS, Python 3.9.6 |
+| 公开文件集（75 个测试文件） | 排除个人实验和本地状态，在独立目录运行相同的测试套件 | **642 通过，1 跳过**。缺少仅本机存在的待办记录 | macOS |
+| Git 工具交互 | 临时仓库、临时上游、本地 HTTP 请求、DOM 交互和桌面确认通道测试 | **通过**。在 Mac 窗口实测分支图、逐行追溯、版本控制和 AI 记录，写操作使用临时仓库。未点击真实系统确认弹窗 | macOS |
 | 前端语法检查 | Apple `jsc` 与 `node --check` | **47 / 47 个脚本通过** | JavaScriptCore、Node |
 | 打包与热重载清单 | 核对 `packaging/app-files.txt`、`BackendManager.swift`、`VibeDocLauncher.m` | **149 个文件均存在，前端资源已登记** | macOS |
 | 编辑器与表格 | 原生窗口操作和独立测试 | Mac 窗口已验证大纲筛选、定位、探索与返回原表、源码跳转。勾选、条形图和 TSV 由自动测试覆盖 | macOS |
 | 桌面启动器源码 | `swiftc -typecheck`、`clang -fsyntax-only` | **通过**，本轮未重建安装包 | macOS |
-| macOS SwiftUI 开发启动器的通用二进制与临时签名校验 | `./packaging/build_macos.sh --mode dev-launcher --shell swiftui` + `lipo` + `codesign --verify --deep --strict` | **已通过**（`arm64` + `x86_64` 通用二进制，ad-hoc 签名有效，v0.9.0-preview.20） | macOS, Swift 6.4.2 |
+| macOS SwiftUI 开发启动器的通用二进制与临时签名校验 | `./packaging/build_macos.sh --mode dev-launcher --shell swiftui` + `lipo` + `codesign --verify --deep --strict` | **已通过**（`arm64` + `x86_64`，ad-hoc 签名有效，v0.9.0-preview.20）。未在 Intel Mac 运行 | macOS, Swift 6.4.2 |
 | Windows WinUI 3 / WebView2 运行时与打包 | **未运行** | 本机为 macOS，Windows 运行时与构建需在 Windows 环境实测 | 未验证 |
 | Apple 公证（Notarization）与原生确认弹窗实测 | **未运行** | 需正式 Developer ID 证书与交互式桌面点击验证原生 `NSAlert` 弹窗 | 未验证 |
 
