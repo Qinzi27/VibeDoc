@@ -131,6 +131,7 @@ window.VibeReviewCompare = (function () {
       : git ? [t("最近提交 · HEAD", "Last commit · HEAD"), t("工作区 · 已保存", "Working tree · Saved")]
       : [t("原始基线", "Before · Baseline"), t("提案候选稿", "After · Candidate")];
     const goBack = s.origin?.dataset?.preflight==="jump" ? t("返回架构预检","Back to preflight")
+      : s.origin?.dataset?.contentJump ? t("返回内容对比", "Back to content")
       : git ? t("返回函数列表", "Back to functions") : t("返回调用图", "Back to graph");
     const lineNote = git ? t("超长行只显示部分内容。", "Long lines are shortened here.")
       : t("超长行只显示部分内容，完整文本见统一差异。", "Long lines are shortened here. See the unified diff for full text.");
@@ -191,6 +192,7 @@ window.VibeReviewCompare = (function () {
       if (action === "graph") {
         const target = s.origin?.isConnected && s.origin.getClientRects().length
           ? s.origin : root.querySelector(s.origin?.dataset?.preflight==="jump" ? '[data-preflight="toggle"]'
+            : s.origin?.dataset?.contentJump ? ".gcd summary"
             : s.git ? ".pm-git-functions summary" : ".ri-focus .ri-link");
         target?.focus({ preventScroll: true });
         target?.scrollIntoView({ block: "center", inline: "nearest" });

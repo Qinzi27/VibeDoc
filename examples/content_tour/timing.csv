@@ -1,0 +1,6 @@
+步骤 Step,原版 ms,新版 ms,变化 ms,说明 Notes
+读取文件 · Read,84,56,-28,"Warm cache, second run"
+解析文档 · Parse,120,90,-30,Less work
+建立索引 · Index,40,62,22,Inspect this step
+绘制页面 · Render,75,75,0,No change
+导出 · Export,45,,,Missing measurement

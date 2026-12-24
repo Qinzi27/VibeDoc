@@ -22,6 +22,27 @@ Now the two files import each other. The new **checkout → billing → checkout
 
 Try it in the desktop preview. Press `⌘4` / `Ctrl+4`, choose **Review → Preflight demo**, and select **Candidate L1** to see the import in context. The example is read-only and needs no model, account or existing proposal. [See the fixture](core/review_architecture.py#L177-L192) · [Review guide](docs/CHANGE_REVIEW.md)
 
+## From a long document to a single row
+
+**New in the source checkout.** Open the [timing report](examples/content_tour/README.md) in **Blocks** (`⌘1` / `Ctrl+1`). Select **Tables** at the top to filter the outline. Select a table title to read it or a line number to inspect the source.
+
+Choose **Explore table → Bar chart** and set **Values** to **变化 ms**. In this simulated run, indexing took 22 ms longer. Select that bar to see its row. Filter the outline to **Open**, check a task, and press `⌘S` / `Ctrl+S` to save.
+
+[Sample CSV](examples/content_tour/timing.csv) · [Contents, tasks and CSV / TSV charts](docs/GUIDE.md#contents-and-tables) · [CLI and MCP](docs/GUIDE.md#cli-与-mcp)
+
+## Trace a Git change
+
+**New in the source checkout.** Open a local repository root with `⌘O` / `Ctrl+O`. Select **Git** in the sidebar or search for `Git` with `⌘K` / `Ctrl+K`.
+
+- In **Branches**, double rings mark merges. Compare a commit with a parent, or use **Blame** to find the commit and author for a line at HEAD.
+- Choose **Git diff ↗ → Docs & tables** to review Markdown sections and paragraphs, or inspect rows, columns and cells in CSV, TSV and Markdown tables.
+- **AI changes** groups review proposals by task and checks whether saved files and HEAD match each proposal. A match alone cannot establish authorship.
+- In **Source control**, stage or unstage selected files. Review the entire index before committing. Configure an upstream to push or pull with fast-forward only.
+
+On macOS, run `bash packaging/build_macos.sh --mode dev-launcher --shell swiftui` at the repository root and reopen `VibeDoc.app` to use the new native Git confirmation dialog with an older launcher.
+
+[Git tools walkthrough and limits](docs/GUIDE.md#git-tools)
+
 ## Explore your own project
 
 Open a folder with `⌘O` / `Ctrl+O`. Project Map works on unannotated code.

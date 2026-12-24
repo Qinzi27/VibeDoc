@@ -40,7 +40,7 @@ window.VibeRendererRegistry = (function () {
     const codeText = escapeHtml(rawCodeText);
     const trimmedCode = String(rawCodeText || "").trim();
     if (
-      /^(?:\.{0,2}\/)?[a-zA-Z0-9_.\-\/\u4e00-\u9fa5]+\.(?:md|markdown|mdx|mdc|txt|py|js|mjs|cjs|ts|mts|cts|tsx|jsx|json|yaml|yml|toml|conf|ini|env|sh|bash|zsh|html|htm|vue|svelte|xml|svg|php|phtml|css|scss|less|go|rs|c|h|cpp|cc|cxx|hpp|hh|hxx|java|cs|swift|kt|kts|r|sql|jl|lua|rb)(?:#L?\d+(?:-L?\d+)?)?$/i.test(
+      /^(?:\.{0,2}\/)?[a-zA-Z0-9_.\-\/\u4e00-\u9fa5]+\.(?:md|markdown|mdx|mdc|txt|csv|tsv|py|js|mjs|cjs|ts|mts|cts|tsx|jsx|json|yaml|yml|toml|conf|ini|env|sh|bash|zsh|html|htm|vue|svelte|xml|svg|php|phtml|css|scss|less|go|rs|c|h|cpp|cc|cxx|hpp|hh|hxx|java|cs|swift|kt|kts|r|sql|jl|lua|rb)(?:#L?\d+(?:-L?\d+)?)?$/i.test(
         trimmedCode
       )
     ) {
@@ -1228,11 +1228,11 @@ window.VibeRendererRegistry = (function () {
   registerFencedHighlighter(["css", "scss", "less"], highlightCssCode);
   registerFencedHighlighter(["bash", "sh", "zsh", "shell", "text", "tree"], (c, lang) => highlightShellOrTree(c, lang));
 
-  function renderFencedCodeBlock(lang, rawCode) {
+  function renderFencedCodeBlock(lang, rawCode, line) {
     const normLang = String(lang || "text").toLowerCase();
     const hlFn = FENCED_HIGHLIGHTERS.get(normLang);
     const highlighted = hlFn ? hlFn(rawCode, normLang) : escapeHtml(rawCode);
-    return `<pre class="md-code-block"><div class="md-code-lang">${escapeHtml(normLang)}</div><code>${highlighted}</code></pre>`;
+    return `<pre class="md-code-block" data-content-line="${line}"><div class="md-code-lang">${escapeHtml(normLang)}</div><code>${highlighted}</code></pre>`;
   }
 
   // ---------------------------------------------------------------------------
@@ -1269,7 +1269,7 @@ window.VibeRendererRegistry = (function () {
             .join("");
 
           htmlParts.push(`
-            <div class="txt-banner-card py-interactive-block" data-seg-id="${seg.id}" title="L${seg.start_line + i}-L${seg.start_line + j}">
+            <div class="txt-banner-card py-interactive-block" data-content-line="${seg.start_line + i}" data-seg-id="${seg.id}" title="L${seg.start_line + i}-L${seg.start_line + j}">
               <div class="txt-banner-top">
                 <span class="ai-badge ai-badge-context">📄 HEADER</span>
                 <span class="txt-banner-title">${mainTitle}</span>
@@ -1297,7 +1297,7 @@ window.VibeRendererRegistry = (function () {
       const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
       if (hMatch) {
         const level = hMatch[1].length;
-        htmlParts.push(`<h${level} class="md-heading md-h${level}">${formatInlineMarkdown(hMatch[2])}</h${level}>`);
+        htmlParts.push(`<h${level} data-content-line="${seg.start_line + i}" class="md-heading md-h${level}">${formatInlineMarkdown(hMatch[2])}</h${level}>`);
         i++;
         continue;
       }
@@ -1331,6 +1331,8 @@ window.VibeRendererRegistry = (function () {
     let inCode = Boolean(seg && seg.in_code_fence);
     let codeLang = (seg && seg.code_lang) || "text";
     let codeBuf = [];
+    let fenceLine = seg.start_line;
+    let fenceMark = seg.fence_marker || "```";
 
     // 1. 识别文档顶部的 YAML Frontmatter (--- ... ---，特别针对 SKILL.md 的 name + 多行 description 优化)
     if (!inCode && seg && seg.start_line === 1 && lines.length > 2 && lines[0].trim() === "---") {
@@ -1408,29 +1410,26 @@ window.VibeRendererRegistry = (function () {
       const line = lines[i];
       const trimmed = line.trim();
 
-      // 代码围栏 ```
-      if (trimmed.startsWith("```")) {
-        const hasLaterFence = lines.slice(i + 1).some((l) => l.trim().startsWith("```"));
-        if (!inCode) {
-          if (trimmed === "```" && !hasLaterFence) {
-            i++;
-            continue;
-          }
-          inCode = true;
-          codeLang = trimmed.slice(3).trim() || "text";
-          codeBuf = [];
-        } else {
+      // A shorter or different fence inside a sample is literal source.
+      if (inCode) {
+        if (trimmed.startsWith(fenceMark) && /^(`+|~+)$/.test(trimmed)) {
           inCode = false;
           if (codeBuf.join("\n").trim()) {
-            out.push(renderFencedCodeBlock(codeLang, codeBuf.join("\n")));
+            out.push(renderFencedCodeBlock(codeLang, codeBuf.join("\n"), fenceLine));
           }
+        } else {
+          codeBuf.push(line);
         }
         i++;
         continue;
       }
-
-      if (inCode) {
-        codeBuf.push(line);
+      const fence = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+      if (fence) {
+        inCode = true;
+        fenceMark = fence[1];
+        fenceLine = seg.start_line + i;
+        codeLang = fence[2].trim() || "text";
+        codeBuf = [];
         i++;
         continue;
       }
@@ -1460,6 +1459,7 @@ window.VibeRendererRegistry = (function () {
       const htmlHeadingStart = trimmed.match(/^<h([1-6])\b([^>]*)>([\s\S]*)$/i);
       if (htmlHeadingStart) {
         const level = Number(htmlHeadingStart[1]);
+        const headingLine = seg.start_line + i;
         const attrStr = htmlHeadingStart[2] || "";
         const closeRe = new RegExp(`</h${level}>`, "i");
         const buf = [htmlHeadingStart[3]];
@@ -1471,7 +1471,7 @@ window.VibeRendererRegistry = (function () {
         const align = extractHtmlAttr(attrStr, "align").toLowerCase();
         const alignStyle = ["center", "right", "left"].includes(align) ? ` style="text-align:${align};"` : "";
         const alignCls = align === "center" ? " md-align-center" : "";
-        out.push(`<h${level} class="md-heading md-h${level}${alignCls}"${alignStyle}>${formatInlineMarkdown(innerRaw)}</h${level}>`);
+        out.push(`<h${level} data-content-line="${headingLine}" class="md-heading md-h${level}${alignCls}"${alignStyle}>${formatInlineMarkdown(innerRaw)}</h${level}>`);
         i++;
         continue;
       }
@@ -1582,13 +1582,14 @@ window.VibeRendererRegistry = (function () {
       const hMatch = line.match(/^(#{1,6})\s+(.*)$/);
       if (hMatch) {
         const level = hMatch[1].length;
-        out.push(`<h${level} class="md-heading md-h${level}">${formatInlineMarkdown(hMatch[2])}</h${level}>`);
+        out.push(`<h${level} data-content-line="${seg.start_line + i}" class="md-heading md-h${level}">${formatInlineMarkdown(hMatch[2])}</h${level}>`);
         i++;
         continue;
       }
 
       // Markdown 表格 | a | b |（支持列对齐 :--- / :---: / ---:）
       if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+        const tableLine = seg.start_line + i;
         const tableRows = [];
         while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
           tableRows.push(lines[i].trim());
@@ -1596,7 +1597,7 @@ window.VibeRendererRegistry = (function () {
         }
         if (tableRows.length >= 1) {
           const aligns = [];
-          if (tableRows.length >= 2 && /^\|[\s:|-]+\|$/.test(tableRows[1])) {
+          if (tableRows.length >= 2 && /^\|(?:\s*:?-+:?\s*\|)+$/.test(tableRows[1])) {
             tableRows[1]
               .slice(1, -1)
               .split("|")
@@ -1607,34 +1608,40 @@ window.VibeRendererRegistry = (function () {
                 else aligns.push("left");
               });
           }
-          let tableHtml = '<div class="md-table-wrap"><table class="md-table">';
+          let tableHtml = `<div class="md-table-wrap" data-content-line="${tableLine}"><table class="md-table"><thead>`;
           tableRows.forEach((r, idx) => {
-            if (/^\|[\s:|-]+\|$/.test(r)) return;
-            const cells = r
-              .slice(1, -1)
-              .split("|")
-              .map((c) => c.trim());
+            if (idx === 1 && aligns.length) return;
+            const cells = [""];
+            for (let k = 1; k < r.length - 1; k++) {
+              if (r[k] === "\\" && r[k + 1] === "|") cells[cells.length - 1] += r[++k];
+              else if (r[k] === "|") cells.push("");
+              else cells[cells.length - 1] += r[k];
+            }
             const cellTag = idx === 0 ? "th" : "td";
             tableHtml += `<tr>${cells
               .map((c, cIdx) => {
                 const align = aligns[cIdx] ? ` style="text-align:${aligns[cIdx]};"` : "";
-                return `<${cellTag}${align}>${formatInlineMarkdown(c)}</${cellTag}>`;
+                return `<${cellTag}${align}>${formatInlineMarkdown(c.trim())}</${cellTag}>`;
               })
               .join("")}</tr>`;
+            if (idx === 0) tableHtml += "</thead><tbody>";
           });
-          tableHtml += "</table></div>";
+          tableHtml += "</tbody></table></div>";
           out.push(tableHtml);
         }
         continue;
       }
 
       // 有序列表项 (1. / 2. / 3.) — 保留真实序号，兼容中间穿插代码块
-      const olMatch = line.match(/^(\s*)(\d+\.)\s+(.*)$/);
+      const olMatch = line.match(/^(\s*)(\d{1,9}[.)])\s+(.*)$/);
       if (olMatch) {
         const indentPx = Math.min(48, Math.floor(olMatch[1].length / 2) * 14);
-        out.push(
-          `<div class="md-ol-item" style="margin-left:${indentPx}px;"><span class="md-ol-num">${escapeHtml(olMatch[2])}</span><span class="md-ol-body">${formatInlineMarkdown(olMatch[3])}</span></div>`
-        );
+        const marker = /^\[([ xX])\]\s+(.+)$/.exec(olMatch[3]);
+        const checked = marker && marker[1] !== " ";
+        const body = marker
+          ? `<span class="md-checkbox${checked ? " checked" : ""}">${checked ? "✓" : ""}</span><span class="md-task-text">${formatInlineMarkdown(marker[2])}</span>`
+          : `<span class="md-ol-body">${formatInlineMarkdown(olMatch[3])}</span>`;
+        out.push(`<div data-content-line="${seg.start_line + i}" class="md-ol-item${marker ? " md-task-li" : ""}${checked ? " md-task-done" : ""}" style="margin-left:${indentPx}px;"><span class="md-ol-num">${escapeHtml(olMatch[2])}</span>${body}</div>`);
         i++;
         continue;
       }
@@ -1651,7 +1658,7 @@ window.VibeRendererRegistry = (function () {
           if (taskMatch) {
             const checked = taskMatch[1].toLowerCase() === "x";
             items.push(
-              `<li class="md-task-li ${checked ? "md-task-done" : ""}" style="margin-left:${indentPx}px;"><span class="md-checkbox ${checked ? "checked" : ""}">${checked ? "✓" : ""}</span><span class="md-task-text">${formatInlineMarkdown(taskMatch[2])}</span></li>`
+              `<li data-content-line="${seg.start_line + i}" class="md-task-li ${checked ? "md-task-done" : ""}" style="margin-left:${indentPx}px;"><span class="md-checkbox ${checked ? "checked" : ""}">${checked ? "✓" : ""}</span><span class="md-task-text">${formatInlineMarkdown(taskMatch[2])}</span></li>`
             );
           } else {
             items.push(`<li style="margin-left:${indentPx}px;">${formatInlineMarkdown(itemText)}</li>`);
@@ -1701,7 +1708,7 @@ window.VibeRendererRegistry = (function () {
     }
 
     if (inCode && codeBuf.join("\n").trim()) {
-      out.push(renderFencedCodeBlock(codeLang, codeBuf.join("\n")));
+      out.push(renderFencedCodeBlock(codeLang, codeBuf.join("\n"), fenceLine));
     }
 
     if (out.length === 0) return "";
@@ -1904,6 +1911,7 @@ window.VibeRendererRegistry = (function () {
     [".ini", { id: "conf", tag: "CONF", icon: "⚙️", commentLine: "#", commentBlock: null }],
     [".env", { id: "conf", tag: "CONF", icon: "⚙️", commentLine: "#", commentBlock: null }],
     [".csv", { id: "csv", tag: "CSV", icon: "📊", commentLine: "#", commentBlock: null }],
+    [".tsv", { id: "tsv", tag: "TSV", icon: "📊", commentLine: "#", commentBlock: null }],
   ]);
 
   function getLanguageMeta(filename) {
@@ -2821,21 +2829,11 @@ window.VibeRendererRegistry = (function () {
     });
   }
 
-  registerFormat([".csv"], function renderCsvTableSegment(rawText, seg) {
+  registerFormat([".csv", ".tsv"], function renderDelimitedTable(rawText, seg, filename) {
     if (!rawText || !rawText.trim()) return "";
-    const lines = rawText.trim().split(/\r?\n/).filter((l) => l.trim().length > 0);
-    if (lines.length === 0) return "";
-    const rows = lines.slice(0, 100).map((ln) => ln.split(",").map((cell) => cell.trim()));
-    const header = rows[0] || [];
-    const body = rows.slice(1);
-    const thHtml = header.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
-    const trHtml = body
-      .map((r) => `<tr>${r.map((c) => `<td><code>${escapeHtml(c)}</code></td>`).join("")}</tr>`)
-      .join("");
-    const trunc = lines.length > 100 ? `<div class="panel-desc" style="margin-top:8px;">仅预览前 100 行（共 ${lines.length} 行，只读表视图）</div>` : "";
-    return `<div class="segment-py-wrap csv-table-card" data-seg-id="${seg.id}">
-      <div class="csv-table-wrap"><table class="md-table"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>${trunc}
-    </div>`;
+    // The explorer reads the original segment after mounting. Keep a text preview as fallback.
+    const preview = escapeHtml(rawText.slice(0, 2400)) + (rawText.length > 2400 ? "…" : "");
+    return `<div class="csv-table-card" data-format="${/\.tsv$/i.test(filename) ? "tsv" : "csv"}" data-seg-id="${escapeHtml(seg.id)}"><pre class="md-code-block">${preview}</pre></div>`;
   });
 
   registerFormat([".tex"], function renderCodeFallback(rawText, seg) {

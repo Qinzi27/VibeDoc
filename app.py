@@ -186,6 +186,13 @@ def safe_resolve_ui_path(rel_path: str) -> Path:
 # 本机回环主机名。Host / Origin 头只接受这些名字（以及 --host 显式指定的地址），
 # 用于阻断 DNS 重绑定与跨站请求伪造 (CSRF)。
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+HUMAN_CONFIRM_ROUTES = frozenset({
+    "/api/workspace/git/action",
+    "/api/review/proposals/decision",
+    "/api/review/proposals/apply",
+    "/api/review/authorizations",
+    "/api/review/authorizations/revoke",
+})
 
 
 def get_workspace_payload(preferred_file: str = "") -> dict:
@@ -406,6 +413,34 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             server.vibedoc_last_activity = time.monotonic()
         return False
 
+    def _verify_human_confirmation(self, route: str, data: dict):
+        """
+        桌面端原生人工确认通道守卫（安全待办第 4 条方案 3）：
+        当后端由桌面壳以 --confirm-secret-stdin 启动时，高权限动作必须携带匹配的
+        X-VibeDoc-Confirm-Secret（仅存在于桌面壳与后端内存，绝不暴露给网页 JS 或任何 HTTP 响应）。
+        校验通过记录 host_actor='human_ui'；缺失或不匹配一律返回 403，不写入任何审查历史。
+        未启用桌面确认密钥（独立 python3 app.py 浏览器模式）时保持向后兼容，如实记为 'local_api'。
+        """
+        requires_confirm = (
+            route in HUMAN_CONFIRM_ROUTES
+            or (route == "/api/lab/apply" and isinstance(data, dict) and data.get("confirmed") is True)
+        )
+        if not requires_confirm:
+            return True, "local_api"
+        server = getattr(self, "server", None)
+        expected = getattr(server, "vibedoc_confirm_secret", "") if server is not None else ""
+        if not expected:
+            return True, "local_api"
+        provided = (self.headers.get("X-VibeDoc-Confirm-Secret") or "").strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            self._fail(
+                "human_confirmation_required",
+                "此操作需在 VibeDoc 桌面应用的原生确认窗口中由人工确认 / Native desktop human confirmation required",
+                403,
+            )
+            return False, ""
+        return True, "human_ui"
+
     def _read_raw_body_bytes(self) -> bytes:
         raw_len = self.headers.get("Content-Length", "0")
         try:
@@ -460,6 +495,31 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             traceback.print_exc(file=sys.stderr)
             if not self._responded:
                 self._fail("internal_error", "服务器内部错误 / Internal server error", 500)
+
+    def _workspace_git(self, action, params):
+        if REMOTE_AGENT_MODE or REMOTE_SSH_MANAGER.is_connected():
+            return self._fail("git_local_only", "Git tools require a local workspace", 403)
+        root = get_active_workspace()
+        if params.get("workspace") != str(root):
+            return self._fail("workspace_changed", "工作区已切换 / Workspace changed", 409)
+        try:
+            if action == "action":
+                if not self._verify_human_confirmation("/api/workspace/git/action", params)[0]:
+                    return
+                from core.git_operations import perform
+                result = perform(root, params)
+            elif action == "status":
+                from core.git_operations import status
+                result = status(root)
+            elif action == "tasks":
+                from core.git_tasks import report
+                result = report(core.review_service.get_review_service(root, reconcile_on_init=False))
+            else:
+                from core.git_history_view import graph, blame
+                result = {"graph": graph, "blame": blame}[action](root, params)
+            self._send_json({"ok": True, "workspace_path": str(root), **result})
+        except core.review_service.ReviewError as err:
+            self._send_json(err.to_payload(), err.http_status)
 
     def _get_map_git(self, route, params):
         """Local, read-only map requests, bound to one workspace per request."""
@@ -546,6 +606,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/health":
+            server = getattr(self, "server", None)
             self._send_json({
                 "ok": True,
                 "version": APP_VERSION,
@@ -553,6 +614,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 "packaged": is_packaged_runtime(),
                 "pid": os.getpid(),
                 "remote_agent": REMOTE_AGENT_MODE,
+                "human_confirm_required": bool(getattr(server, "vibedoc_confirm_secret", "")) if server is not None else False,
                 "remote": None if REMOTE_AGENT_MODE else REMOTE_SSH_MANAGER.get_active_session_public(),
             })
             return
@@ -565,6 +627,13 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
         # =====================================================================
         # Remote-SSH 本地会话与隧道管理 API (GET /api/remote/*)
         # =====================================================================
+        if route in ("/api/workspace/git/graph", "/api/workspace/git/blame",
+                     "/api/workspace/git/status", "/api/workspace/git/tasks"):
+            params = parse_qs(parsed_url.query, keep_blank_values=True)
+            if any(len(values) != 1 for values in params.values()):
+                return self._fail("invalid_params", "Repeated Git query parameter", 400)
+            return self._workspace_git(route.rsplit("/", 1)[1], {k: v[0] for k, v in params.items()})
+
         if route in ("/api/workspace/project-map/git", "/api/workspace/project-map/git/history"):
             self._get_map_git(route, parse_qs(parsed_url.query, keep_blank_values=True))
             return
@@ -947,6 +1016,9 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             self._fail("invalid_json_body", f"无效的 JSON 请求体: {err}", 400)
             return
 
+        if route == "/api/workspace/git/action":
+            return self._workspace_git("action", data)
+
         if route in ("/api/workspace/project-map/git/preview", "/api/workspace/project-map/git/proposal",
                      "/api/workspace/project-map/git/definition"):
             if REMOTE_AGENT_MODE or REMOTE_SSH_MANAGER.is_connected():
@@ -1092,6 +1164,11 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
             route.startswith("/api/update/") or route in ("/api/open_external", "/api/workspace/pick")
         ):
             self._fail("forbidden_in_remote_agent", "远端代理不支持此本机桌面操作", 403)
+            return
+
+        # 桌面壳人工确认守卫：在本地处理与 Remote-SSH 反代之前统一拦截缺密钥的高权限请求
+        confirm_ok, confirmed_actor = self._verify_human_confirmation(route, data)
+        if not confirm_ok:
             return
 
         # 当本地处于活跃 Remote-SSH 会话时，透明反代所有非本机管理类 POST 路由到远端代理
@@ -1293,7 +1370,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                         decision=str(data.get("decision", "")).strip(),
                         reason=str(data.get("reason", "")),
                         waived_check_ids=data.get("waived_check_ids") if isinstance(data.get("waived_check_ids"), list) else None,
-                        host_actor="local_api",
+                        host_actor=confirmed_actor,
                     )
                     self._send_json(out, 200)
                     return
@@ -1323,12 +1400,12 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                     pid = str(data.get("proposal_id", "")).strip()
                     exp_rev = data.get("revision")
                     idem_key = str(data.get("idempotency_key", "")).strip()
-                    # 绝不采信请求体中的 passed / approved / actor 字段；HTTP 调用如实记录为 local_api
+                    # 绝不采信请求体中的 passed / approved / actor 字段；仅当桌面壳确认密钥校验通过才记为 human_ui
                     out = svc.apply_proposal(
                         pid,
                         expected_revision=int(exp_rev) if exp_rev is not None else None,
                         idempotency_key=idem_key,
-                        host_actor="local_api",
+                        host_actor=confirmed_actor,
                     )
                     self._send_json(out, 200)
                     return
@@ -1346,14 +1423,14 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                         expires_at=float(data["expires_at"]) if data.get("expires_at") is not None else None,
                         max_applies=int(data["max_applies"]) if data.get("max_applies") is not None else None,
                         reason=str(data.get("reason", "")),
-                        host_actor="local_api",
+                        host_actor=confirmed_actor,
                     )
                     self._send_json({"ok": True, "authorization": auth}, 200)
                     return
 
                 if route == "/api/review/authorizations/revoke":
                     aid = str(data.get("auth_id", "")).strip()
-                    auth = svc.revoke_task_authorization(aid, host_actor="local_api")
+                    auth = svc.revoke_task_authorization(aid, host_actor=confirmed_actor)
                     self._send_json({"ok": True, "authorization": auth}, 200)
                     return
 
@@ -1800,6 +1877,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                     reason=str(data.get("reason", "Applied via Lab Review")),
                     source_kind="agent_sandbox",
                     verified_by_host=True,
+                    is_demo=data.get("is_demo") is True,
                     task_auth_id=str(data.get("task_auth_id", "")).strip(),
                     run_checks_now=True,
                 )
@@ -1819,7 +1897,12 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 # 未有任务级授权时，仅当人工在宿主 UI 显式确认 (confirmed=True) 才签发修订级批准
                 if not gate["can_apply"]:
                     if data.get("confirmed") is True:
-                        svc.record_decision(pid, decision="approved", reason="Lab local API confirmation", host_actor="local_api")
+                        svc.record_decision(
+                            pid,
+                            decision="approved",
+                            reason="Lab desktop human confirmation" if confirmed_actor == "human_ui" else "Lab local API confirmation",
+                            host_actor=confirmed_actor,
+                        )
                     else:
                         self._send_json({
                             "ok": False,
@@ -1833,7 +1916,7 @@ class VibeDocRequestHandler(BaseHTTPRequestHandler):
                 applied = svc.apply_proposal(
                     pid,
                     idempotency_key=str(data.get("idempotency_key", "")).strip(),
-                    host_actor="local_api",
+                    host_actor=confirmed_actor,
                 )
             except core.review_service.ReviewError as err:
                 payload = err.to_payload()
@@ -2330,9 +2413,25 @@ def main():
     parser.add_argument("--parent-pid", type=int, default=0, help="桌面启动器父进程 PID（退出时自动关闭后端）")
     parser.add_argument("--workspace", default="", help="启动时直接激活指定工作区目录")
     parser.add_argument("--remote-agent", action="store_true", help="以 Remote-SSH 轻量远端代理模式运行")
+    parser.add_argument("--confirm-secret-stdin", action="store_true", help="从 stdin 读取桌面壳一次性人工确认密钥")
     parser.add_argument("--exit-on-stdin-eof", action="store_true", help="当 stdin 关闭时自动优雅退出（防远端孤儿进程）")
     parser.add_argument("--idle-timeout", type=int, default=1800, help="远端代理无请求自动退出秒数（0 表示关闭）")
     args = parser.parse_args()
+
+    confirm_secret = ""
+    if args.confirm_secret_stdin and not args.remote_agent:
+        raw_secret_line = sys.stdin.readline().strip()
+        if raw_secret_line.startswith("CONFIRM_SECRET="):
+            raw_secret_line = raw_secret_line[len("CONFIRM_SECRET="):].strip()
+        if (
+            not raw_secret_line
+            or len(raw_secret_line) < 32
+            or len(raw_secret_line) > 256
+            or any(ch.isspace() or ord(ch) < 33 or ord(ch) > 126 for ch in raw_secret_line)
+        ):
+            print("Invalid or missing confirmation secret on stdin (--confirm-secret-stdin)", file=sys.stderr, flush=True)
+            sys.exit(2)
+        confirm_secret = raw_secret_line
 
     remote_token = ""
     if args.remote_agent:
@@ -2398,6 +2497,8 @@ def main():
     if remote_token:
         server.vibedoc_remote_token = remote_token
         server.vibedoc_last_activity = time.monotonic()
+    if confirm_secret:
+        server.vibedoc_confirm_secret = confirm_secret
 
     actual_port = server.server_address[1]
     url = f"http://{args.host}:{actual_port}"

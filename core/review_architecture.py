@@ -23,7 +23,7 @@ def _normalize(text):
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _imports(path, raw, files, modules, empty_packages, *, locate):
+def _imports(path, raw, files, modules, empty_packages, *, locate, path_aliases=None):
     """Resolve the same unambiguous static imports as Project Map, without calls."""
     text = _normalize(raw.decode("utf-8-sig"))
     lines = {} if locate else None
@@ -34,11 +34,11 @@ def _imports(path, raw, files, modules, empty_packages, *, locate):
                 raise ValueError("AST budget")
         targets = project_map._import_targets(tree, path, modules, empty_packages, lines=lines)
         return {p.as_posix(): lines[p] if locate else None for p in targets}
-    targets = workspace_collab._js_map_imports(text, path.as_posix(), files, lines=lines)
+    targets = workspace_collab._js_map_imports(text, path.as_posix(), files, lines=lines, path_aliases=path_aliases)
     return {p: lines[p] if locate else None for p in targets}
 
 
-def _edges(sources, files, modules, target, deadline, cache):
+def _edges(sources, files, modules, target, deadline, cache, path_aliases=None):
     # A formerly empty __init__.py can now re-export a name. In this case
     # callers must be re-resolved even though their own source did not change.
     empty = {path for path, raw in sources.items() if path.name == "__init__.py" and not raw}
@@ -47,7 +47,7 @@ def _edges(sources, files, modules, target, deadline, cache):
         if time.monotonic() >= deadline:
             raise ValueError("time budget")
         if path not in cache:
-            cache[path] = _imports(path, raw, files, modules, empty, locate=path == target)
+            cache[path] = _imports(path, raw, files, modules, empty, locate=path == target, path_aliases=path_aliases)
         for dest, line in sorted(cache[path].items()):
             if len(edges) >= project_map._MAX_EDGES:
                 raise ValueError("edge budget")
@@ -64,8 +64,9 @@ def _compare(sources: dict[str, bytes], target_path: str, candidate: bytes, *, f
         deadline = time.monotonic() + project_map._MAX_SECONDS
     if files is None:
         files = set(sources)
+    code_count = sum(1 for rel in sources if Path(rel).suffix.lower() in _SOURCE)
     if (target_path not in sources or len(files) > project_map._MAX_ENTRIES
-            or len(sources) > project_map._MAX_FILES):
+            or code_count > project_map._MAX_FILES):
         return {"status": "incomplete"}
     if Path(target_path).suffix.lower() not in _SOURCE:
         return {"status": "unsupported"}
@@ -87,14 +88,15 @@ def _compare(sources: dict[str, bytes], target_path: str, candidate: bytes, *, f
     target = Path(target_path)
     code = {Path(rel): sources[rel] for rel in sorted(sources) if Path(rel).suffix.lower() in _SOURCE}
     modules = _module_index(path for path in code if path.suffix.lower() == ".py")
+    path_aliases = workspace_collab._ts_aliases_from_sources(sources)
     cache = {}
     try:
-        before = _edges(code, files, modules, target, deadline, cache)
+        before = _edges(code, files, modules, target, deadline, cache, path_aliases=path_aliases)
         code[target] = candidate
         del cache[target]
         if target.name == "__init__.py" and bool(candidate) != bool(original):
             cache = {p: links for p, links in cache.items() if p.suffix.lower() != ".py"}
-        after = _edges(code, files, modules, target, deadline, cache)
+        after = _edges(code, files, modules, target, deadline, cache, path_aliases=path_aliases)
     except (SyntaxError, UnicodeError):
         return {"status": "partial"}
     except (ValueError, RuntimeError, OverflowError, MemoryError):
@@ -132,16 +134,28 @@ def preview(root: Path, files, target_path: str, base_text: str, candidate_text:
             return {"status": "incomplete"}
 
         sources, stamps = {}, {}
+        source_count = 0
         remaining = project_map._MAX_BYTES
+        has_js_sources = any(Path(rel).suffix.lower() in workspace_collab._JS_EXTENSIONS for rel in inventory)
+        active_ts_config = (
+            next((cfg for cfg in workspace_collab._TS_CONFIG_NAMES if cfg in inventory), None)
+            if has_js_sources else None
+        )
         for rel in sorted(inventory):
             if time.monotonic() >= deadline:
                 return {"status": "incomplete"}
             path = Path(rel)
-            if path.suffix.lower() not in _SOURCE:
+            is_ts_cfg = active_ts_config is not None and rel == active_ts_config
+            if path.suffix.lower() not in _SOURCE and not is_ts_cfg:
                 continue
-            if len(sources) >= project_map._MAX_FILES:
-                return {"status": "incomplete"}
-            limit = min(project_map._MAX_SOURCE_CHARS, remaining)
+            if not is_ts_cfg:
+                if source_count >= project_map._MAX_FILES:
+                    return {"status": "incomplete"}
+                source_count += 1
+            limit = min(
+                workspace_collab._MAX_TS_CONFIG_BYTES if is_ts_cfg else project_map._MAX_SOURCE_CHARS,
+                remaining,
+            )
             stamps[path] = _stamp(root / path)
             raw = project_map._read_source(root, path, limit)
             if len(raw) > limit:

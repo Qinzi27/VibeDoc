@@ -174,12 +174,12 @@ window.VibeProjectMap = (function () {
     return data;
   }
 
-  async function refresh(target = null) {
+  async function refresh(target = null, pair = null) {
     if (!active) return;
     if (diskTimer) clearTimeout(diskTimer);
     const keepAlerts = target || (level === "architecture" && !timeline && architecture?.regressions?.expanded);
-    const resume = timeline && model?.data.workspace_path === pathNow() && !sessionNow()
-      ? timeline.selected() : null;
+    const resume = pair || (timeline && model?.data.workspace_path === pathNow() && !sessionNow()
+      ? timeline.selected() : null);
     if (resume) level = "architecture";
     timeline = null;
     const priorHealth = level === "health" ? health?.preferences() : null;
@@ -778,6 +778,8 @@ window.VibeProjectMap = (function () {
     return `<header class="pm-head">
       <h2>${icon("git-branch",18)}${t("项目架构","Project Map")}</h2>
       <span class="pm-scope" title="${esc(model.data.workspace_path)}">${esc(host().getState().workspaceProfile?.name)}</span>
+      ${sessionNow() ? "" : `<button class="pm-btn" type="button" data-action="git-tools" aria-haspopup="dialog">
+        ${icon("git-branch")}${t("Git 工具","Git tools")}</button>`}
       ${scope}${trendToggle}${overlay}
       <button class="pm-btn" type="button" data-action="refresh">${icon("refresh-cw")}${t("刷新","Refresh")}</button>
       </header>
@@ -1054,6 +1056,7 @@ window.VibeProjectMap = (function () {
     const btn = event.target.closest("button");
     if (!btn || btn.disabled) return;
     const d = btn.dataset;
+    if (d.action === "git-tools") return window.VibeGitWorkbench.open();
     if (d.action === "refresh") return refresh();
     if (!model || loading) return;
     if (d.action==="imports-only" && inspected) {
@@ -1355,6 +1358,25 @@ window.VibeProjectMap = (function () {
     }
   }
 
+  function showGit(pair = null) {
+    if (sessionNow()) return;
+    const running = active;
+    timeline = trace = pendingFile = alertTarget = null;
+    trendMode = heatEnabled = false;
+    level = pair ? "architecture" : "git";
+    gitView = {};
+    if (!running) {
+      activationPair = pair;
+      document.querySelector('.mode-tab[data-mode="project"]')?.click();
+      activationPair = null;
+      return;
+    }
+    if (!active) return;
+    const stage = root.closest(".main-stage");
+    if (stage) stage.scrollTop = 0;
+    return refresh(null, pair);
+  }
+
   function focusFile(path) {
     if (loading || !model) pendingFile = path;
     else if (model.files.has(path)) goTo("file",path);
@@ -1506,6 +1528,7 @@ window.VibeProjectMap = (function () {
       }).observe(root);
     }
   }
+  let activationPair;
   function onActivate() {
     if (active) return;
     active = true;
@@ -1517,7 +1540,7 @@ window.VibeProjectMap = (function () {
     }
     const stage = root.closest(".main-stage");
     if (stage) stage.scrollTop = 0;
-    return refresh(alertTarget);
+    return refresh(alertTarget, activationPair);
   }
   function onDeactivate() {
     if (!active) return;
@@ -1536,5 +1559,5 @@ window.VibeProjectMap = (function () {
     pendingFile = null;
     ++generation;
   }
-  return {init,onActivate,onDeactivate,focusFile,comparisonOptions};
+  return {init,onActivate,onDeactivate,focusFile,comparisonOptions,showGit,refresh};
 })();

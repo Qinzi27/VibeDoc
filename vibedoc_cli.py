@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
+from core import arch_engine, map_layout, map_rules
 from core.content_adapters import parse_json_strict
 from core.platform_utils import configure_stdio_utf8
 from core.review_service import ReviewError, ReviewService
@@ -102,10 +103,114 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ("export", "Print a full JSON review report / 导出完整 JSON 审查报告"),
     ):
         commands.add_parser(name, help=help_text).add_argument("proposal_id")
+
+    arch_cmd = commands.add_parser("arch", help="Architecture rules & static graph gate / 架构规则与静态依赖门禁")
+    arch_sub = arch_cmd.add_subparsers(dest="arch_action", required=True)
+    arch_check = arch_sub.add_parser("check", help="Check workspace import graph, cycles, and architecture rules / 检查静态依赖、循环与架构规则")
+    arch_check.add_argument("--rules", type=Path, default=None, help="Explicit rules JSON path / 显式指定规则 JSON 路径")
+    arch_check.add_argument("--no-local-rules", action="store_true", help="Do not fall back to local desktop rules / 不回退本机桌面规则")
+    arch_check.add_argument("--fail-on-cycle", action="store_true", help="Exit 1 if any file or module cycle exists / 存在文件或模块循环依赖时返回 1")
+    arch_check.add_argument("--fail-on-module-cycle", action="store_true", help="Exit 1 if any module cycle exists / 存在模块循环依赖时返回 1")
+    arch_check.add_argument("--fail-on-violation", action="store_true", help="Exit 1 on any rule violation (including warn) / 存在任意规则违例即返回 1")
+    arch_check.add_argument("--coupling-threshold", type=int, default=None, help="High-coupling degree threshold (1..100) / 高耦合模块度阈值")
+    arch_check.add_argument("--format", choices=("json", "markdown"), default="json", help="Output format / 输出格式")
+
+    arch_init = arch_sub.add_parser("init-rules", help="Create or export repo-shareable .vibedoc/arch-rules.json / 生成团队可提交的架构规则文件")
+    arch_init.add_argument("--from-local", action="store_true", help="Seed rules from local VibeDoc desktop rule store / 从本机桌面规则导出")
+    arch_init.add_argument("--output", type=Path, default=None, help="Output file path (default .vibedoc/arch-rules.json) / 输出路径")
+    arch_init.add_argument("--severity", choices=("warn", "block"), default="warn", help="Default severity for exported rules / 导出规则默认严重级别")
+    arch_init.add_argument("--fail-on-cycles", action="store_true", help="Set fail_on_cycles=true in generated file / 启用循环依赖阻断")
+    arch_init.add_argument("--fail-on-module-cycles", action="store_true", help="Set fail_on_module_cycles=true in generated file / 启用模块循环阻断")
+    arch_init.add_argument("--force", action="store_true", help="Overwrite existing output file / 覆盖已有文件")
+
+    impact_cmd = commands.add_parser("impact", help="Trace 1-hop and 2-hop importers and Python callers / 追踪文件与符号上下游影响")
+    impact_cmd.add_argument("path", help="Workspace-relative file path / 工作区相对文件路径")
+    impact_cmd.add_argument("--symbol", default=None, help="Optional Python function or Class.method filter / 可选 Python 函数过滤")
+
+    preflight_cmd = commands.add_parser("preflight", help="In-memory pre-apply architecture preflight / 候选稿应用前内存架构前检")
+    preflight_cmd.add_argument("target_path", help="Workspace-relative target file path / 工作区相对目标文件路径")
+    preflight_cmd.add_argument("candidate_file", help="UTF-8 candidate file or - for stdin / 候选稿文件或 - (stdin)")
+    preflight_cmd.add_argument("--rules", type=Path, default=None, help="Explicit rules JSON path / 显式指定规则 JSON 路径")
+    preflight_cmd.add_argument("--no-local-rules", action="store_true", help="Do not fall back to local desktop rules / 不回退本机桌面规则")
+    preflight_cmd.add_argument("--base-digest", default=None, help="Optional expected SHA-256 base digest / 可选基线 SHA-256 摘要")
+    preflight_cmd.add_argument("--fail-on-new-cycle", action="store_true", help="Exit 1 if candidate introduces/expands any cycle / 引入或扩大循环依赖时返回 1")
+    preflight_cmd.add_argument("--fail-on-new-violation", action="store_true", help="Exit 1 if candidate introduces any rule violation / 引入任意新违例即返回 1")
+    preflight_cmd.add_argument("--format", choices=("json", "markdown"), default="json", help="Output format / 输出格式")
+
     args = parser.parse_args(argv)
     try:
         if not args.workspace.is_dir():
             raise ReviewError("invalid_workspace", "Workspace directory does not exist / 工作区目录不存在")
+
+        if args.command == "arch":
+            if args.arch_action == "check":
+                if args.coupling_threshold is not None and not 1 <= args.coupling_threshold <= 100:
+                    raise arch_engine.ArchEngineError("invalid_input", "coupling-threshold must be between 1 and 100")
+                report = arch_engine.analyze_workspace_architecture(
+                    args.workspace,
+                    rules_path=args.rules,
+                    include_local_rules=not args.no_local_rules,
+                    coupling_threshold=args.coupling_threshold,
+                    fail_on_cycles=True if args.fail_on_cycle else None,
+                    fail_on_module_cycles=True if (args.fail_on_module_cycle or args.fail_on_cycle) else None,
+                    fail_on_any_violation=args.fail_on_violation,
+                )
+                if args.format == "markdown":
+                    sys.stdout.write(arch_engine.format_arch_report_markdown(report))
+                else:
+                    print(json.dumps(report, ensure_ascii=False, indent=2))
+                return 0 if report["passed"] else 1
+
+            if args.arch_action == "init-rules":
+                ws = args.workspace.resolve(strict=True)
+                seed_rules = []
+                if args.from_local:
+                    pid = map_layout.layout_id(str(ws))
+                    local = map_rules.load_rules(pid)
+                    seed_rules = [
+                        {
+                            "kind": r["kind"],
+                            "from": r["from"],
+                            "to": r["to"],
+                            "severity": args.severity,
+                        }
+                        for r in local.get("rules", [])
+                    ]
+                saved = arch_engine.save_repo_rules(
+                    ws,
+                    seed_rules,
+                    output_path=args.output,
+                    fail_on_cycles=args.fail_on_cycles,
+                    fail_on_module_cycles=args.fail_on_module_cycles,
+                    overwrite=args.force,
+                )
+                print(json.dumps(saved, ensure_ascii=False, indent=2))
+                return 0
+
+        if args.command == "impact":
+            report = arch_engine.analyze_file_impact(args.workspace, args.path, symbol=args.symbol)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "preflight":
+            raw_cand = sys.stdin.buffer.read() if args.candidate_file == "-" else Path(args.candidate_file).read_bytes()
+            cand_text = raw_cand.decode("utf-8-sig")
+            report = arch_engine.preflight_candidate_architecture(
+                args.workspace,
+                args.target_path,
+                cand_text,
+                base_digest=args.base_digest,
+                rules_path=args.rules,
+                include_local_rules=not args.no_local_rules,
+                fail_on_new_cycle=args.fail_on_new_cycle,
+                fail_on_new_violation=args.fail_on_new_violation,
+            )
+            if args.format == "markdown":
+                sys.stdout.write(arch_engine.format_arch_report_markdown(report))
+            else:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0 if report["passed"] else 1
+
         envelope = _load_proposal(args.file, args.format) if args.command == "import" else None
         service = ReviewService(args.workspace, data_dir=args.data_dir, reconcile_on_init=False)
         if envelope is not None:
@@ -117,7 +222,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "check":
             return {"ALLOWED": 0, "BLOCKED": 1, "NEEDS_REVIEW": 3}[detail["gate"]["policy_outcome"]]
         return 0
-    except ReviewError as error:
+    except (ReviewError, arch_engine.ArchEngineError) as error:
         problem = error.to_payload()
     except (UnicodeError, RecursionError) as error:
         problem = ReviewError("invalid_input", str(error)).to_payload()

@@ -89,7 +89,7 @@ window.VibeReview = (function () {
 
   function formatActorLabel(actor) {
     if (actor === "local_api") return txt("经本地接口 (local_api)", "Local API (local_api)");
-    if (actor === "human_ui") return txt("宿主界面 (human_ui)", "Host UI (human_ui)");
+    if (actor === "human_ui") return txt("人工桌面确认 (human_ui)", "Human Confirmed (human_ui)");
     if (actor === "external_unknown") return txt("外部未确认 (external_unknown)", "External Unconfirmed");
     if (actor === "demo_simulator") return txt("服务端演示夹具", "Server Fixture");
     if (actor === "system") return txt("系统检查器", "System");
@@ -165,6 +165,29 @@ window.VibeReview = (function () {
       throw err;
     }
     return data;
+  }
+
+  async function apiConfirmedPost(url, body, meta) {
+    const bridge = window.VibeNativeShellBridge;
+    if (bridge && typeof bridge.confirmedPost === "function" && bridge.canConfirmNative && bridge.canConfirmNative()) {
+      const res = await bridge.confirmedPost(url, body || {}, meta || {});
+      if (res && res.cancelled) {
+        const err = new Error(txt("已取消桌面原生确认", "Native confirmation cancelled"));
+        err.code = "cancelled";
+        err.cancelled = true;
+        throw err;
+      }
+      const data = (res && res.data) || {};
+      if ((!res || !res.ok) && !data.ok) {
+        const err = new Error(data.error || `HTTP ${(res && res.status) || 0}`);
+        err.code = data.error_code || "http_error";
+        err.status = (res && res.status) || 0;
+        err.payload = data;
+        throw err;
+      }
+      return data;
+    }
+    return apiPost(url, body);
   }
 
   function syncSelectionFromDetail() {
@@ -295,6 +318,8 @@ window.VibeReview = (function () {
         title: state.creatorTitle.trim(),
         reason: state.creatorReason.trim() || txt("审查候选变更", "Review candidate change"),
         task_auth_id: state.creatorTaskAuthId,
+        source_kind: state.creatorSourceKind,
+        is_demo: state.creatorSourceKind === "demo_simulator",
         run_checks_now: true,
       };
       Object.assign(body, candidate);
@@ -467,13 +492,24 @@ window.VibeReview = (function () {
     state.busyAction = "decision";
     render();
     try {
-      const out = await apiPost("/api/review/proposals/decision", {
-        proposal_id: state.selectedProposalId,
-        expected_binding_digest: state.detail.revision.binding_digest,
-        decision,
-        reason: state.decisionReason.trim(),
-        waived_check_ids: waivedIds || undefined,
-      });
+      const out = await apiConfirmedPost(
+        "/api/review/proposals/decision",
+        {
+          proposal_id: state.selectedProposalId,
+          expected_binding_digest: state.detail.revision.binding_digest,
+          decision,
+          reason: state.decisionReason.trim(),
+          waived_check_ids: waivedIds || undefined,
+        },
+        {
+          title: txt("确认记录审查决定", "Confirm Review Decision"),
+          detail: txt(
+            `目标文件：${state.detail.proposal.target_path}\n决定：${decision}`,
+            `Target: ${state.detail.proposal.target_path}\nDecision: ${decision}`
+          ),
+          confirmLabel: txt("确认决定", "Confirm Decision"),
+        }
+      );
       state.detail = out.proposal;
       state.decisionReason = "";
       state.banner = {
@@ -482,7 +518,11 @@ window.VibeReview = (function () {
       };
       await refreshListAndHistoryOnly();
     } catch (err) {
-      state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      if (err && err.cancelled) {
+        state.banner = { kind: "info", text: txt("已取消决定操作", "Decision cancelled") };
+      } else {
+        state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      }
     } finally {
       state.busyAction = "";
       render();
@@ -497,11 +537,22 @@ window.VibeReview = (function () {
     state.busyAction = "apply";
     render();
     try {
-      const out = await apiPost("/api/review/proposals/apply", {
-        proposal_id: state.selectedProposalId,
-        revision: revNum,
-        idempotency_key: idemKey,
-      });
+      const out = await apiConfirmedPost(
+        "/api/review/proposals/apply",
+        {
+          proposal_id: state.selectedProposalId,
+          revision: revNum,
+          idempotency_key: idemKey,
+        },
+        {
+          title: txt("确认写入磁盘文件", "Confirm Write to Disk"),
+          detail: txt(
+            `将提案 ${state.selectedProposalId} (rev ${revNum}) 原子写入：\n${targetPath}`,
+            `Atomically apply proposal ${state.selectedProposalId} (rev ${revNum}) to:\n${targetPath}`
+          ),
+          confirmLabel: txt("确认并写入", "Confirm & Apply"),
+        }
+      );
       state.detail = out.proposal;
       state.banner = {
         kind: "ok",
@@ -530,8 +581,12 @@ window.VibeReview = (function () {
         })
       );
     } catch (err) {
-      state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
-      await selectProposal(state.selectedProposalId);
+      if (err && err.cancelled) {
+        state.banner = { kind: "info", text: txt("已取消应用写入", "Apply cancelled") };
+      } else {
+        state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+        await selectProposal(state.selectedProposalId);
+      }
     } finally {
       state.busyAction = "";
       render();
@@ -630,11 +685,22 @@ window.VibeReview = (function () {
     state.busyAction = "auth";
     render();
     try {
-      await apiPost("/api/review/authorizations", form);
+      await apiConfirmedPost("/api/review/authorizations", form, {
+        title: txt("确认创建任务级授权", "Confirm Task Authorization"),
+        detail: txt(
+          `授权名称：${form.title || "(未命名)"}\n允许路径：${(form.allowed_paths || []).join(", ")}`,
+          `Title: ${form.title || "(untitled)"}\nAllowed paths: ${(form.allowed_paths || []).join(", ")}`
+        ),
+        confirmLabel: txt("确认创建授权", "Create Authorization"),
+      });
       state.banner = { kind: "ok", text: txt("已创建任务级授权", "Created task authorization") };
       await refreshAll();
     } catch (err) {
-      state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      if (err && err.cancelled) {
+        state.banner = { kind: "info", text: txt("已取消创建授权", "Authorization creation cancelled") };
+      } else {
+        state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      }
     } finally {
       state.busyAction = "";
       render();
@@ -645,11 +711,19 @@ window.VibeReview = (function () {
     state.busyAction = "auth";
     render();
     try {
-      await apiPost("/api/review/authorizations/revoke", { auth_id: authId });
+      await apiConfirmedPost("/api/review/authorizations/revoke", { auth_id: authId }, {
+        title: txt("确认撤销任务级授权", "Confirm Revoke Authorization"),
+        detail: txt(`撤销后该授权 (${authId}) 将立即失效。`, `Authorization (${authId}) will be revoked immediately.`),
+        confirmLabel: txt("确认撤销", "Revoke"),
+      });
       state.banner = { kind: "warn", text: txt("已撤销该任务级授权", "Revoked task authorization") };
       await refreshAll();
     } catch (err) {
-      state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      if (err && err.cancelled) {
+        state.banner = { kind: "info", text: txt("已取消撤销操作", "Revoke cancelled") };
+      } else {
+        state.banner = { kind: "err", text: `[${err.code || "error"}] ${err.message}` };
+      }
     } finally {
       state.busyAction = "";
       render();
@@ -2824,6 +2898,7 @@ window.VibeReview = (function () {
           title: o.title || `Candidate: ${o.targetPath.split("/").pop()}`,
           reason: o.reason || txt("来自协作 Lab 的候选修改", "Candidate sent from Collab Lab"),
           is_demo: Boolean(o.isDemo),
+          source_kind: o.sourceKind || "external_unknown",
           run_checks_now: true,
         });
         state.activeSubTab = "changes";

@@ -22,6 +22,27 @@ from checkout.order import DEFAULT_QUANTITY
 
 在预览版按 `⌘4` / `Ctrl+4` 打开「变更审查」，选择 **预检示例 → 候选稿 L1**，就能从预警定位到这行代码。示例只读，无需连接模型或创建提案。[查看示例源码](core/review_architecture.py#L177-L192) · [了解预检](docs/CHANGE_REVIEW.md)
 
+## 从长文档找到一行数据
+
+**当前源码新增**　按 `⌘1` / `Ctrl+1` 进入「架构渲染」，打开[耗时对比示例](examples/content_tour/README.md)。点击顶部的「表格」，就能在大纲里找到耗时对比。点表头摘要跳到表格，点行号查看原文。
+
+选 **探索表格 → 条形图 → 变化 ms**。在这组模拟数据里，建立索引多用了 22 ms。点对应的条形会回到该行。试着在大纲筛选「未完成」，勾选一项，再按 `⌘S` / `Ctrl+S` 保存。
+
+[打开示例 CSV](examples/content_tour/timing.csv) · [内容导航、任务与 CSV / TSV 图表](docs/GUIDE.md#内容导航与表格) · [命令行与 MCP 接入](docs/GUIDE.md#cli-与-mcp)
+
+## 从 Git 提交追到具体改动
+
+**当前源码新增**　用 `⌘O` / `Ctrl+O` 打开本机仓库根目录，点侧栏 **Git**，或按 `⌘K` / `Ctrl+K` 搜索 `Git`。
+
+- **分支图**里双圈标出合并提交。选一个父提交对比，或用**逐行追溯**查看 HEAD 中某行对应的提交和作者。
+- 点 **改动对比 ↗ → 文档与表格**，按章节和段落读 Markdown，按行、列和单元格核对 CSV、TSV 与 Markdown 表格。
+- **AI 修改记录**按任务对照审查提案、磁盘文件和 HEAD。匹配结果只说明文件内容是否相同。
+- 在**版本控制**里暂存或取消暂存所选文件，检查全部暂存内容后提交。配置上游后可推送或快进拉取。
+
+macOS 从源码运行时，可在项目根目录执行 `bash packaging/build_macos.sh --mode dev-launcher --shell swiftui`，然后重新打开 `VibeDoc.app`。旧启动器无法确认新增的 Git 写操作。
+
+[查看 Git 工具的操作步骤与限制](docs/GUIDE.md#git-工具)
+
 ## 在自己的项目中使用
 
 按 `⌘O` / `Ctrl+O` 打开项目文件夹。查看项目架构无需提前给代码加标签。

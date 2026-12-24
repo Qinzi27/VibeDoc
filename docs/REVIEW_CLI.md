@@ -72,3 +72,48 @@ python3 -m vibedoc_cli --workspace /path/to/project import --format codex-jsonl 
 回放从 `turn.started` 至 `turn.completed` 的最后一条已完成 `agent_message` 读取候选。失败回合和截断日志会被拒绝。工具调用和命令事件只作为记录，回放过程中不会调用模型、执行这些命令或写回目标文件。
 
 Replay reads the last completed assistant message in a successful turn. Tool events stay inert. Recorded model output establishes candidate contents only. A replay does not establish that the model respected constraints while producing the response.
+
+## 架构检查、影响分析与 CI 门禁 · Architecture Check, Impact & CI Gate
+
+同一 CLI 还内置了无头架构分析命令，支持团队把规则提交到 Git 仓库的 `.vibedoc/arch-rules.json` 并在本地或 CI 中执行门禁（默认规则优先级：显式 `--rules` > `<workspace>/.vibedoc/arch-rules.json` > 本机桌面规则）。
+
+The same CLI exposes headless architecture commands backed by the exact same static Python AST and JS/TS import (including `tsconfig.json` / `jsconfig.json` path alias) resolvers as the desktop Project Map.
+
+```sh
+# 1. 从本机桌面规则初始化团队可提交的 .vibedoc/arch-rules.json（或生成空白模板）
+python3 -m vibedoc_cli --workspace . arch init-rules --from-local --severity block --fail-on-cycles
+
+# 2. 检查静态依赖、循环与架构规则（支持 JSON 与 PR 友好 Markdown 输出）
+python3 -m vibedoc_cli --workspace . arch check --fail-on-cycle --format markdown
+
+# 3. 追踪指定文件或 Python 符号的 1 跳 / 2 跳上下游影响
+python3 -m vibedoc_cli --workspace . impact core/project_map.py --symbol build_project_map
+
+# 4. 对候选稿执行内存态应用前架构前检（零磁盘写入）
+python3 -m vibedoc_cli --workspace . preflight billing/prices.py candidate.py --fail-on-new-cycle
+```
+
+### `.vibedoc/arch-rules.json` 格式
+
+兼容桌面端 Rule Editor 导出的纯规则数组 `[...]`，也支持带 CI 策略选项的对象格式：
+
+```json
+{
+  "version": 1,
+  "fail_on_cycles": true,
+  "fail_on_module_cycles": false,
+  "coupling_threshold": 4,
+  "rules": [
+    {
+      "kind": "deny",
+      "from": "billing",
+      "to": "checkout",
+      "severity": "block",
+      "reason": "Billing must stay independent of checkout"
+    }
+  ]
+}
+```
+
+- `severity` 可选 `"warn"`（默认）或 `"block"`；存在任意 `"block"` 违例（或传入 `--fail-on-violation` / `--fail-on-cycle`）时，`arch check` 与 `preflight` 返回退出码 `1`，通过返回 `0`，规则文件损坏或输入非法返回 `2`。
+- 若需接入 AI 编码 Agent（Claude Code / Cursor / Codex / Antigravity），请参见 [`docs/MCP_SERVER.md`](MCP_SERVER.md)。

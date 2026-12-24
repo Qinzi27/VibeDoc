@@ -8,7 +8,7 @@
 
 ## 1. 架构原则与不可违背约束
 
-1. **与 macOS SwiftUI 壳对等（方案 A）**：WinUI 3 负责原生窗口、Mica 材质、自定义标题栏/一体化工具栏、顶部原生菜单（File / Edit / View / Window / Help）、独立原生 WinUI 3 设置窗口（`Ctrl+,`）以及本地 Python 后端生命周期托管；主画布通过内置 `WebView2` 100% 复用现有全部 5 大视图（架构渲染 / 流程图 / 纯文本源码 / 变更审查 / 协作 Lab）与后端 API。
+1. **与 macOS SwiftUI 壳对等（方案 A）**：WinUI 3 负责原生窗口、Mica 材质、自定义标题栏/一体化工具栏、顶部原生菜单（File / Edit / View / Window / Help）、独立原生 WinUI 3 设置窗口（`Ctrl+,`）、原生人工确认通道（`--confirm-secret-stdin` + `ContentDialog`）以及本地 Python 后端生命周期托管；主画布通过内置 `WebView2` 100% 复用现有全部 **6 大视图**（架构渲染 / 流程图 / 纯文本源码 / 变更审查 / 协作 Lab / 项目架构）与后端 API。
 2. **保留现有 WinForms 壳作为兼容回退**：保留 `windows/VibeDocLauncher/`（`.NET Framework 4.8`），通过 `packaging/build_windows.ps1 -Shell winui3|winforms` 切换（默认 `winui3`，需要兼容极简包体或老 Windows 10 环境时可回退 `winforms`）。
 3. **Unpackaged + Self-Contained 发布模式**：适配现有 **Inno Setup `.exe` 安装版 + 便携 `.zip`** 发行形态，禁止强制要求用户手动安装 MSIX、Windows App Runtime 或 .NET 8 Runtime。
 4. **保持现有测试与版本一致性**：`tests/test_cross_platform.py` 会校验 `VERSION` 与 `.csproj` `<Version>` 一致；如需调整测试，须保持两份 `.csproj` 版本同步。
@@ -31,8 +31,8 @@
 
 | macOS SwiftUI 参考实现 | Windows WinUI 3 目标文件 | 职责说明 |
 |---|---|---|
-| `macos/VibeDocSwiftUI/AppState.swift` | `windows/VibeDocWinUI3/AppState.cs` | `INotifyPropertyChanged` 状态中心（当前文件、脏状态、5 视图模式、主题列表、语言、更新状态、`/api/update/*` 异步请求与轮询） |
-| `macos/VibeDocSwiftUI/BackendManager.swift` | `windows/VibeDocWinUI3/BackendManager.cs` | 空闲环回端口探测（优先 8765）、定位内置 `python\python.exe` 或系统 Python、挂入 `ChildProcessJob`（`JobObject.cs`）防孤儿进程、轮询 `/api/health`、开发模式热监听重载 |
+| `macos/VibeDocSwiftUI/AppState.swift` | `windows/VibeDocWinUI3/AppState.cs` | `INotifyPropertyChanged` 状态中心（当前文件、脏状态、6 视图模式含 `project`、主题列表、语言、更新状态、`/api/update/*` 异步请求与轮询） |
+| `macos/VibeDocSwiftUI/BackendManager.swift` | `windows/VibeDocWinUI3/BackendManager.cs` | 空闲环回端口探测（优先 8765）、定位内置 `python\python.exe` 或系统 Python、生成 256-bit 随机确认密钥经 `--confirm-secret-stdin` stdin 管道下发、挂入 `ChildProcessJob`（`JobObject.cs`）防孤儿进程、轮询 `/api/health`、开发模式热监听重载 |
 | `macos/VibeDocSwiftUI/VibeDocApp.swift` | `windows/VibeDocWinUI3/App.xaml(.cs)` + `MainWindow.xaml(.cs)` | 应用入口、Mica 背景（Win10 自动降级）、自定义标题栏 + 一体化工具栏、原生 MenuBar（File/Edit/View/Window/Help）、`WebView2` 容器与键盘快捷键 |
 | `macos/VibeDocSwiftUI/SettingsView.swift` | `windows/VibeDocWinUI3/SettingsWindow.xaml(.cs)` | 独立 WinUI 3 设置窗口（`NavigationView` 5 页：通用 / 外观与主题 / 编辑与布局 / 软件更新 / 快捷键与关于） |
 | `windows/VibeDocLauncher/JobObject.cs` | Link 复用 | Win32 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，窗口退出或崩溃时内核级回收 Python |
@@ -62,9 +62,9 @@
     <SelfContained>true</SelfContained>
     <EnableMsixTooling>false</EnableMsixTooling>
 
-    <Version>0.7.0</Version>
-    <AssemblyVersion>0.7.0.0</AssemblyVersion>
-    <FileVersion>0.7.0.0</FileVersion>
+    <Version>0.9.0-preview.20</Version>
+    <AssemblyVersion>0.9.0.0</AssemblyVersion>
+    <FileVersion>0.9.0.0</FileVersion>
     <Product>VibeDoc</Product>
     <Company>Zhenyu He (@Qinzi27)</Company>
     <Description>VibeDoc Native Windows Desktop App (WinUI 3 + WebView2)</Description>
@@ -104,6 +104,7 @@ const string bootScript = """
 window.__VIBEDOC_NATIVE_APP__ = true;
 window.__VIBEDOC_WINUI3_SHELL__ = true;
 window.__VIBEDOC_NATIVE_SHELL__ = 'winui3';
+window.__VIBEDOC_NATIVE_CONFIRM__ = true;
 (function markWinUI3Shell() {
   if (document.documentElement) {
     document.documentElement.setAttribute('data-vibe-shell', 'winui3');
@@ -175,7 +176,7 @@ WinUI 3 收到 `colorMode` 变化时，同步设置主窗口与设置窗口的 `
 | `type` | 参数示例 | 效果 |
 |---|---|---|
 | `execAction` | `{"type":"execAction","actionId":"file:import-protocol"}` | 触发任意 `VibeMenuBar` 菜单动作（如 `file:new`、`file:open-folder`、`file:paste-path`、`file:import-protocol`、`file:save`、`file:reload-doc`、`file:reset-workspace`、`edit:find-files`、`view:toggle-focus` 等） |
-| `setMode` | `{"type":"setMode","mode":"flowchart"}` | 切换 5 大工作区视图（`blocks` / `flowchart` / `raw` / `review` / `lab`） |
+| `setMode` | `{"type":"setMode","mode":"project"}` | 切换 6 大工作区视图（`blocks` / `flowchart` / `raw` / `review` / `lab` / `project`） |
 | `toggleLeft` | `{"type":"toggleLeft"}` | 展开/收起左侧目录栏 |
 | `setLeftView` | `{"type":"setLeftView","view":"both"}` | 切换左侧栏视图（`files` / `outline` / `both`） |
 | `toggleRight` | `{"type":"toggleRight","tab":"guide"}` | 展开/收起右侧检查器（`tab` 可选：`backlog` / `guide` / `theme`） |
@@ -189,6 +190,33 @@ WinUI 3 收到 `colorMode` 变化时，同步设置主窗口与设置窗口的 `
 | `toggleCommandPalette` | `{"type":"toggleCommandPalette"}` | 打开/关闭 `Ctrl+K` 命令面板 |
 | `refreshUpdater` | `{"type":"refreshUpdater"}` | 原生设置窗操作完 `/api/update/*` 后同步刷新底部状态栏 |
 | `requestState` | `{"type":"requestState"}` | 主动拉取一次最新 `state` 快照 |
+| `confirmResult` | `{"type":"confirmResult","requestId":"c_1","ok":true,"status":200,"cancelled":false,"data":{...}}` | 回传原生人工确认弹窗与代发请求结果（详见 5.5 节） |
+
+### 5.5 桌面原生人工确认通道（与 macOS SwiftUI 1:1 对齐，安全待办第 4 条方案 3）
+
+后端 `app.py` 与前端 `ui/desktop-ux.js` / `ui/review.js` / `ui/lab.js` 已完整实现防本机进程伪造审批通道，WinUI 3 侧按以下 4 步对接：
+
+1. **启动后端注入一次性密钥**：
+   - 使用 `RandomNumberGenerator.GetBytes(32)` 生成 64 位小写 hex 随机密钥 `confirmSecret`，仅存放在 `BackendManager` 私有字段中（禁止写入命令行参数、环境变量、磁盘或任何 WebView 脚本）。
+   - 启动 `python.exe` 时附加 `--confirm-secret-stdin` 并开启 `RedirectStandardInput = true`；进程启动后立刻写入 `$"CONFIRM_SECRET={confirmSecret}\n"` 并关闭 `StandardInput`。
+2. **监听 Web → Shell `confirmAction` 消息**：
+   ```json
+   {
+     "type": "confirmAction",
+     "shell": "winui3",
+     "requestId": "c_1_1734800000000",
+     "route": "/api/review/proposals/apply",
+     "title": "确认写入磁盘文件",
+     "detail": "...",
+     "confirmLabel": "确认并写入",
+     "payload": { "proposal_id": "...", "revision": 1, "idempotency_key": "..." }
+   }
+   ```
+3. **白名单校验 + 原生 `ContentDialog` 弹窗**：
+   - 仅放行 6 个固定路由：`/api/review/proposals/decision`、`/api/review/proposals/apply`、`/api/review/authorizations`、`/api/review/authorizations/revoke`、`/api/lab/apply`、`/api/workspace/git/action`；其他路由直接返回 `status: 403`。
+   - 弹窗内容直接依据 `route` 与 `payload` 字段生成（避免被网页篡改文案），用户取消时通过 `PostWebMessageAsJson` 返回 `{"type":"confirmResult","requestId":...,"ok":false,"status":0,"cancelled":true,"data":{"ok":false,"error_code":"cancelled","error":"Cancelled"}}`。
+4. **原生 `HttpClient` 携密钥直连后端**：
+   - 用户确认后由 `BackendManager` 使用 `HttpClient` 向 `http://127.0.0.1:{port}{route}` 发送 `POST`（带 `Content-Type: application/json` 与请求头 `X-VibeDoc-Confirm-Secret: {confirmSecret}`），并将状态码与响应 JSON 通过 `confirmResult` 回传网页。审查操作验签通过后将操作者记录为 `human_ui`，Git 操作单独复核工作区和快照后执行；无密钥的本机 curl/AI 进程将被 `403 human_confirmation_required` 拦截。
 
 ### 5.4 原生文件夹选择器与外链安全隔离（必须保留）
 
@@ -206,7 +234,7 @@ WinUI 3 收到 `colorMode` 变化时，同步设置主窗口与设置窗口的 `
 - **背景材质**：Windows 11 使用 `MicaBackdrop`（`SystemBackdrop = new MicaBackdrop()`）；若运行在 Windows 10 不支持 Mica 时自动回退 `DesktopAcrylicBackdrop` 或主题纯色背景。
 - **自定义标题栏区域（高度 44px，`ExtendsContentIntoTitleBar = true`）**：
   - **左侧**：应用小图标 + 紧凑菜单按钮或 `MenuBar`（`文件 / 编辑 / 视图 / 窗口 / 帮助`）+ 左侧目录栏开关图标按钮（`Ctrl+B`）+ 当前文件名（含未保存圆点 `•`）与目录副标题。
-  - **居中**：**5 视图分段切换器**（`架构渲染` / `流程图` / `纯文本源码` / `变更审查` / `协作 Lab`，快捷键 `Ctrl+1`–`Ctrl+5`）。
+  - **居中**：**6 视图分段切换器**（`架构渲染` / `流程图` / `纯文本源码` / `变更审查` / `协作 Lab` / `项目架构`，快捷键 `Ctrl+1`–`Ctrl+6`；窄窗自动紧凑或折叠为下拉菜单，对齐 `VibeDocApp.swift` 的 `ViewThatFits`）。
   - **右侧**（留出右上角最小化/最大化/关闭系统按钮的 `RightInset`）：
     - 动态软件更新胶囊（有新版本 / 下载中 / 就绪时显示，点击直达原生设置 → 软件更新）
     - `Ctrl+K` 命令面板搜索按钮
@@ -223,7 +251,7 @@ WinUI 3 收到 `colorMode` 变化时，同步设置主窗口与设置窗口的 `
   2. **外观与主题**：浅色/深色快捷切换、内置与自定义主题 `ComboBox` 选择器、打开主题工作室按钮。
   3. **编辑与布局**：区块编辑方式（行内 / 弹窗）、函数/命令悬浮释义 `ToggleSwitch`、左侧栏视图（文件 / 大纲 / 双区）、右侧检查器悬浮 `ToggleSwitch`、重置默认布局按钮。
   4. **软件更新**：直接对接 `GET /api/update/status` 与 `POST /api/update/{settings,check,download,cancel,open}`，提供原生 `ToggleSwitch`（启动时自动检查、发现新版本自动下载、接收预发布版本）、`ProgressBar` 下载进度条、SHA-256 校验徽章、以及「立即检查 / 打开安装包 / 在资源管理器中显示 / 查看 Releases」按钮；操作后向 WebView2 发送 `{"type":"refreshUpdater"}`。
-  5. **快捷键与关于**：Windows 风格快捷键一览（`Ctrl+K` / `Ctrl+,` / `Ctrl+B` / `Ctrl+\` / `Ctrl+1..5` / `Ctrl+S` / `Ctrl+N` / `Ctrl+O`）+ 版本号与 GPL-3.0 许可信息。
+  5. **快捷键与关于**：Windows 风格快捷键一览（`Ctrl+K` / `Ctrl+,` / `Ctrl+B` / `Ctrl+\` / `Ctrl+1..6` / `Ctrl+S` / `Ctrl+N` / `Ctrl+O`）+ 版本号与 GPL-3.0 许可信息。
 
 ---
 
@@ -248,7 +276,8 @@ WinUI 3 收到 `colorMode` 变化时，同步设置主窗口与设置窗口的 `
 
 - [ ] `dotnet publish windows\VibeDocWinUI3\VibeDocWinUI3.csproj -c Release -r win-x64 -p:Platform=x64` 0 错误编译通过
 - [ ] 双击运行 `VibeDoc.exe`：**无双顶栏**（Web `#app-menubar` 与 `.topbar` 已自动隐藏），Win11 显示 Mica 材质，空白标题栏可拖拽/双击最大化
-- [ ] 5 视图分段切换（`Ctrl+1..5`）、切文件标题/未保存圆点同步、浅色/深色主题切换原生窗口边框瞬时跟随
+- [ ] 6 视图分段切换（`Ctrl+1..6`，含 Project Map）、切文件标题/未保存圆点同步、浅色/深色主题切换原生窗口边框瞬时跟随
+- [ ] 原生人工确认通道生效：变更审查里点「批准」/「应用」弹出 WinUI 3 原生 `ContentDialog` 并记为 `human_ui`，同时本机 `curl` 直接调用 `/api/review/proposals/decision` 返回 `403 human_confirmation_required`
 - [ ] `Ctrl+,` / 设置齿轮 / 状态栏版本号打开独立原生 WinUI 3 设置窗口，切换「自动下载更新」开关后底部状态栏同步更新
 - [ ] 点击「打开文件夹」正常弹出原生 Explorer 选择框，点击 `文件 → 一键导入 @AI 协作规范…` 正常弹出导入弹窗
 - [ ] 关闭 `VibeDoc.exe`（含任务管理器强杀）后，`python.exe` 子进程被 `JobObject` 立即清理无残留

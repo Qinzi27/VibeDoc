@@ -41,6 +41,10 @@ windows/VibeDocLauncher/obj/
 /examples/*
 !/examples/agent_router.js
 !/examples/agent_workflow.md
+!/examples/content_tour/
+/examples/content_tour/*
+!/examples/content_tour/README.md
+!/examples/content_tour/timing.csv
 !/examples/architecture_spec.md
 !/examples/deploy_pipeline.sh
 !/examples/mlx_inference.py

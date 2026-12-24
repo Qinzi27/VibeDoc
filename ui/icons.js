@@ -145,7 +145,7 @@ window.VibeIcons = (function () {
     if (base === "readme.md") return svg("book-open", opts);
     if (/\.(md|markdown|mdx|mdc|txt|tex)$/.test(lower)) return svg("file-text", opts);
     if (/\.(sh|bash|zsh)$/.test(lower)) return svg("terminal", opts);
-    if (/\.(json|yaml|yml|toml|csv|conf|ini|env)$/.test(lower)) return svg("braces", opts);
+    if (/\.(json|yaml|yml|toml|csv|tsv|conf|ini|env)$/.test(lower)) return svg("braces", opts);
     if (/\.(html|htm|vue|svelte|xml|svg)$/.test(lower)) return svg("globe", opts);
     if (/\.(sql)$/.test(lower)) return svg("database", opts);
     return svg("file-code", opts);

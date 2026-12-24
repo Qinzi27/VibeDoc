@@ -133,7 +133,82 @@ class EditorSaveTests(unittest.TestCase):
 })().catch(e=>log(String(e)+" "+e.stack));
 """)
 
-    def run_ui(self, scenario):
+    def test_content_navigation_tasks_and_snapshot_save(self):
+        self.run_ui(r"""
+(async function() {
+  const host=window.VibeDocHost, raw=el("raw-textarea"), save=el("btn-save-current");
+  const pane=el("content-nav"), list=el(".cn-list"), canvas=el("view-blocks");
+  const src="# File\n## A\n- [X] Exact  \n- [ ] Other\n## B\n- [ ] Other\n~~~md\n- [ ] fake\n~~~";
+  disk=snapshot(src,"start");
+  await host.openFile("tasks.md");
+  const pristine=src+"\n";
+  function click(root, dataset) {
+    const button={dataset,disabled:false};
+    root.fire("click",{target:{closest:()=>button}});
+  }
+  check(el("nav").innerHTML.includes("1/3") && list.innerHTML.includes("data-cn-task="),"initial counts");
+  check(!list.innerHTML.includes("fake") && !pane.hidden && el("outline-list").hidden,"navigation mounted");
+  click(pane,{cnFold:"2"});
+  check(!list.innerHTML.includes("Exact") && list.innerHTML.includes("Other"),"hide just section A");
+  click(canvas,{cnOpen:"task"});
+  check(el("select").value==="task" && list.innerHTML.includes("Exact"),"open and filter tasks");
+  pane.fire("input",{target:{type:"search",value:"L6"}});
+  check(list.innerHTML.includes('data-cn-go="6"') && !list.innerHTML.includes('data-cn-go="4"'),"find by line");
+  click(pane,{cnSource:"6"});
+  check(raw.selection==="- [ ] Other" && raw.start===src.lastIndexOf("- [ ] Other"),"exact line selection");
+  click(canvas,{cnTask:"3"});
+  check(raw.value.includes("[ ] Exact") && !save.disabled && !requests.length,"stage without disk write");
+  click(pane,{cnTask:"3"});
+  check(raw.value===pristine && save.disabled,"revert preserves uppercase and whitespace");
+  click(pane,{cnTask:"6"});
+  check(el("nav").innerHTML.includes("2/3") && el("nav").innerHTML.includes("Unsaved tasks"),"draft progress");
+  click(canvas,{cnTask:"4"});
+  const draft=pristine.replaceAll("[ ] Other","[x] Other");
+  check(raw.value===draft && host.hasUnsavedDraft() && !requests.length,"multi toggle and no auto save");
+  el("tab-blocks").click();
+  await drain();
+  check(el("view-blocks").style.display==="flex" && raw.value===draft,"return to blocks without discarding");
+  await host.saveCurrentDocument();
+  check(requests.length===1 && requests[0].expected_base_digest==="start" &&
+    requests[0].expected_content===pristine && requests[0].content===draft,"guarded full document save");
+  check(!host.hasUnsavedDraft() && !el("nav").innerHTML.includes("Unsaved tasks"),"clean after save");
+  click(pane,{cnMode:"flow"});
+  check(!el("outline-list").hidden,"original outline still available");
+  click(pane,{cnMode:"index"});
+  raw.input("manual draft");
+  click(pane,{cnTask:"3"});
+  check(raw.value==="manual draft" && requests.length===1,"manual source protected");
+  raw.input(draft);
+  host.openBlockEditorById("one","inline");
+  await drain();
+  el(".inline-editor-textarea").input("in progress");
+  click(pane,{cnTask:"4"});
+  check(raw.value===draft && el(".inline-editor-textarea").value==="in progress","block protected");
+  log("ok");
+})().catch(e=>log(String(e)+" "+e.stack));
+""", navigation=True)
+
+    def test_checkbox_conflict_and_discard(self):
+        self.run_ui(r"""
+(async function(){
+  const host=window.VibeDocHost, raw=el("raw-textarea"), pane=el("content-nav");
+  disk=snapshot("- [ ] local","v1");
+  await host.openFile("a.md");
+  pane.fire("click",{target:{closest:()=>({dataset:{cnTask:"1"}})}});
+  disk=snapshot("external","v2");
+  await host.saveCurrentDocument();
+  check(raw.value==="- [x] local\n" && el("status-save-text").textContent==="status_conflict","preserve staged conflict");
+  await host.openFile("b.md");
+  check(host.getState().currentFile==="a.md" && host.hasUnsavedDraft(),"cancelled leaving");
+  window.confirm=()=>true;
+  await host.openFile("b.md");
+  check(host.getState().currentFile==="b.md" && raw.value==="external\n" && pane.hidden,"no stale document state");
+  check(requests.length===1 && disk.raw_text==="external\r\n","no silent override");
+  log("ok");
+})().catch(e=>log(String(e)+" "+e.stack));
+""", navigation=True)
+
+    def run_ui(self, scenario, navigation=False):
         runtime = str(JSC) if JSC.is_file() else shutil.which("node")
         if not runtime:
             self.skipTest("Requires JavaScriptCore or Node")
@@ -145,9 +220,27 @@ class EditorSaveTests(unittest.TestCase):
         # Skip the project picker and open a fixture via the public document API.
         editor = (UI / "main.js").read_text(encoding="utf-8").split("  // 启动初始化")[0]
         editor += '  workspaceProfile = {path:"test"};\n})();'
+        modules = []
+        if navigation:
+            # Extend the same minimal DOM with content controls and source selection.
+            modules = [r"""
+document.createElement=el;
+const blocksTab=el("tab-blocks"), rawTab=el("tab-raw");
+blocksTab.dataset.mode="blocks";
+rawTab.dataset.mode="raw";
+document.querySelectorAll=k=>k===".mode-tab"?[blocksTab,rawTab]:[];
+document.querySelector=k=>k.includes('mode="raw"')?rawTab:blocksTab;
+el("content-nav").contains=()=>true;
+el("content-nav").replaceChildren=()=>{};
+el("view-blocks").prepend=()=>{};
+el("nav").remove=el("div").remove=()=>{};
+el("raw-textarea").after=()=>{};
+el("raw-textarea").setSelectionRange=function(start,end) { this.start=start; this.selection=this.value.slice(start,end); };
+const getComputedStyle=()=>({});
+"""] + [(UI / name).read_text(encoding="utf-8") for name in ("content-index.js", "content-nav.js")]
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "editor-test.js"
-            script.write_text("\n".join([DOM, menu, lab, editor, scenario]), encoding="utf-8")
+            script.write_text("\n".join([DOM, menu, lab, *modules, editor, scenario]), encoding="utf-8")
             result = subprocess.run([runtime, str(script)], capture_output=True, encoding="utf-8", timeout=15)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(result.stdout.strip(), "ok", result.stderr or result.stdout)

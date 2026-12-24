@@ -5,9 +5,11 @@ never import project code and never return source text with the index.
 """
 
 import ast
+from collections import OrderedDict
 import hashlib
 import os
 import stat
+import threading
 import time
 from pathlib import Path
 from typing import List
@@ -22,6 +24,58 @@ _MAX_SECONDS = 2.0
 _MAX_FUNCTIONS = 8000
 _MAX_EDGES = 4096
 _MAX_ENTRIES = 16000
+_LIVE_PARSE_CACHE_MAX = 2048
+_LIVE_PARSE_CACHE_LOCK = threading.Lock()
+_LIVE_PARSE_CACHE: "OrderedDict[tuple, tuple]" = OrderedDict()
+
+
+def clear_parse_cache() -> None:
+    """Clear the bounded incremental AST parse cache used by live project map builds."""
+    with _LIVE_PARSE_CACHE_LOCK:
+        _LIVE_PARSE_CACHE.clear()
+
+
+def _modules_signature(modules, empty_packages) -> str:
+    h = hashlib.sha256()
+    for name in sorted(modules):
+        paths = sorted(p.as_posix() for p in modules[name])
+        h.update(name.encode("utf-8") + b"\0" + "\x1f".join(paths).encode("utf-8") + b"\n")
+    h.update(b"--empty--\n")
+    for p in sorted(p.as_posix() for p in empty_packages):
+        h.update(p.encode("utf-8") + b"\n")
+    h.update(str(_MAX_SOURCE_CHARS).encode("ascii"))
+    return h.hexdigest()
+
+
+class _IncrementalParseCache:
+    """Thread-safe bounded per-file cache keyed by (path, sha256(bytes), modules_sig)."""
+
+    def __init__(self, sources, modules, empty_packages):
+        self._sig = _modules_signature(modules, empty_packages)
+        self._digests = {path: hashlib.sha256(raw).hexdigest() for path, raw in sources.items()}
+
+    def _key(self, path):
+        return (path.as_posix(), self._digests[path], self._sig)
+
+    def __contains__(self, path):
+        key = self._key(path)
+        with _LIVE_PARSE_CACHE_LOCK:
+            return key in _LIVE_PARSE_CACHE
+
+    def __getitem__(self, path):
+        key = self._key(path)
+        with _LIVE_PARSE_CACHE_LOCK:
+            value = _LIVE_PARSE_CACHE[key]
+            _LIVE_PARSE_CACHE.move_to_end(key)
+            return value
+
+    def __setitem__(self, path, value):
+        key = self._key(path)
+        with _LIVE_PARSE_CACHE_LOCK:
+            _LIVE_PARSE_CACHE[key] = value
+            _LIVE_PARSE_CACHE.move_to_end(key)
+            while len(_LIVE_PARSE_CACHE) > _LIVE_PARSE_CACHE_MAX:
+                _LIVE_PARSE_CACHE.popitem(last=False)
 
 
 def _read_source(root, path, limit):
@@ -240,7 +294,9 @@ def build_project_map(workspace_dir: Path, rel_files: List[str]) -> dict:
     result = {"ok": True, "truncated": False, "scanned": 0, "files": [], "imports": [], "calls": []}
     deadline = time.monotonic() + _MAX_SECONDS
     _, sources, modules = _read_inputs(workspace_dir, rel_files, deadline, result)
-    _index_sources(sources, modules, deadline, result)
+    empty = {p for p, raw in sources.items() if p.name == "__init__.py" and not raw}
+    cache = _IncrementalParseCache(sources, modules, empty)
+    _index_sources(sources, modules, deadline, result, cache=cache)
     return result
 
 

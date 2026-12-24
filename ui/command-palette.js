@@ -123,6 +123,18 @@ window.VibeCommandPalette = (function () {
       });
     });
 
+    for (const [mode, label, keywords] of [
+      ["graph", txt("分支图", "Branch graph"), "branches merge 分支 合并"],
+      ["blame", txt("逐行追溯", "Blame"), "author line blame 作者 追溯"],
+      ["ops", txt("版本控制", "Source control"), "stage commit push pull 暂存 提交 推送 拉取"],
+      ["tasks", txt("AI 修改记录", "AI change history"), "agent AI 追踪 任务"],
+      ["diff", txt("文档和表格对比", "Compare documents and tables"), "diff markdown csv 表格 差异"],
+    ]) {
+      items.push({id: "git:" + mode, group: t("cmd_group_views"), groupOrder: 1,
+        iconHtml: ico("git-branch", 14), title: "Git · " + label, searchText: "git " + label + " " + keywords,
+        run: () => window.VibeGitWorkbench.open(mode)});
+    }
+
     // 2. Quick Actions
     const updState = window.VibeUpdater && window.VibeUpdater.getState ? window.VibeUpdater.getState() : null;
     const autoDlOn = Boolean(updState && updState.settings && updState.settings.auto_download);
@@ -141,6 +153,14 @@ window.VibeCommandPalette = (function () {
         kbd: `${m}S`,
         searchText: "save file document 保存 文件 修改 写回",
         run() { window.VibeDocHost?.saveCurrentDocument(); },
+      },
+      {
+        id: "act:contents",
+        icon: "compass",
+        title: txt("打开内容导航", "Open Contents"),
+        subtitle: txt("搜索章节、任务、表格与代码，按行定位", "Find headings, tasks, tables and code by title or line"),
+        searchText: "contents outline document navigate headings tasks tables code symbol 内容导航 大纲 章节 任务 表格 代码 符号",
+        run() { window.VibeDocHost?.openContents(); },
       },
       {
         id: "act:import-protocol",

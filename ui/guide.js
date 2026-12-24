@@ -696,6 +696,30 @@ window.VibeGuide = (function () {
       </section>
 
       <section class="guide-section">
+        <div class="guide-section-title">${ico("git-branch", 13)} Git</div>
+        <p class="guide-lead">${txt(
+          "在侧栏点 Git。分支图可沿父提交对比架构，逐行追溯可查 HEAD 中的作者。打开改动对比，选「文档与表格」核对章节或单元格。",
+          "Choose Git in the sidebar. Compare a commit to a parent, inspect authors in Blame, or open Git diff → Docs & tables to review sections and cells."
+        )}</p>
+        <p class="guide-lead">${txt(
+          "在 AI 修改记录中核对提案与磁盘、HEAD 的差异。版本控制只操作已保存文件，提交会包含整个暂存区，拉取仅允许快进。",
+          "AI changes compares proposals with saved files and HEAD. Source control uses saved files, commits the whole index and only pulls by fast-forward."
+        )}</p>
+      </section>
+
+      <section class="guide-section">
+        <div class="guide-section-title">${ico("compass", 13)} ${txt("内容导航与表格", "Contents and tables")}</div>
+        <p class="guide-lead">${txt(
+          "在「架构渲染」点内容导航，按标题或起始行号（如 L12）搜索。点标题读正文，点行号看源码。勾选任务后按 ⌘S / Ctrl+S 保存。",
+          "In Blocks, open Contents and search by title or starting line (e.g. L12). Select a title to read or a line number for source. Save task changes with ⌘S / Ctrl+S."
+        )}</p>
+        <p class="guide-lead">${txt(
+          "打开 CSV、TSV 或在 Markdown 中点「探索表格」，选「条形图」比较数值。点击条形回到对应行。筛选和排序只改变视图。",
+          "Open CSV or TSV files, or choose Explore table in Markdown. In Bar chart, select a bar to return to its row. Filters and sorting affect only the view."
+        )}</p>
+      </section>
+
+      <section class="guide-section">
         <div class="guide-section-title">${ico("book-open", 13)} ${txt("阅读当前项目导览", "Quick Guide for This Folder")}</div>
         <div class="guide-repo-card">
           <div class="guide-repo-head">

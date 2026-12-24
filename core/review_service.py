@@ -715,7 +715,7 @@ class ReviewService:
             raise ReviewError("invalid_base_digest", "Expected a lowercase SHA-256 digest / 需要小写 SHA-256 摘要")
 
     def import_untrusted_proposal(
-        self, payload: Dict[str, Any], *, require_versioned: bool = False,
+        self, payload: Dict[str, Any], *, require_versioned: bool = False, via_mcp: bool = False,
     ) -> Dict[str, Any]:
         """
         导入外部提案 JSON（计划书第 6.3 节）：
@@ -743,6 +743,9 @@ class ReviewService:
                 if k in payload
             ],
         }
+        # The transport is independent of (and never promotes) the claimed author.
+        if via_mcp:
+            ext_meta["transport"] = "mcp"
         return self.create_proposal(
             target_path=target_path,
             candidate_text=cand_text if isinstance(cand_text, str) else None,

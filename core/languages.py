@@ -115,6 +115,16 @@ LANGUAGE_SPECS: List[LanguageSpec] = [
         comment_line="#",
     ),
     LanguageSpec(
+        id="tsv",
+        label="TSV Table",
+        tag="TSV",
+        icon="📊",
+        extensions=(".tsv",),
+        category="config",
+        splitter="none",
+        comment_line="#",
+    ),
+    LanguageSpec(
         id="conf",
         label="Server Config / Nginx / INI",
         tag="CONF",

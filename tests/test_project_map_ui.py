@@ -1249,6 +1249,19 @@ const clearTimeout=()=>{};
     !root.innerHTML.includes(ids[0]),"discard pending trends on workspace change");
 """)
 
+    def test_graph_parent_can_cross_history_pages_and_never_falls_back(self):
+        self.run_map(TIMELINE_SETUP + r"""
+  pageResponse=offset=>page(offset,offset+2);
+  await api.showGit({fromGraph:true,head:ids[0],before:ids[5],after:ids[2]});
+  check(offsets.join()==="0,2,4" && ranges.join()===range(5,2),"resolve exact graph pair across pages");
+  await api.showGit({fromGraph:true,head:ids[1],before:ids[1],after:ids[0]});
+  check(ranges.length===1 && root.innerHTML.includes("history changed"),"stale graph cannot substitute newest pair");
+  let live = null;
+  window.VibeMapGit = {mount:async(_,options)=>{live=options;}};
+  await api.showGit();
+  check(root.innerHTML.includes("pm-git") && live && !live.snapshot && !writes.length,"direct link to live Git diff");
+""")
+
     def test_timeline_range_navigation_uses_full_ids_and_not_live_inventory(self):
         self.run_map(TIMELINE_SETUP + r"""
   await click("action","timeline");

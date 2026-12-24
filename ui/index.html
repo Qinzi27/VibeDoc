@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="/ui/tokens.css" />
   <link rel="stylesheet" href="/ui/style.css" />
   <link rel="stylesheet" href="/ui/layout.css" />
+  <link rel="stylesheet" href="/ui/content-nav.css" />
+  <link rel="stylesheet" href="/ui/table-explorer.css" />
   <link rel="stylesheet" href="/ui/review-compare.css" />
   <link rel="stylesheet" href="/ui/review-impact.css" />
   <link rel="stylesheet" href="/ui/review-architecture.css" />
@@ -23,6 +25,10 @@
   <link rel="stylesheet" href="/ui/map-regression.css" />
   <link rel="stylesheet" href="/ui/map-architecture.css" />
   <link rel="stylesheet" href="/ui/map-timeline.css" />
+  <link rel="stylesheet" href="/ui/git-history-view.css" />
+  <link rel="stylesheet" href="/ui/git-operations.css" />
+  <link rel="stylesheet" href="/ui/git-content-diff.css" />
+  <link rel="stylesheet" href="/ui/git-workbench.css" />
   <link rel="stylesheet" href="/ui/map-git.css" />
   <link rel="stylesheet" href="/ui/flowchart-studio.css" />
   <link rel="stylesheet" href="/ui/remote-ssh.css" />
@@ -374,10 +380,15 @@
           </div>
           <div id="remote-workspace-banner" class="rssh-sidebar-banner hidden" role="region" aria-label="Remote SSH Status"></div>
           <div id="project-profile-card" class="project-profile-card"></div>
-          <button type="button" id="btn-project-map" class="btn" aria-controls="view-project" title="查看模块依赖与函数调用 (⌘6 / Ctrl+6)">
-            <span data-icon="layers" data-icon-size="13"></span>
-            <span data-i18n="tab_project">项目架构</span>
-          </button>
+          <div class="vgw-links">
+            <button type="button" id="btn-project-map" class="btn" aria-controls="view-project" title="查看模块依赖与函数调用 (⌘6 / Ctrl+6)">
+              <span data-icon="layers" data-icon-size="13"></span>
+              <span data-i18n="tab_project">项目架构</span>
+            </button>
+            <button type="button" id="btn-git-tools" class="btn" aria-haspopup="dialog">
+              <span data-icon="git-branch" data-icon-size="13"></span> Git
+            </button>
+          </div>
           <div id="protocol-onboarding-banner" class="proto-onboarding-banner hidden" role="region" aria-label="Protocol Setup"></div>
         </div>
 
@@ -443,6 +454,7 @@
           <div class="sidebar-outline-head">
             <span class="sidebar-section-title" data-i18n="sidebar_flowchart">文档大纲</span>
           </div>
+          <div id="content-nav" hidden></div>
           <div id="outline-list" class="outline-scroll-area"></div>
         </div>
       </div>
@@ -1014,6 +1026,9 @@
   <script src="/ui/themes.js"></script>
   <script src="/ui/layout.js"></script>
   <script src="/ui/theme-studio.js"></script>
+  <script src="/ui/content-index.js"></script>
+  <script src="/ui/content-nav.js"></script>
+  <script src="/ui/table-explorer.js"></script>
   <script src="/ui/renderers.js"></script>
   <script src="/ui/flowchart-studio.js"></script>
   <script src="/ui/review-compare.js"></script>
@@ -1038,6 +1053,10 @@
   <script src="/ui/map-architecture.js"></script>
   <script src="/ui/map-timeline.js"></script>
   <script src="/ui/map-architecture-view.js"></script>
+  <script src="/ui/git-history-view.js"></script>
+  <script src="/ui/git-operations.js"></script>
+  <script src="/ui/git-content-diff.js"></script>
+  <script src="/ui/git-workbench.js"></script>
   <script src="/ui/map-git.js"></script>
   <script src="/ui/project-map.js"></script>
   <script src="/ui/lab.js"></script>

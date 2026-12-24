@@ -10,6 +10,8 @@
   let currentDocData = null;
   let currentRawText = "";
   let currentBaseDigest = "";
+  // Checkbox-only drafts preserve the saved segment coordinates.
+  let taskDraftText = null;
   let pendingExternalNotice = null;
   // 两种编辑方式共用草稿；模式切换不重置用户输入。
   // Both editing modes share a draft; switching modes preserves user input.
@@ -59,6 +61,7 @@
   const viewBlocksEl = document.getElementById("view-blocks");
   const viewRawEl = document.getElementById("view-raw");
   const rawTextarea = document.getElementById("raw-textarea");
+  const contentNav = window.VibeContentNav?.create(viewBlocksEl, outlineListEl, stageTask, navigateContent);
   const themeSelect = document.getElementById("theme-select");
   const langSelect = document.getElementById("lang-select");
   const projectPathInput = document.getElementById("project-path-input");
@@ -106,6 +109,7 @@
   // Textareas expose LF endings. The digest always refers to the unmodified disk bytes.
   function setDocumentSnapshot(parsed, text, digest) {
     currentDocData = parsed;
+    taskDraftText = null;
     currentRawText = text.replace(/\r\n?/g, "\n");
     currentBaseDigest = digest || "";
     rawTextarea.value = currentRawText;
@@ -165,6 +169,8 @@
     });
     if (!ok) return false;
     rawTextarea.value = currentRawText;
+    taskDraftText = null;
+    refreshContentNavigation();
     updateDirtyIndicator();
     return true;
   }
@@ -317,6 +323,7 @@
     const dirty = hasUnsavedDraft();
     const saving = rawSaving || activeBlockDraft?.saving;
     const locked = activeBlockDraft?.tag === "LOCK" && !activeBlockDraft.unlocked;
+    contentNav?.setBusy(Boolean(saving || documentLoading || workspaceLoading || activeBlockDraft), hasManualSourceDraft());
     const conflict = dirty && (pendingExternalNotice || activeBlockDraft?.errorKey === "inline_conflict");
     saveCurrentButton.disabled = !dirty || saving || locked || documentLoading || workspaceLoading;
     saveCurrentButton.classList.toggle("btn-primary", dirty && !locked);
@@ -1241,6 +1248,7 @@
   function clearDocumentView() {
     currentFile = "";
     setDocumentSnapshot(null, "", "");
+    contentNav?.clear();
     const en = window.VibeI18n && window.VibeI18n.getLang() === "en";
     viewBlocksEl.innerHTML = `
       <div class="doc-state-card">
@@ -1284,6 +1292,7 @@
   }
 
   function renderDocumentErrorState(filepath, reason) {
+    contentNav?.clear();
     const esc = window.VibeRendererRegistry.escapeHtml;
     const en = window.VibeI18n && window.VibeI18n.getLang() === "en";
     viewBlocksEl.innerHTML = `
@@ -1508,8 +1517,8 @@
       displayDocument(filepath, data);
       if (targetAnchorOrLine) {
         scrollToAnchorOrLine(targetAnchorOrLine);
-      } else {
-        viewBlocksEl.scrollTop = 0;
+      } else if (viewBlocksEl.style.display !== "none") {
+        viewBlocksEl.closest(".main-stage").scrollTop = 0;
       }
       return true;
     } catch (err) {
@@ -1719,6 +1728,43 @@
     }
   }
 
+  function hasManualSourceDraft() {
+    return rawTextarea.value !== currentRawText && rawTextarea.value !== taskDraftText;
+  }
+
+  function refreshContentNavigation() {
+    if (!contentNav || !currentDocData) return;
+    contentNav.update(currentFile, taskDraftText ?? currentRawText, currentDocData, taskDraftText !== null, workspaceProfile?.path);
+    contentNav.setBusy(Boolean(rawSaving || documentLoading || workspaceLoading || activeBlockDraft), hasManualSourceDraft());
+  }
+
+  function stageTask(item) {
+    if (documentLoading || workspaceLoading || rawSaving || activeBlockDraft || !currentDocData || hasManualSourceDraft()) return;
+    const text = window.VibeContentIndex.toggleTask(rawTextarea.value, item, currentRawText);
+    if (text === null) return;
+    taskDraftText = text === currentRawText ? null : text;
+    rawTextarea.value = text;
+    refreshContentNavigation();
+    updateDirtyIndicator();
+  }
+
+  function navigateContent(item, source) {
+    if (documentLoading || workspaceLoading || rawSaving || !currentDocData || hasManualSourceDraft()) return;
+    if (source && activeBlockDraft) return;
+    const tab = document.querySelector(source ? '.mode-tab[data-mode="raw"]' : '.mode-tab[data-mode="blocks"]');
+    tab?.click();
+    if (source) {
+      revealSourceLine(item.line);
+      return;
+    }
+    const target = viewBlocksEl.querySelector(`[data-content-line="${item.line}"]`) ||
+      viewBlocksEl.querySelector(`.block-segment[data-seg-id="${item.segId}"]`);
+    if (!target) return;
+    target.scrollIntoView({ block: "center" });
+    viewBlocksEl.querySelector(".cn-target")?.classList.remove("cn-target");
+    target.classList.add("cn-target");
+  }
+
   function renderBlockCanvas() {
     if (!currentDocData) return;
     hideShTooltip();
@@ -1764,6 +1810,8 @@
       })
       .join("");
     viewBlocksEl.innerHTML = html;
+    window.VibeTableExplorer?.mount(viewBlocksEl, currentDocData.segments);
+    refreshContentNavigation();
 
     // 0. 绑定所有 Shell 常见函数/命令/内置变量的悬浮窗释义 (.sh-has-tip)
     viewBlocksEl.querySelectorAll(".sh-has-tip[data-sh-token]").forEach((tokEl) => {
@@ -2027,7 +2075,7 @@
     const outlineCountEl = document.getElementById("sidebar-outline-count");
     const fcNodes = fc && Array.isArray(fc.nodes) ? fc.nodes.length : 0;
     const fcCalls = fc && Array.isArray(fc.edges) ? fc.edges.filter((e) => e.kind === "call").length : 0;
-    if (outlineCountEl) {
+    if (outlineCountEl && !contentNav) {
       outlineCountEl.textContent = fcNodes > 0 ? String(fcNodes) : "";
     }
     const metaPill = document.getElementById("flowchart-meta-pill");
@@ -2420,6 +2468,7 @@
     btnDraftReload.addEventListener("click", async () => {
       if (!pendingExternalNotice || rawSaving || activeBlockDraft?.saving) return;
       const targetPath = pendingExternalNotice.filepath;
+      taskDraftText = null;
       activeBlockDraft = null;
       blockModal.classList.add("hidden");
       rawTextarea.value = currentRawText;
@@ -2588,6 +2637,7 @@
 
   window.VibeDocHost = {
     saveCurrentDocument,
+    openContents() { contentNav?.open(); },
     getState() {
       return {
         currentFile,
@@ -2762,7 +2812,13 @@
   };
 
   if (rawTextarea) {
-    rawTextarea.addEventListener("input", () => updateDirtyIndicator());
+    rawTextarea.addEventListener("input", () => {
+      if (taskDraftText !== null) {
+        taskDraftText = null;
+        refreshContentNavigation();
+      }
+      updateDirtyIndicator();
+    });
   }
 
   document.querySelectorAll(".mode-tab").forEach((btn) => {
@@ -2773,7 +2829,7 @@
       if (mode === "raw" && activeBlockDraft) {
         if (!(await finishBlockEdit())) return;
       }
-      if ((mode === "blocks" || mode === "flowchart") && rawTextarea.value !== currentRawText) {
+      if ((mode === "blocks" || mode === "flowchart") && hasManualSourceDraft()) {
         if (!(await discardRawDraft())) return;
       }
       document.querySelectorAll(".mode-tab").forEach((b) => {

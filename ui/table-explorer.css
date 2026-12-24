@@ -1,0 +1,135 @@
+/* Tables reuse the active editor theme. Keep horizontal scrolling inside the grid. */
+.vte, .vte-open {
+  font: 12px/1.45 var(--font-sans);
+  color: var(--text-main);
+  cursor: default;
+}
+.vte {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  scroll-margin-top: var(--space-3);
+}
+.vte [hidden] { display: none !important; }
+.vte-tools {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 9px 12px;
+  background: var(--bg-app);
+}
+.vte-tools + .vte-tools { padding-top: 0; }
+.vte button, .vte input, .vte select, .vte-open {
+  box-sizing: border-box;
+  height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.4;
+  padding: 3px 9px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-main);
+  font: 12px var(--font-sans);
+}
+.vte select { padding-inline: 6px; max-width: min(175px, 100%); }
+.vte button, .vte select, .vte-open { cursor: pointer; }
+.vte button:disabled { opacity: .5; cursor: default; }
+.vte button:enabled:hover, .vte-open:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+.vte :is(button,select,input):focus-visible, .vte-open:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+.vte-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0 7px 2px;
+  color: var(--accent-primary);
+  font-weight: 600;
+  border-color: var(--accent-border);
+}
+.vte-open::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  background: linear-gradient(currentColor,currentColor) 0 100% / 3px 55%,
+              linear-gradient(currentColor,currentColor) 50% 100% / 3px 100%,
+              linear-gradient(currentColor,currentColor) 100% 100% / 3px 75%;
+  background-repeat: no-repeat;
+}
+.vte-modes {
+  display: flex;
+  background: var(--bg-muted);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+.vte-modes button { background: transparent; border: 0; height: 25px; }
+.vte-modes button[aria-pressed=true] {
+  color: var(--accent-primary);
+  background: var(--bg-surface);
+  font-weight: 650;
+  box-shadow: var(--shadow-xs);
+}
+.vte-count { color: var(--text-secondary); margin-right: auto; }
+.vte .vte-search { flex: 1 1 140px; }
+.vte .vte-page { width: 64px; padding: 3px 4px; text-align: center; }
+.vte-footer { border-top: 1px solid var(--border-color); }
+.vte-settings label {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.vte-scroll { overflow: auto; max-height: min(65vh, 630px); }
+.vte-scroll .md-table { border-collapse: separate; border-spacing: 0; }
+.vte-scroll .md-table :is(td, th) {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  padding: 7px 12px;
+  min-width: 72px;
+  max-width: 460px;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+}
+.vte-scroll th { position: sticky; top: 0; z-index: 1; }
+.csv-table-card .vte-scroll td { font-family: var(--font-mono); white-space: pre-wrap; }
+.vte-scroll tr:nth-child(even) { background: var(--bg-app); }
+.vte-scroll tr:hover { background: var(--bg-hover); }
+.vte-scroll tr.vte-picked { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent-primary); }
+.vte-empty, .vte-error { padding: 18px; color: var(--text-secondary); text-align: center; }
+.vte-error { background: var(--status-warn-bg); color: var(--status-warn); }
+.vte-bars { padding: 10px 5px; }
+.vte .vte-bar {
+  width: 100%;
+  height: 29px;
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: minmax(0, 26%) 1fr minmax(0, 21%);
+  text-align: left;
+  border: none;
+  font-variant-numeric: tabular-nums;
+}
+.vte-label, .vte-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vte-value { text-align: right; font-family: var(--font-mono); }
+.vte-track { position: relative; height: 11px; background: var(--bg-muted); border-radius: 2px; }
+.vte-track::before {
+  content: "";
+  position: absolute;
+  left: var(--vte-zero);
+  top: -5px;
+  bottom: -5px;
+  width: 1px;
+  background: var(--text-muted);
+}
+.vte-track span { position: absolute; height: 100%; border-radius: 2px; background: var(--accent-primary); }
+.vte-track .vte-negative { background: var(--status-warn); }

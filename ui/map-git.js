@@ -87,6 +87,10 @@ window.VibeMapGit = (function () {
 
     const label = t("筛选文件或变更函数","Filter files or changed functions");
     const tabs = [["all",t("全部","All")],["functions",t("函数改动","Functions")],["guarded",t("保护区","Protected")+" "+guarded]];
+    const content = window.VibeGitContentDiff;
+    const documents = files.filter(f => content?.supports(f.path)).length;
+    if (documents) tabs.push(["content", t("文档与表格","Docs & tables")+" "+documents]);
+    else if (state.filter === "content") state.filter = "all";
     root.innerHTML += `<div class="pm-git-grid">
       <aside class="pm-panel">
         <label class="pm-git-search">${icon("search")}<input type="search" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="${label}"
@@ -105,6 +109,9 @@ window.VibeMapGit = (function () {
 
     const sideLabel = side => side === "head" ? "HEAD"
       : side === "proposed" ? t("待审查","Proposed") : t("已保存","Saved");
+    const contentView = (file, detail, preview = false) => content?.create(file.path, detail, {
+      esc, tag, t, preview, labels: preview ? [sideLabel("saved"), sideLabel("proposed")] : hashes || ["HEAD",sideLabel("saved")]
+    });
     function relations(title, rows = [], {expanded, truncated, proposal, risk} = {}) {
       if (!rows.length) return truncated ? `<p class="mdiff-note mdiff-warn">${t(
         "已达项目路径上限，此文件的两层间接调用未显示。",
@@ -336,12 +343,14 @@ window.VibeMapGit = (function () {
           msg.textContent = t(`预览还原 ${restore.length} 组`,`Previewing ${restore.length} restores`);
           closeSource();
           activePreview = {restore,preview_digest:digest};
-          slot.innerHTML = previewImpact(data.impact) + `<div class="pm-git-actions pm-panel">
+          const view = contentView(f, data.detail, true);
+          slot.innerHTML = previewImpact(data.impact) + (view?.html ? `<section class="pm-panel mdiff">${view.html}</section>` : "") + `<div class="pm-git-actions pm-panel">
             <span role="status" data-proposal-note>${t("创建提案后仍需人工审查和批准，当前文件不会改变。","A proposal requires manual approval. Your file stays unchanged.")}</span>
             <button type="button" class="pm-btn" data-back>${t("返回对比","Back to diff")}</button>
             <button type="button" class="pm-btn pm-primary" data-propose>${t("创建审查提案","Create proposal")}</button>
           </div>${compare.render(data.detail,en,{preview:true})}`;
           compare.bind(slot);
+          view?.bind?.(slot);
           original.hidden = true;
           if (originalImpact) originalImpact.hidden = true;
         } catch (err) {
@@ -392,12 +401,14 @@ window.VibeMapGit = (function () {
         : !data.detail.base_text && !data.detail.candidate_text ? memo(t("空文件","Empty file"))
         : compare.render(data.detail,en,{git:true,commits:hashes});
       const warning = report.impact_status === "ok" && f.analysis?.status === "ok" ? riskRelations(f) : "";
+      const view = !f.format_only && contentView(f, data.detail);
       pane.innerHTML = `<section class="pm-panel mdiff"><div class="pm-git-file">${tag(f.status)}
         <bdi dir="ltr">${esc(f.path)}</bdi>${guards(f)}</div>
-        <div class="pm-git-history">${warning}${structure(f.analysis)}</div>
+        <div class="pm-git-history">${warning}${structure(f.analysis)}${view?.html || ""}</div>
         ${history ? "" : choices(f,data.detail.groups)}</section>
         <div class="pm-git-original">${code}</div><div class="pm-git-preview"></div>`;
       compare.bind(pane);
+      view?.bind?.(pane);
       if (!history && data.detail.groups?.length) bindChoices(f,ticket);
     }
 
@@ -434,6 +445,7 @@ window.VibeMapGit = (function () {
       const filtered = [];
       const rows = files.map((f,i) => {
         if (state.filter==="guarded" && !f.protected.length || state.filter==="functions" && !count(f) ||
+            state.filter==="content" && !content?.supports(f.path) ||
             !terms.every((q,k)=>indexes[i].includes(q) || keys[k] && compactIndexes[i].includes(keys[k]))) return "";
         filtered.push(f);
         const slash = f.path.lastIndexOf("/");

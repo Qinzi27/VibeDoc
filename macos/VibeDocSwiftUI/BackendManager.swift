@@ -5,6 +5,7 @@
 
 import Darwin
 import Foundation
+import Security
 import SwiftUI
 
 enum BackendPhase: Equatable {
@@ -27,6 +28,7 @@ final class BackendManager: ObservableObject {
     private var serverProcess: Process?
     private var stderrPipe: Pipe?
     private var stderrLog: String = ""
+    private var confirmSecret: String = ""
     private var watchTimer: Timer?
     private var lastMaxMtime: Double = 0
     private var lastAppPyMtime: Double = 0
@@ -34,9 +36,31 @@ final class BackendManager: ObservableObject {
 
     private let preferredPort: UInt16 = 8765
 
+    static let confirmableRoutes: Set<String> = [
+        "/api/review/proposals/decision",
+        "/api/review/proposals/apply",
+        "/api/review/authorizations",
+        "/api/review/authorizations/revoke",
+        "/api/workspace/git/action",
+        "/api/lab/apply",
+    ]
+
+    private static func generateConfirmSecret() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        if status != errSecSuccess {
+            var rng = SystemRandomNumberGenerator()
+            for idx in bytes.indices {
+                bytes[idx] = UInt8.random(in: 0...255, using: &rng)
+            }
+        }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
     private let watchedFiles: [String] = [
         "app.py",
         "core/agent_runner.py",
+        "core/arch_engine.py",
         "core/backlog.py",
         "core/candidate_tests.py",
         "core/collab.py",
@@ -50,9 +74,13 @@ final class BackendManager: ObservableObject {
         "core/git_snapshot.py",
         "core/git_impact.py",
         "core/git_changes.py",
+        "core/git_tasks.py",
+        "core/git_history_view.py",
+        "core/git_operations.py",
         "core/project_map.py",
         "core/map_layout.py",
         "core/map_rules.py",
+        "core/mcp_server.py",
         "core/protocol_import.py",
         "core/qc_preview.py",
         "core/remote_ssh.py",
@@ -83,6 +111,10 @@ final class BackendManager: ObservableObject {
         "ui/map-architecture.css",
         "ui/map-timeline.css",
         "ui/map-git.css",
+        "ui/git-history-view.css",
+        "ui/git-operations.css",
+        "ui/git-content-diff.css",
+        "ui/git-workbench.css",
         "ui/project-map.css",
         "ui/map-rules.css",
         "ui/flowchart-studio.css",
@@ -91,6 +123,11 @@ final class BackendManager: ObservableObject {
         "ui/themes.js",
         "ui/theme-studio.js",
         "ui/renderers.js",
+        "ui/content-index.js",
+        "ui/content-nav.js",
+        "ui/content-nav.css",
+        "ui/table-explorer.js",
+        "ui/table-explorer.css",
         "ui/flowchart-studio.js",
         "ui/review-compare.js",
         "ui/review-impact.js",
@@ -115,6 +152,10 @@ final class BackendManager: ObservableObject {
         "ui/map-timeline.js",
         "ui/map-architecture-view.js",
         "ui/map-git.js",
+        "ui/git-history-view.js",
+        "ui/git-operations.js",
+        "ui/git-content-diff.js",
+        "ui/git-workbench.js",
         "ui/project-map.js",
         "ui/backlog.js",
         "ui/guide.js",
@@ -256,6 +297,8 @@ final class BackendManager: ObservableObject {
         let port = pickAvailablePort()
         serverPort = port
         stderrLog = ""
+        let secret = Self.generateConfirmSecret()
+        confirmSecret = secret
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: pythonExe)
@@ -265,6 +308,7 @@ final class BackendManager: ObservableObject {
             "--no-window",
             "--port", String(port),
             "--parent-pid", String(getpid()),
+            "--confirm-secret-stdin",
         ]
 
         var env = ProcessInfo.processInfo.environment
@@ -281,6 +325,8 @@ final class BackendManager: ObservableObject {
             env["VIBEDOC_PACKAGED"] = "1"
         }
         proc.environment = env
+        let stdinPipe = Pipe()
+        proc.standardInput = stdinPipe
         proc.standardOutput = FileHandle.nullDevice
 
         let pipe = Pipe()
@@ -306,7 +352,12 @@ final class BackendManager: ObservableObject {
         do {
             try proc.run()
             serverProcess = proc
+            let secretLine = Data("CONFIRM_SECRET=\(secret)\n".utf8)
+            try? stdinPipe.fileHandleForWriting.write(contentsOf: secretLine)
+            try? stdinPipe.fileHandleForWriting.close()
         } catch {
+            try? stdinPipe.fileHandleForWriting.close()
+            confirmSecret = ""
             phase = .failed(
                 title: "启动 VibeDoc 本地服务失败",
                 detail: error.localizedDescription
@@ -365,6 +416,7 @@ final class BackendManager: ObservableObject {
     }
 
     private func stopBackendProcess() {
+        confirmSecret = ""
         stderrPipe?.fileHandleForReading.readabilityHandler = nil
         stderrPipe = nil
 
@@ -423,6 +475,35 @@ final class BackendManager: ObservableObject {
                     self.onDevFilesChanged?()
                 }
             }
+        }
+    }
+
+    // MARK: - Authenticated Native Human Confirmation POST
+
+    func performConfirmedPost(route: String, body: [String: Any]) async -> (ok: Bool, status: Int, data: [String: Any]) {
+        guard Self.confirmableRoutes.contains(route) else {
+            return (false, 403, ["ok": false, "error_code": "forbidden_confirm_route", "error": "Unsupported route"])
+        }
+        guard serverPort > 0, !confirmSecret.isEmpty,
+              let url = URL(string: "http://127.0.0.1:\(serverPort)\(route)") else {
+            return (false, 0, ["ok": false, "error_code": "backend_unavailable", "error": "Local backend unavailable"])
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: route == "/api/workspace/git/action" ? 120 : 30)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.setValue(confirmSecret, forHTTPHeaderField: "X-VibeDoc-Confirm-Secret")
+        guard let encoded = try? JSONSerialization.data(withJSONObject: body) else {
+            return (false, 400, ["ok": false, "error_code": "invalid_payload", "error": "Invalid JSON payload"])
+        }
+        req.httpBody = encoded
+
+        do {
+            let (raw, resp) = try await URLSession.shared.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let parsed = (try? JSONSerialization.jsonObject(with: raw) as? [String: Any]) ?? [:]
+            return (status >= 200 && status < 300, status, parsed)
+        } catch {
+            return (false, 0, ["ok": false, "error_code": "network_error", "error": error.localizedDescription])
         }
     }
 

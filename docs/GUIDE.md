@@ -2,9 +2,9 @@
 
 [中文首页](../README.md) · [English](../README.en.md) · [免安装交互演示](https://qinzi27.github.io/VibeDoc/) · [版本说明](releases/0.9.0-preview.20.md)
 
-本指南以 **v0.9.0-preview.20** 为准。项目架构和应用前预检需要预览版。旧版界面单独收在文末。
+桌面操作以 **v0.9.0-preview.20** 为准。标有「当前源码」的功能请从仓库运行。旧版界面单独收在文末。
 
-[快速启动](#快速启动) · [项目架构](#项目架构) · [Project Map in English](#project-map) · [变更审查](#变更审查) · [标签协议](#标签协议) · [源码与扩展](#源码目录与扩展) · [经典演示](#经典演示)
+[快速启动](#快速启动) · [内容导航与表格](#内容导航与表格) · [Contents and tables](#contents-and-tables) · [Git 工具](#git-工具) · [Git tools](#git-tools) · [项目架构](#项目架构) · [Project Map in English](#project-map) · [CLI 与 MCP](#cli-与-mcp) · [变更审查](#变更审查) · [标签协议](#标签协议) · [源码与扩展](#源码目录与扩展) · [经典演示](#经典演示)
 
 把带注释的源码读成架构卡片，沿函数调用找到实现，再检查 AI 的候选改动是否碰到了受保护区域。VibeDoc 在本机运行，编辑结果写回原来的文本文件。
 
@@ -43,6 +43,97 @@ python3 app.py
 
 桌面版可按 `⌘O` / `Ctrl+O` 打开项目文件夹，或选择「恢复默认示例项目」试用内置示例。
 
+## 内容导航与表格
+
+**当前源码**　从仓库运行 `python3 app.py`，在默认示例项目中按 `⌘K` / `Ctrl+K` 搜索 `content_tour`，打开[耗时对比报告](../examples/content_tour/README.md)。以下操作使用模拟数据。已发布的 preview.20 安装包不包含本轮新增功能。
+
+### 阅读与定位
+
+按 `⌘1` / `Ctrl+1` 打开「架构渲染」。顶部色条按源码顺序排列，宽度反映相邻标题或代码节点之间的行数。颜色帮助区分相邻区段。悬停可看范围，点击直接定位。条目多时会合并成最多 24 组，点击进入组内第一项。
+
+| 目标 | 操作 |
+| --- | --- |
+| 只看表格或代码块 | 点击顶部「表格」或「代码块」，左侧大纲会筛选出对应内容。 |
+| 追踪同名章节 | 在「大纲 → 内容」输入部分标题，或输入起始行号，如 `L19`。按 Enter 跳到第一项。点击章节旁的箭头可折叠子项。 |
+| 从图跳回源码 | 点条目标题看正文，点行号选中对应的源码行。源码文件沿用已有的符号和 `@AI:*` 解析结果。 |
+| 沿调用关系阅读 | 在「大纲」中切回「流程节点」，也可以按 `⌘2` / `Ctrl+2` 打开流程图。 |
+
+Markdown 和 TXT 读取前 100,000 行，导航最多列出 5,000 项，超限会提示。搜索只匹配已索引的标题、标签、任务文本或起始行号。无结构条目时保留原有大纲。
+
+### 用勾选框更新任务
+
+在 Markdown 正文或大纲中勾选任务，顶部进度会同步更新。选择「未完成」可逐项核对。切到「源码」能看到对应的 `[ ]` 或 `[x]`。按 `⌘S` / `Ctrl+S` 才会保存，重复点击可在保存前撤回。任务草稿可以在渲染和源码视图间保留。
+
+代码围栏、注释和已识别的 `@AI:*` 区块中的示例任务不参与勾选。正在编辑区块或手动改写源码时，先处理当前草稿再勾选，以免行号错位。如果磁盘版本已变化，应用会保留草稿并提示对比。
+
+### 按列比较数据
+
+打开 [timing.csv](../examples/content_tour/timing.csv) 或 TSV 文件，首行作为列名。阅读 Markdown 时，点表格上方的「探索表格」。在示例报告里，选「条形图」，标签选「步骤 Step」，数值选「变化 ms」。
+
+| 观察到的现象 | 如何核对 |
+| --- | --- |
+| 建立索引向右延伸 | 点条形查看原行。新版 62 ms 减去原版 40 ms，增加了 22 ms。 |
+| 绘制页面显示 0 | 75 − 75 = 0 ms，数值有效。 |
+| 导出缺少条形 | 新版未测量，缺失项会单独计数，不参与长度计算。 |
+
+搜索覆盖所有列和所有页。排序先作用于全部匹配行，再按每页 20 行展示。条形长度使用整个筛选结果的同一零点与刻度。只识别普通十进制数及科学计数法。点「重置」恢复原始顺序，Markdown 还可点「返回原表」。搜索、排序和绘图不会改写源文件，需改值时点「编辑原文」。
+
+CSV 和 TSV 支持引号中的分隔符、换行和成对双引号。达到任一上限后再增加数据，或出现无法解析的引号时，将退回文字预览。上限为 100,000 个数据行、512 列、500,000 个字段和 8,000,000 个 UTF-16 代码单元。
+
+### Contents and tables
+
+**Current source checkout.** Start `python3 app.py`, open the default examples and search for `content_tour` with `⌘K` / `Ctrl+K`. In **Blocks**, open the [timing report](../examples/content_tour/README.md). Select a band to jump to its first heading or symbol. Width reflects the number of lines, with up to 24 groups. Choose **Tables** to filter the outline, or **Contents** to see everything. Search by title or starting line such as `L19`. Press Enter for the first result. Choose a title to read the block, its line number for source, or **Flow nodes** for the original outline.
+
+Check tasks in the document or sidebar and filter by **Open** or **Done**. Changes remain in your draft until you press `⌘S` / `Ctrl+S`. Finish manual edits first. Fenced samples, comments and recognized `@AI:*` blocks are excluded from task editing. The navigator indexes up to 5,000 items, scanning up to 100,000 Markdown or TXT lines.
+
+Open a CSV or TSV, or choose **Explore table** in Markdown. Search and sorting apply across pages of 20 rows. In **Bar chart**, choose **变化 ms** as the value column. Bars use the same zero baseline and scale across all matches. Zero is a measurement. Missing and non-numeric values have no bar. Select a bar to reveal its row. **Reset** restores source order and **Original table** returns to the Markdown layout. View controls never reorder the file.
+
+Delimited files use the first record as column names. Quoted separators, embedded newlines and doubled quotes are supported. A text preview replaces the grid for invalid quoting or files exceeding 100,000 data rows, 512 columns, 500,000 fields or 8,000,000 UTF-16 code units.
+
+## Git 工具
+
+**当前源码**　安装 Git，用 `⌘O` / `Ctrl+O` 打开本机仓库根目录，点击侧栏 **Git** 或「项目架构 → Git 工具」。也可以按 `⌘K` / `Ctrl+K` 搜索 `Git`，直接进入对应视图。Remote-SSH 工作区不提供这些操作。
+
+| 想核对什么 | 操作 |
+| --- | --- |
+| 这次合并带来了哪些变化？ | 在「分支图」切换所有分支、HEAD 历史或单个分支。搜索已加载的提交说明、作者或哈希。双圈标出合并提交，选中后点「对比父提交」查看相对某个父版本的变化。 |
+| 这行上次由谁修改？ | 在「逐行追溯」选择 HEAD 中的 UTF-8 文本文件，输入行号，点该行查看 Git 记录的提交和作者。仅当磁盘文件与 HEAD 一致时才能跳转到编辑器对应行。 |
+| 哪段说明改了？ | 点「改动对比 ↗」进入「项目架构 → Git 改动」，筛选「文档与表格」，选择 Markdown 文件。在「章节与段落」展开更多改动，点行号跳到双栏对照，点「返回内容对比」回到原处。 |
+| 哪个数值改了？ | 在同一筛选下选 CSV、TSV 或含表格的 Markdown。「表格对比」标出增删、移位和单元格的前后值。切换「行匹配」可选其他唯一列或按行序核对。 |
+| AI 任务的候选稿与磁盘或 HEAD 一致吗？ | 在「AI 修改记录」按任务查看协作 Lab、MCP 和受管任务的审查提案。分别对照当前磁盘文件和 HEAD 与提案原稿、候选稿的匹配情况。 |
+
+分支图读取本地分支与远程跟踪记录，最多展示 600 次提交。只有能确认属于 HEAD 历史的提交可进入父版本对比。逐行追溯不包含本地未提交的修改。AI 记录从最近 80 份提案中筛选，使用每份提案的当前修订，不包含演示。来源声明可能未经验证，文件内容相同也无法证明由谁写入。外部工具直接改写的内容可能只出现在「Git 改动」中。
+
+**核对文档和表格**　工作区对比、历史提交对比和还原预览都使用各自的两个版本。章节按标题路径和同名出现次序匹配，改名可能显示为删除和新增。Markdown 表格按所在章节和顺序配对。表头唯一且非空时按列名匹配，否则按列序。若原表首列在两侧都唯一且非空，默认用它匹配行，否则按行序。修改行中的变化单元格单独计数，新增和删除的整行另计。每份文档最多预览 16 张改动表格，每侧每张表最多 128 列、180,000 个单元格。列数不齐、引号异常或超限时请查看逐行对照。
+
+**提交与同步**　「版本控制」覆盖整个仓库，不受项目架构筛选范围限制。刷新仅读取本地记录，领先和落后数量可能与服务器不同。
+
+1. 保存编辑器草稿，在「工作区」勾选文件，点「暂存所选」并确认。暂存使用磁盘上的完整文件，会替换该文件已暂存的部分修改。
+2. 检查「暂存区」。勾选后可以「取消暂存所选」，磁盘内容保留。输入说明后点「提交暂存内容」，确认时会提交**整个暂存区**。
+3. 配置单一可用的上游分支后，可确认推送或拉取。推送不会强制覆盖上游。拉取要求工作区和暂存区干净，仅允许快进。分叉、冲突、自定义钩子或签名策略可能需要在终端处理，完成后刷新。
+
+### Git tools
+
+**Current source checkout.** Install Git and open a local repository root. Select **Git** in the sidebar, use **Project Map → Git tools**, or press `⌘K` / `Ctrl+K` and search for `Git`. These tools are unavailable in Remote-SSH workspaces.
+
+| Question | Where to look |
+| --- | --- |
+| What did a merge introduce? | In **Branches**, filter by branch or search loaded commits by message, author or hash. Double rings mark merges. Select one and choose **Compare parent** for either side. |
+| Who last touched a line at HEAD? | In **Blame**, choose a tracked UTF-8 file, go to a line and select it to see the commit and author recorded by Git. You can open that line in the editor when the saved file matches HEAD. |
+| Which paragraphs changed? | Open **Git diff ↗ → Docs & tables**, choose a Markdown file and expand **Sections & paragraphs**. Select a line number for the side-by-side view and **Back to content** to return. |
+| Which cells changed? | In the same filter, select CSV, TSV or a Markdown file containing a table. Inspect added, removed and moved rows and before/after values. Use **Match rows** to switch to another unique column or row position. |
+| Does a task’s proposal match the saved file or HEAD? | **AI changes** groups Lab, MCP and managed review proposals by task. Compare saved files and HEAD separately with the proposal baseline and candidate. |
+
+The graph reads local and remote-tracking branches and displays up to 600 commits. Parent comparison requires verified HEAD history. Blame excludes uncommitted changes. AI changes filters the latest 80 proposals, skips demos and shows the current revision of each match. Source claims can be unverified. Matching file content cannot prove authorship. Direct edits outside review may appear only in **Git diff**.
+
+**Reading content changes.** The same controls work for saved files, commit pairs and restore previews. Sections match by heading path and occurrence, so a rename may appear as a removal and addition. Markdown tables pair by position within a section. Columns match by name when headers are unique and nonblank. Rows default to the original first column if it is unique and nonblank on both sides. Otherwise matching falls back to position. Cell totals cover edited rows, with whole-row additions and removals counted separately. Previews cover up to 16 changed tables per document, with 128 columns and 180,000 cells per table on each side. Use the line comparison for inconsistent row widths, malformed quotes or larger inputs.
+
+**Committing and syncing.** **Source control** covers the entire repository, regardless of the Project Map filter. **Refresh** reads local tracking data only. Ahead and behind counts may be stale.
+
+1. Save drafts, check files in **Working tree**, then confirm **Stage selected**. This stages complete saved files and replaces any partially staged edits for those files.
+2. Review **Staged**. Checkboxes here select files to unstage without changing the saved files. Enter a message and confirm **Commit staged** to commit **the entire index**.
+3. With one supported upstream, confirm **Push** or **Pull**. Push never forces updates. Pull requires a clean working tree and index and only fast-forwards. Divergence, conflicts, custom hooks or signing policies may require the terminal. Refresh afterward.
+
 ## 项目架构
 
 按 `⌘6` / `Ctrl+6` 打开「项目架构」。选择模块后，展开「跨模块关系」可以查看具体由哪些文件相连。实线表示导入，虚线表示文档、路径或脚本引用。连线会绕开模块卡片，双向依赖尽量分开走线。悬停或用 Tab 聚焦一张卡片，可以单独看清它的进出连线。总览最多展示 12 个模块和 18 条连线，其余已索引的模块可通过列表或搜索进入。
@@ -67,7 +158,9 @@ python3 app.py
 
 ### 架构健康与版本对比
 
-打开「架构健康」查看当前已保存文件的静态导入。文件循环和模块互依按相互可达的成员分组，每组显示一条闭合路径和逐步文件证据。不同文件可能分别承担两个方向的导入，模块互依不一定构成文件循环。Python 局部和条件导入也会计入。JS / TS 只解析可定位的相对导入，动态路径、裸包名和有歧义的路径可能缺失。文档、脚本路径引用不计入。
+打开「架构健康」查看当前已保存文件的静态导入。文件循环和模块互依按相互可达的成员分组，每组显示一条闭合路径和逐步文件证据。不同文件可能分别承担两个方向的导入，模块互依不一定构成文件循环。Python 局部和条件导入也会计入。JS / TS 解析可定位的相对导入，动态路径、外部包和有歧义的路径可能缺失。文档、脚本路径引用不计入。
+
+**当前源码**还会读取工作区根目录的 `tsconfig.json`，缺少时读取 `jsconfig.json`。例如 `compilerOptions` 中设置 `"baseUrl": "."` 和 `"paths": {"@/*": ["src/*"]}` 后，项目图、提案预检和 Git 历史可将 `@/math` 定位到唯一匹配的 `src/math.ts`。解析器不展开 `extends`，也不逐层查找子目录配置。
 
 「高耦合模块」按直接导入或被导入的其他模块数排序，双向只计一次。默认阈值为 4，可在当前视图调整到 2–10。「优先复核」对照本机 Git HEAD 与已保存文件，列出移除定义后仍有调用、保护区改动，以及直接参与循环或高耦合跨模块导入的改动文件。点击文件、模块或「查看 Git 改动」可查看依据，再点「返回架构健康」。这些提示用于安排检查顺序，不能证明运行时发生错误。
 
@@ -121,6 +214,8 @@ Under **Modules**, turn on **Change heatmap**. Warm colors indicate 1, 2–4 or 
 
 Open **Health** to inspect static imports in the saved project. File cycles and module cycles group mutually reachable members. Each group shows a closed path with file evidence for each hop. Module cycles can arise from different files without a file cycle. Python includes local and conditional imports. JS and TS analysis focuses on resolvable relative imports and can miss dynamic, package or ambiguous references. Documentation and script path references are excluded.
 
+**Current source** also resolves JS/TS aliases in the live map, proposal checks and Git snapshots. It reads `compilerOptions.baseUrl` and `paths` from the workspace root’s `tsconfig.json` or, if absent, `jsconfig.json`. It skips inherited and nested configurations.
+
 **High coupling** ranks modules by distinct neighbors across incoming and outgoing imports. Two-way links count once. The threshold defaults to 4 and can be adjusted from 2 to 10. **Review first** compares local HEAD with saved files and flags remaining callers of removed definitions, protected edits and changed files directly involved in a cycle or cross-module imports of a highly coupled module. Inspect files, modules or **View Git diff**, then use **Back to health**. Findings suggest review priorities and do not establish runtime failures.
 
 **Compare architecture** overlays HEAD and saved files on one graph. Green + means added, red − means removed, and blue Δ means changed. Cards show file counts before and after. A module changes when its files or links change. A link can change endpoints or reference type even when counts match. Turn off **Changes only** to see unchanged context. Filter the module or link list by name or file path on either side. Select a changed path to open its Git diff, then **Back to comparison** to restore the selection and filters. Comparison uses Git-visible files in the current scope, hides unreliable links when indexing is incomplete, and keeps its temporary layout separate from the saved project map.
@@ -152,6 +247,41 @@ For Python files, **Restore impact** compares the saved workspace with the propo
 Select **Related** to isolate links touching the selected module, **Incoming** to see which modules import or reference it, or **Outgoing** to see which modules it imports or references. Expand the file links below the diagram to inspect matching files even for off-screen modules. Filtering keeps cards in place and leaves saved layouts unchanged. **Trace path** temporarily suspends the filter.
 
 Click an arrow to see the file pairs behind that direction. Each row identifies the kind of import or reference. For multiple pairs, use space-separated search terms from either path. Open either file and choose **Back to link** to return to your filtered results. With the keyboard, Tab to the links, use the arrow keys to move between them, press Enter to inspect a link and Esc to close its details.
+
+## CLI 与 MCP
+
+**当前源码 · Current source**　从 VibeDoc 仓库根目录运行下面的命令。选择整个 `examples` 作为工作区，保留示例中跨文件相对导入所需的目录层级。
+
+Run these commands from the VibeDoc source root. Use `examples` as the workspace so the relative import in [checkout/summary.py](../examples/review_showcase/checkout/summary.py) resolves to [billing_service.py](../examples/review_showcase/billing_service.py).
+
+```sh
+python3 -m vibedoc_cli --workspace examples arch check --no-local-rules --fail-on-cycle --format markdown
+python3 -m vibedoc_cli --workspace examples impact review_showcase/billing_service.py --symbol calculate_discount
+```
+
+`arch check` 检查已保存的依赖图。`impact` 列出折扣函数的直接调用方 `invoice_total`、`order_summary`，以及经 `invoice_total` 间接调用的 `receipt_line`。试着在候选稿里反向导入订单摘要，看看会发生什么。
+
+The first command checks the saved dependency graph. The second finds two direct callers and one indirect caller. In Bash or Zsh, try adding a reverse import to an in-memory candidate.
+
+```sh
+(printf 'from .checkout.summary import order_summary\n' && cat examples/review_showcase/billing_service.py) |
+  python3 -m vibedoc_cli --workspace examples preflight review_showcase/billing_service.py - \
+    --no-local-rules --fail-on-new-cycle --format markdown
+```
+
+预期看到 **FAIL**（退出码 `1`）。`summary.py` 已经依赖 `billing_service.py`，候选稿让两个文件互相导入。`-` 表示从标准输入读取完整候选稿，原文件保持不变。
+
+Expect **FAIL** (exit code `1`). The new import closes a file cycle. The dash reads the complete candidate from stdin and leaves both source files unchanged.
+
+### 共享依赖规则与接入助手
+
+桌面「依赖规则」保存在本机。要为团队导出一份副本，运行 `python3 -m vibedoc_cli --workspace . arch init-rules --from-local`，将 `.` 换成项目目录。它会创建 `.vibedoc/arch-rules.json`，默认拒绝覆盖。若 Git 忽略了 `.vibedoc/`，共享前只纳入这一个规则文件。CLI 和 MCP 默认依次选用显式 `--rules`、工作区规则文件、本机规则。示例中的 `--no-local-rules` 关闭最后一项。[命令与规则格式](REVIEW_CLI.md)
+
+Desktop rules stay local. The export command above creates a separate copy for your team. For CLI and MCP, an explicit `--rules` file takes priority over the workspace file, followed by local rules. In CI, `--no-local-rules` disables desktop fallback for `arch check` and `preflight`.
+
+在支持标准输入输出的 MCP 客户端中，用 `python3 /path/to/VibeDoc/vibedoc_mcp.py --workspace /path/to/project` 启动服务，替换两个绝对路径。让助手先查询项目图、代码边界和影响范围，再预检候选稿。调用 `vibedoc_propose_change` 后，打开同一工作区的「变更审查」核对提案。[MCP 配置与工具列表](MCP_SERVER.md)
+
+Configure your MCP client to launch the command above over stdio. Four tools inspect the project, boundaries, impact and candidate. The fifth queues a proposal for human review in the same workspace. It cannot approve or apply the edit.
 
 ## 变更审查
 
@@ -197,11 +327,14 @@ python3 -m experiments.preflight_lab demo
 | 路径 | 功能 |
 | --- | --- |
 | [app.py](../app.py) | 本地 HTTP 服务与桌面窗口启动入口 |
+| [vibedoc_cli.py](../vibedoc_cli.py) · [vibedoc_mcp.py](../vibedoc_mcp.py) · [core/arch_engine.py](../core/arch_engine.py) | 命令行和 MCP 服务入口，共用架构分析与依赖规则检查 |
 | [core/parser.py](../core/parser.py) | 解析文本段落、函数和作用注释，构建流程图目录 |
 | [core/project_map.py](../core/project_map.py) · [core/review_architecture.py](../core/review_architecture.py) | 索引项目关系，对照已保存文件与提案中的静态导入 |
 | [ui/index.html](../ui/index.html) · [ui/main.js](../ui/main.js) | 工作区布局、视图切换、编辑与写回 |
 | [ui/style.css](../ui/style.css) · [ui/themes.js](../ui/themes.js) · [ui/theme-studio.js](../ui/theme-studio.js) | CSS 变量、明暗主题、主题继承、自定义字体、样式编辑与导入导出 |
 | [ui/renderers.js](../ui/renderers.js) | 文本格式、标签方块和流程图目录渲染接口 |
+| [ui/content-index.js](../ui/content-index.js) · [ui/content-nav.js](../ui/content-nav.js) | 内容索引、章节定位与任务勾选 |
+| [ui/table-explorer.js](../ui/table-explorer.js) · [示例](../examples/content_tour/README.md) | Markdown、CSV 与 TSV 的筛选、排序和条形图 |
 | [examples/vibe_template.txt](../examples/vibe_template.txt) · [examples/architecture_spec.md](../examples/architecture_spec.md) | TXT 模板和 Markdown 架构说明示例 |
 | [experiments/preflight_lab](../experiments/preflight_lab/README.md) | 约束前检与写入验证，可单独运行 |
 | [compiler.py](../experiments/protocol_lab/compiler.py) · [validator.py](../experiments/protocol_lab/validator.py) · [run_lab.py](../experiments/protocol_lab/run_lab.py) | 编译约束上下文、比较保护区哈希、检查禁用项和运行标签验证。协作 Lab 也使用这些实验模块 |

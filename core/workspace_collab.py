@@ -23,8 +23,11 @@ VibeDoc 跨文件多模块协作编排引擎 (Cross-File Multi-Module Collaborat
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import posixpath
 import re
+import stat
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -84,6 +87,8 @@ _JS_IMPORT_RE = re.compile(
     r"""(?:import\s+(?:[^'"]+\s+from\s+)?|export\s+[^'"]+\s+from\s+|require(?:\.resolve)?\s*\(\s*)['"]([^'"]+)['"]"""
 )
 _JS_EXTENSIONS = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx")
+_TS_CONFIG_NAMES = ("tsconfig.json", "jsconfig.json")
+_MAX_TS_CONFIG_BYTES = 128 * 1024
 # Keep strings and comments intact so examples in them cannot open an import.
 _JS_MAP_TOKEN = re.compile(
     r"""//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"""
@@ -274,8 +279,226 @@ def _resolve_workspace_reference(
     return None
 
 
-def _js_map_imports(text: str, source: str, files: Set[str], *, lines: Optional[Dict[str, int]] = None) -> Iterable[str]:
-    """Resolve static, relative JS/TS imports against one captured inventory."""
+def _strip_jsonc(text: str) -> str:
+    """Strip // and /* */ comments and trailing commas from tsconfig/jsconfig JSONC."""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    in_str = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2 if i + 1 < n else 0
+            continue
+        out.append(ch)
+        i += 1
+    cleaned = "".join(out)
+    return re.sub(r",(\s*[}\]])", r"\1", cleaned)
+
+
+def _norm_ts_rel(raw: str, base_url: str = "") -> Optional[str]:
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s or "\\" in s or "\x00" in s or s.startswith("/") or re.match(r"^[A-Za-z]:", s):
+        return None
+    joined = posixpath.join(base_url, s) if base_url else s
+    norm = posixpath.normpath(joined)
+    if norm == ".":
+        return ""
+    if norm.startswith("..") or norm.startswith("/"):
+        return None
+    return norm
+
+
+def _parse_ts_path_aliases(raw: bytes) -> Optional[Tuple[Optional[str], Tuple[Tuple[str, str, Tuple[str, ...]], ...]]]:
+    """Parse compilerOptions.baseUrl and compilerOptions.paths from tsconfig/jsconfig bytes."""
+    if not raw or len(raw) > _MAX_TS_CONFIG_BYTES:
+        return None
+    try:
+        text = raw.decode("utf-8-sig")
+        doc = json.loads(_strip_jsonc(text))
+    except (UnicodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    opts = doc.get("compilerOptions")
+    if not isinstance(opts, dict):
+        return None
+
+    base_url: Optional[str] = None
+    if "baseUrl" in opts:
+        raw_base = opts.get("baseUrl")
+        if isinstance(raw_base, str):
+            norm_base = _norm_ts_rel(raw_base)
+            if norm_base is not None:
+                base_url = norm_base
+
+    rules: List[Tuple[str, str, Tuple[str, ...]]] = []
+    raw_paths = opts.get("paths")
+    if isinstance(raw_paths, dict):
+        for pattern, targets in list(raw_paths.items())[:64]:
+            if not isinstance(pattern, str) or not pattern or "\\" in pattern or pattern.count("*") > 1:
+                continue
+            if not isinstance(targets, list) or not targets:
+                continue
+            if "*" in pattern:
+                prefix, suffix = pattern.split("*", 1)
+            else:
+                prefix, suffix = pattern, ""
+            norm_targets: List[str] = []
+            for t in targets[:8]:
+                if not isinstance(t, str) or not t or "\\" in t or t.count("*") > 1:
+                    continue
+                if ("*" in pattern) != ("*" in t):
+                    continue
+                # Normalize prefix/suffix relative to baseUrl safely using a placeholder.
+                if "*" in t:
+                    probe = _norm_ts_rel(t.replace("*", "__VIBEDOC_WILDCARD__"), base_url or "")
+                    if probe is None or "__VIBEDOC_WILDCARD__" not in probe:
+                        continue
+                    norm_targets.append(probe.replace("__VIBEDOC_WILDCARD__", "*"))
+                else:
+                    norm_t = _norm_ts_rel(t, base_url or "")
+                    if norm_t:
+                        norm_targets.append(norm_t)
+            if norm_targets:
+                rules.append((prefix, suffix, tuple(norm_targets)))
+
+    if base_url is None and not rules:
+        return None
+
+    # TypeScript specificity order: exact matches (encoded with suffix=None? No: check wildcard flag),
+    # then longest prefix, then longest suffix. Store exact patterns cleanly via sentinel or keep pattern string.
+    rules.sort(key=lambda item: (
+        0 if not any("*" in t for t in item[2]) else 1,
+        -len(item[0]),
+        -len(item[1]),
+        item[0],
+        item[1],
+    ))
+    return base_url, tuple(rules)
+
+
+def _ts_aliases_from_sources(sources: Dict[str, bytes]) -> Optional[Tuple[Optional[str], Tuple[Tuple[str, str, Tuple[str, ...]], ...]]]:
+    for cfg in _TS_CONFIG_NAMES:
+        raw = sources.get(cfg)
+        if raw is not None:
+            return _parse_ts_path_aliases(raw)
+    return None
+
+
+def _ts_aliases_from_disk(ws: Path, file_set: Set[str]) -> Optional[Tuple[Optional[str], Tuple[Tuple[str, str, Tuple[str, ...]], ...]]]:
+    for cfg in _TS_CONFIG_NAMES:
+        if cfg not in file_set:
+            continue
+        target = ws / cfg
+        try:
+            info = target.lstat()
+            if (not stat.S_ISREG(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                    or info.st_size > _MAX_TS_CONFIG_BYTES
+                    or target.resolve(strict=True) != target):
+                return None
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            with os.fdopen(os.open(target, flags), "rb") as stream:
+                if not os.path.samestat(info, os.fstat(stream.fileno())):
+                    return None
+                raw = stream.read(_MAX_TS_CONFIG_BYTES + 1)
+            return _parse_ts_path_aliases(raw)
+        except (OSError, RuntimeError):
+            return None
+    return None
+
+
+def _resolve_js_candidate(base: str, files: Set[str]) -> Optional[str]:
+    if not base or base.startswith("..") or base == ".":
+        return None
+    if base in files:
+        return base
+    index = posixpath.normpath(posixpath.join(base, "index"))
+    candidates = [stem + ext for stem in (base, index)
+                  for ext in (*_JS_EXTENSIONS, ".json") if stem + ext in files]
+    if len(candidates) != 1:
+        return None
+    return candidates[0]
+
+
+def _resolve_ts_alias(
+    ref: str,
+    files: Set[str],
+    path_aliases: Tuple[Optional[str], Tuple[Tuple[str, str, Tuple[str, ...]], ...]],
+) -> Optional[str]:
+    if not ref or ref.startswith("/") or "\\" in ref or "\x00" in ref:
+        return None
+    base_url, rules = path_aliases
+    for prefix, suffix, targets in rules:
+        is_wildcard = any("*" in t for t in targets)
+        if not is_wildcard:
+            if ref != prefix:
+                continue
+            matched = ""
+        else:
+            if not ref.startswith(prefix) or (suffix and not ref.endswith(suffix)):
+                continue
+            if len(ref) < len(prefix) + len(suffix):
+                continue
+            matched = ref[len(prefix): len(ref) - len(suffix) if suffix else len(ref)]
+        found = []
+        for t in targets:
+            expanded = t.replace("*", matched, 1) if is_wildcard else t
+            norm = posixpath.normpath(expanded)
+            if norm.startswith("..") or norm.startswith("/"):
+                continue
+            cand = _resolve_js_candidate(norm, files)
+            if cand and cand not in found:
+                found.append(cand)
+        if len(found) == 1:
+            return found[0]
+        if found:
+            return None
+        # Pattern matched in tsconfig paths but did not resolve to any local file.
+        return None
+
+    if base_url is not None:
+        norm = posixpath.normpath(posixpath.join(base_url, ref) if base_url else ref)
+        if not norm.startswith("..") and not norm.startswith("/"):
+            return _resolve_js_candidate(norm, files)
+    return None
+
+
+def _js_map_imports(
+    text: str,
+    source: str,
+    files: Set[str],
+    *,
+    lines: Optional[Dict[str, int]] = None,
+    path_aliases: Optional[Tuple[Optional[str], Tuple[Tuple[str, str, Tuple[str, ...]], ...]]] = None,
+) -> Iterable[str]:
+    """Resolve static relative (and optional tsconfig/jsconfig alias) JS/TS imports against one captured inventory."""
     if not any(word in text for word in ("import", "export", "require")):
         return
     tokens, literal_lines = [], {}
@@ -314,19 +537,14 @@ def _js_map_imports(text: str, source: str, files: Set[str], *, lines: Optional[
         # No package, Python stem, workspace-root or suffix fallback. With
         # several possible extensions, choosing one could invent a cycle.
         ref = token[1:-1].split("?", 1)[0].split("#", 1)[0]
-        if not ref.startswith(("./", "../")) and ref not in (".", ".."):
-            continue
-        base = posixpath.normpath(posixpath.join(posixpath.dirname(source), ref))
-        if base in files:
-            target = base
+        if ref.startswith(("./", "../")) or ref in (".", ".."):
+            base = posixpath.normpath(posixpath.join(posixpath.dirname(source), ref))
+            target = _resolve_js_candidate(base, files)
+        elif path_aliases is not None:
+            target = _resolve_ts_alias(ref, files, path_aliases)
         else:
-            index = posixpath.normpath(posixpath.join(base, "index"))
-            candidates = [stem + ext for stem in (base, index)
-                          for ext in (*_JS_EXTENSIONS, ".json") if stem + ext in files]
-            if len(candidates) != 1:
-                continue
-            target = candidates[0]
-        if target != source:
+            target = None
+        if target and target != source:
             if lines is not None:
                 lines.setdefault(target, literal_lines[i])
             yield target
@@ -338,7 +556,9 @@ def _extract_file_references(
     file_set: Set[str],
     all_files: List[str],
     py_module_map: Dict[str, str],
-    *, map_mode: bool = False,
+    *,
+    map_mode: bool = False,
+    path_aliases: Optional[Tuple[Optional[str], Tuple[Tuple[str, str, Tuple[str, ...]], ...]]] = None,
 ) -> List[Tuple[str, str]]:
     """从单个文件内容提取指向工作区内其他文件的 (target_path, edge_kind) 列表。"""
     found: Dict[str, str] = {}
@@ -368,12 +588,15 @@ def _extract_file_references(
                         found[tgt] = "import"
 
     if ext in _JS_EXTENSIONS and map_mode:
-        for target in _js_map_imports(text, source_path, file_set):
+        for target in _js_map_imports(text, source_path, file_set, path_aliases=path_aliases):
             found[target] = "import"
     elif ext in _JS_EXTENSIONS:
         for m in _JS_IMPORT_RE.finditer(text):
-            tgt = _resolve_workspace_reference(m.group(1), source_path, file_set, all_files, py_module_map)
-            if tgt and tgt not in found:
+            raw_spec = m.group(1)
+            tgt = _resolve_workspace_reference(raw_spec, source_path, file_set, all_files, py_module_map)
+            if not tgt and path_aliases is not None:
+                tgt = _resolve_ts_alias(raw_spec.split("?", 1)[0].split("#", 1)[0], file_set, path_aliases)
+            if tgt and tgt != source_path and tgt not in found:
                 found[tgt] = "import"
 
     if ext in (".md", ".markdown", ".mdx", ".mdc"):
@@ -417,13 +640,16 @@ def snapshot_edges(sources: Dict[str, bytes], imports: List[dict]) -> Optional[L
     paths = sorted(sources)
     file_set = set(paths)
     modules = _python_module_map(paths)
+    path_aliases = _ts_aliases_from_sources(sources)
     links = {}
     for path in paths:
         raw = sources[path]
         if len(raw) > _MAX_INDEX_FILE_BYTES or time.monotonic() >= deadline:
             return None
         text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        for target, kind in _extract_file_references(text, path, file_set, paths, modules, map_mode=True):
+        for target, kind in _extract_file_references(
+            text, path, file_set, paths, modules, map_mode=True, path_aliases=path_aliases
+        ):
             if path.lower().endswith(".py") and kind == "import":
                 continue
             if len(links) >= _MAX_MAP_REFERENCES:
@@ -455,6 +681,7 @@ def scan_workspace_collab_index(
     skill_folders = _skill_folders(rel_files)
 
     py_module_map = _python_module_map(rel_files)
+    path_aliases = _ts_aliases_from_disk(ws, file_set)
 
     files_meta: Dict[str, Dict[str, Any]] = {}
     outgoing_map: Dict[str, List[Dict[str, str]]] = {f: [] for f in rel_files}
@@ -501,7 +728,9 @@ def scan_workspace_collab_index(
         else:
             governed_level = "plain"
 
-        refs = _extract_file_references(text, rel, file_set, rel_files, py_module_map, map_mode=map_stats is not None)
+        refs = _extract_file_references(
+            text, rel, file_set, rel_files, py_module_map, map_mode=map_stats is not None, path_aliases=path_aliases
+        )
         for tgt, kind in refs:
             if map_stats is not None:
                 # The project map uses unambiguous AST resolution for Python imports.

@@ -501,25 +501,48 @@ window.VibeCollabLab = (function () {
     state.applying = true;
     render();
     try {
-      const res = await fetch("/api/lab/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          path: host.currentFile,
-          candidate_text: state.candidateText,
-          expected_content: prevRaw,
-          expected_base_digest: host.currentBaseDigest || undefined,
-          expected_workspace: host.workspaceProfile && host.workspaceProfile.path,
-          auto_restore_locks: false,
-          confirmed: true,
-        }),
-      });
-      const out = await res.json();
-      if (!res.ok || !out.ok) {
+      const payload = {
+        path: host.currentFile,
+        candidate_text: state.candidateText,
+        expected_content: prevRaw,
+        expected_base_digest: host.currentBaseDigest || undefined,
+        expected_workspace: host.workspaceProfile && host.workspaceProfile.path,
+        auto_restore_locks: false,
+        confirmed: true,
+        is_demo: Boolean(state.simNotice),
+      };
+      let ok = false;
+      let status = 0;
+      let out = {};
+      const bridge = window.VibeNativeShellBridge;
+      if (bridge && typeof bridge.confirmedPost === "function" && bridge.canConfirmNative && bridge.canConfirmNative()) {
+        const bRes = await bridge.confirmedPost("/api/lab/apply", payload, {
+          title: txt("确认合并写入文件", "Confirm Merge to Disk"),
+          detail: txt(`将协作 Lab 候选稿写入：\n${host.currentFile}`, `Write Collaboration Lab candidate to:\n${host.currentFile}`),
+          confirmLabel: txt("确认并写入", "Confirm & Write"),
+        });
+        if (bRes && bRes.cancelled) {
+          state.statusBanner = { kind: "info", text: txt("已取消写入确认。", "Merge confirmation cancelled.") };
+          return;
+        }
+        ok = Boolean(bRes && bRes.ok);
+        status = (bRes && bRes.status) || 0;
+        out = (bRes && bRes.data) || {};
+      } else {
+        const res = await fetch("/api/lab/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        ok = res.ok;
+        status = res.status;
+        out = await res.json();
+      }
+      if (!ok || !out.ok) {
         state.statusBanner = {
           kind: "err",
           text:
-            res.status === 409 || out.error === "document_conflict"
+            status === 409 || out.error === "document_conflict"
               ? txt("原文件已发生变化，请刷新后再审查合并。", "File changed externally; refresh before merging.")
               : out.error || txt("服务端统一审查门禁拒绝写入，请检查违规项或越界改动。", "Unified review gate blocked write."),
         };

@@ -849,6 +849,8 @@
   window.VibeNativeShellBridge = (function () {
     let initialized = false;
     let pushTimer = null;
+    let confirmSeq = 0;
+    const pendingConfirms = new Map();
 
     function getTransport() {
       if (
@@ -878,6 +880,97 @@
         };
       }
       return null;
+    }
+
+    function getConfirmTransport() {
+      if (!window.__VIBEDOC_NATIVE_CONFIRM__) return null;
+      const tr = getTransport();
+      if (tr) return tr;
+      if (
+        window.webkit &&
+        window.webkit.messageHandlers &&
+        window.webkit.messageHandlers.vibedocBridge
+      ) {
+        return {
+          kind: "macos",
+          post(msg) {
+            window.webkit.messageHandlers.vibedocBridge.postMessage(msg);
+          },
+        };
+      }
+      if (
+        window.chrome &&
+        window.chrome.webview &&
+        typeof window.chrome.webview.postMessage === "function"
+      ) {
+        return {
+          kind: "webview2",
+          post(msg) {
+            window.chrome.webview.postMessage(msg);
+          },
+        };
+      }
+      return null;
+    }
+
+    function resolveConfirm(requestId, result) {
+      const id = String(requestId || "");
+      const entry = pendingConfirms.get(id);
+      if (!entry) return false;
+      clearTimeout(entry.timer);
+      pendingConfirms.delete(id);
+      entry.resolve(result || { ok: false, status: 0, cancelled: true, data: {} });
+      return true;
+    }
+
+    async function confirmedPost(route, payload, meta) {
+      const tr = getConfirmTransport();
+      if (tr) {
+        const requestId = `c_${++confirmSeq}_${Date.now()}`;
+        return new Promise((resolve) => {
+          const timer = window.setTimeout(() => {
+            pendingConfirms.delete(requestId);
+            resolve({
+              ok: false,
+              status: 0,
+              cancelled: true,
+              data: { ok: false, error_code: "confirm_timeout", error: txt("等待桌面原生确认超时", "Native confirmation timed out") },
+            });
+          }, 300000);
+          pendingConfirms.set(requestId, { resolve, timer });
+          try {
+            tr.post({
+              type: "confirmAction",
+              shell: tr.kind,
+              requestId,
+              route: String(route || ""),
+              title: (meta && meta.title) || "",
+              detail: (meta && meta.detail) || "",
+              confirmLabel: (meta && meta.confirmLabel) || "",
+              payload: payload || {},
+            });
+          } catch (_err) {
+            clearTimeout(timer);
+            pendingConfirms.delete(requestId);
+            resolve({
+              ok: false,
+              status: 0,
+              cancelled: false,
+              data: { ok: false, error_code: "bridge_error", error: txt("桌面桥接调用失败", "Native bridge call failed") },
+            });
+          }
+        });
+      }
+      const res = await fetch(route, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (_) {}
+      return { ok: res.ok, status: res.status, data, cancelled: false };
     }
 
     function collectSnapshot() {
@@ -1050,6 +1143,13 @@
         case "requestState":
           pushNow();
           return true;
+        case "confirmResult":
+          return resolveConfirm(cmd.requestId, {
+            ok: Boolean(cmd.ok),
+            status: Number(cmd.status || 0),
+            cancelled: Boolean(cmd.cancelled),
+            data: cmd.data || {},
+          });
         default:
           return false;
       }
@@ -1061,16 +1161,17 @@
       if (initialized) return;
       initialized = true;
       const tr = getTransport();
-      if (!tr) return;
-
-      document.documentElement.setAttribute("data-vibe-shell", tr.kind);
-
-      // Listen for incoming WebView2 messages (Windows WinUI 3 -> Web)
-      if (tr.kind === "winui3" && window.chrome && window.chrome.webview && window.chrome.webview.addEventListener) {
+      const hasWebView2Msg = Boolean(
+        window.chrome && window.chrome.webview && typeof window.chrome.webview.addEventListener === "function"
+      );
+      if (hasWebView2Msg && (tr || window.__VIBEDOC_NATIVE_CONFIRM__)) {
         window.chrome.webview.addEventListener("message", (event) => {
           dispatch(event && event.data);
         });
       }
+      if (!tr) return;
+
+      document.documentElement.setAttribute("data-vibe-shell", tr.kind);
 
       const events = [
         "vibedoc:document-loaded",
@@ -1124,6 +1225,9 @@
       pushNow,
       dispatch,
       openNativeSettings,
+      confirmedPost,
+      resolveConfirm,
+      canConfirmNative: () => Boolean(getConfirmTransport()),
       isActive: () => Boolean(getTransport()),
       getShellKind: () => {
         const tr = getTransport();

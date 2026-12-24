@@ -29,6 +29,26 @@ window.VibeMapTimeline = (function () {
       const saved = previous?.head === head && previous.commits?.length > page.commits.length;
       commits = saved ? previous.commits : page.commits;
       more = saved ? previous.more : !!page.more;
+      // A parent selected on the branch graph can be outside the first page.
+      // Resolve both ends against the same HEAD and never silently substitute a pair.
+      if (previous?.fromGraph) {
+        while (head === previous.head && more && commits.length < 1200 &&
+               (at(previous.before) < 0 || at(previous.after) < 0)) {
+          pending = "history";
+          const next = await get(endpoint+"/history?offset="+commits.length);
+          if (!current(ticket)) return;
+          pending = "";
+          if (issued(next) || next.head !== head || !next.commits?.length ||
+              !next.commits.every(c=>oid(c.id) && at(c.id)<0)) break;
+          commits = commits.concat(next.commits);
+          more = !!next.more;
+        }
+        if (head !== previous.head || at(previous.before)<0 || at(previous.after)<0) {
+          problem = "stale";
+          commits = [];
+          return paint(null);
+        }
+      }
       if (commits.length < 2) {
         problem = "single";
         return paint(null);

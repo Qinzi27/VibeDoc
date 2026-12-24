@@ -1,0 +1,47 @@
+/* Inline snapshot comparison inside the existing project-map inspector. */
+.gcd { color:var(--text-main); font:12px/1.5 var(--font-sans); }
+.gcd summary { font-size:13px; }
+.gcd .gcd-scroll { max-height:310px; overflow:auto; scrollbar-width:thin; }
+.gcd .gcd-scroll:focus-visible { outline:2px solid var(--accent-primary); outline-offset:-2px; }
+.gcd button {
+  cursor:pointer; border:0; border-radius:var(--radius-sm); background:transparent;
+  font:12px/1.55 var(--font-mono); color:var(--accent-primary); padding:2px 4px;
+}
+.gcd button:hover:enabled { background:var(--accent-soft); }
+.gcd button:disabled { cursor:default; opacity:.45; }
+.gcd .gcd-tools, .gcd .gcd-stats, .gcd .gcd-pages, .gcd .gcd-title {
+  display:flex; align-items:center; flex-wrap:wrap; gap:5px 10px; padding:6px 12px;
+  color:var(--text-secondary); border-top:1px solid var(--border-subtle);
+}
+.gcd .gcd-tools { justify-content:space-between; }
+.gcd .gcd-tools label { display:flex; align-items:center; gap:8px; max-width:100%; }
+.gcd .gcd-tools select {
+  min-width:0; max-width:min(19ch,62%); color:var(--text-main); background:var(--bg-app);
+  font:inherit; border:1px solid var(--border-color); border-radius:var(--radius-sm); padding:3px;
+}
+.gcd .gcd-pages { justify-content:center; }
+.gcd .gcd-pages button { font-family:inherit; }
+.gcd .gcd-title bdi { flex:1 1 110px; color:var(--text-main); font-weight:600; }
+.gcd .gcd-split { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.gcd .gcd-split > * { padding:5px 12px; min-width:0; }
+.gcd .gcd-split > * + * { border-inline-start:1px solid var(--border-subtle); }
+.gcd .gcd-head, .gcd .gcd-stats { font-variant-numeric:tabular-nums; color:var(--text-secondary); background:var(--bg-app); }
+.gcd .gcd-split p, .gcd table del, .gcd table ins {
+  display:block; text-decoration:none; padding:4px 7px; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.gcd .gcd-split p { border-radius:var(--radius-sm); margin:3px 0; }
+.gcd .gcd-split > :first-child p, .gcd table del { background:var(--diff-del-bg); color:var(--diff-del-text); }
+.gcd .gcd-split > :last-child p, .gcd table ins { background:var(--diff-add-bg); color:var(--diff-add-text); }
+.gcd table { width:100%; border-collapse:separate; border-spacing:0; font:12px/1.55 var(--font-mono); }
+.gcd table th, .gcd table td {
+  min-width:10ch; max-width:32ch; padding:5px 8px; text-align:start; white-space:pre-wrap;
+  border:0; border-inline-end:1px solid var(--border-subtle); border-top:1px solid var(--border-subtle);
+}
+.gcd table th { font:600 12px/1.5 var(--font-sans); background:var(--bg-app); }
+.gcd table th:first-child { position:sticky; left:0; min-width:112px; white-space:nowrap; z-index:1; }
+.gcd table thead th { position:sticky; top:0; z-index:2; }
+.gcd table thead th:first-child { z-index:3; }
+.gcd table tr:hover td { background:var(--bg-hover); }
+.gcd table del::before { content:"− "; }
+.gcd table ins::before { content:"+ "; }
+.gcd table td { unicode-bidi:plaintext; }

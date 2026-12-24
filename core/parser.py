@@ -227,6 +227,7 @@ class ParsedSegment:
     in_code_fence: bool = False
     code_lang: str = ""
     block_hash: str = ""
+    fence_marker: str = ""  # Opening delimiter when a Markdown sample spans @AI segments.
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -394,13 +395,25 @@ def extract_signature_and_purpose(body_lines: List[str], inline_note: str = "") 
     }
 
 
-def _find_ai_block_end(lines: List[str], start_idx: int, in_code_fence: bool) -> int:
+def _markdown_fence(line: str, marker: str) -> str:
+    """Return the active fence after a trimmed line. Shorter delimiters are literals."""
+    if marker:
+        if line.startswith(marker) and not line.rstrip(marker[0]):
+            return ""
+        return marker
+    if not line.startswith(("```", "~~~")):
+        return ""
+    match = re.match(r"^(`{3,}|~{3,})", line)
+    return match.group() if match else ""
+
+
+def _find_ai_block_end(lines: List[str], start_idx: int, in_code_fence: bool, marker: str = "") -> int:
     """
     给定 @AI:* 所在行 start_idx (0-based)，向上下文探测该语义块的结束行索引 (inclusive)。
     规则：
     1. 若遇到显式 # @AI:END，则在该行结束；
     2. 若遇到下一个 # @AI:* 标签，则在前一行结束；
-    3. 若在 Markdown 代码围栏 ``` 内且遇到闭合 ```，则在闭合 ``` 前一行结束；
+    3. Markdown 代码围栏内的区块在同类型且长度足够的闭合标记前一行结束；
     4. 若块内包含缩进代码块（如 def xxx():），则持续包含所有缩进体；当回到顶格且遇到空行后的新段落时结束；
     5. 若是纯注释/文本块（如 # @AI:CONSTRAINT / # @AI:SKIP），则在连续非空行结束（遇到空行）时结束。
     """
@@ -413,10 +426,15 @@ def _find_ai_block_end(lines: List[str], start_idx: int, in_code_fence: bool) ->
     tag_kind = tag_m.group(1).upper() if tag_m else ""
     has_inline_note = bool(tag_m and (tag_m.group(2) or "").strip())
 
+    def closes_fence(value: str) -> bool:
+        if marker:
+            return not _markdown_fence(value, marker)
+        return in_code_fence and value.startswith("```")
+
     # 优先探测当前块是否具有显式闭合标签 # @AI:END（在下一个 @AI:* 标签或代码围栏闭合前）
     for j in range(start_idx + 1, n):
         j_line = lines[j]
-        if in_code_fence and j_line.strip().startswith("```"):
+        if closes_fence(j_line.strip()):
             break
         if TAG_LINE_RE.match(j_line):
             break
@@ -428,7 +446,7 @@ def _find_ai_block_end(lines: List[str], start_idx: int, in_code_fence: bool) ->
         stripped = line.strip()
 
         # 闭合代码围栏
-        if in_code_fence and stripped.startswith("```"):
+        if closes_fence(stripped):
             return max(start_idx, i - 1)
 
         # 显式结束标签
@@ -475,7 +493,7 @@ def _find_ai_block_end(lines: List[str], start_idx: int, in_code_fence: bool) ->
                     next_indent = len(next_line) - len(next_line.lstrip())
                     if (
                          not TAG_LINE_RE.match(next_line)
-                        and not next_strip.startswith("```")
+                        and not (closes_fence(next_strip) if marker else next_strip.startswith("```"))
                         and base_indent is not None
                         and next_indent > base_indent
                     ):
@@ -518,11 +536,13 @@ def parse_document(text: str, filename: str = "document.txt", *, include_flowcha
 
     text_buf: List[str] = []
     text_start_line = 1
-    text_start_in_fence = False
+    text_start_marker = ""
     text_start_lang = ""
     seg_counter = 1
 
-    in_code_fence = False
+    lang_spec = get_language_by_filename(filename)
+    splitter = lang_spec.splitter if lang_spec else ""
+    marker = ""
     code_lang = ""
 
     def flush_text_buf(end_line_num: int):
@@ -537,7 +557,8 @@ def parse_document(text: str, filename: str = "document.txt", *, include_flowcha
                         start_line=text_start_line,
                         end_line=end_line_num,
                         raw_text=raw,
-                        in_code_fence=text_start_in_fence,
+                        in_code_fence=bool(text_start_marker),
+                        fence_marker=text_start_marker,
                         code_lang=text_start_lang,
                     )
                 )
@@ -549,18 +570,19 @@ def parse_document(text: str, filename: str = "document.txt", *, include_flowcha
         line = lines[i]
         stripped = line.strip()
 
-        # 追踪 Markdown 代码围栏状态
-        if stripped.startswith("```"):
-            if not text_buf:
-                text_start_line = i + 1
-                text_start_in_fence = in_code_fence
-                text_start_lang = code_lang
-            if not in_code_fence:
-                in_code_fence = True
-                code_lang = stripped[3:].strip() or "text"
-            else:
-                in_code_fence = False
-                code_lang = ""
+        # Preserve the opening delimiter through splits around governed blocks.
+        if not text_buf:
+            text_start_line = i + 1
+            text_start_marker = marker
+            text_start_lang = code_lang
+        next_marker = marker
+        if splitter == "markdown":
+            next_marker = _markdown_fence(stripped, marker)
+        elif stripped.startswith("```"):
+            next_marker = "" if marker else "```"
+        if marker != next_marker:
+            marker = next_marker
+            code_lang = (stripped[len(marker):].strip() or "text") if marker else ""
             text_buf.append(line)
             i += 1
             continue
@@ -572,7 +594,7 @@ def parse_document(text: str, filename: str = "document.txt", *, include_flowcha
 
             tag_name = tag_match.group(1).upper()
             inline_note = re.sub(r"\s*(?:\*+/|-->)\s*$", "", (tag_match.group(2) or "")).strip()
-            end_idx = _find_ai_block_end(lines, i, in_code_fence)
+            end_idx = _find_ai_block_end(lines, i, bool(marker), marker if splitter == "markdown" else "")
 
             block_lines = lines[i : end_idx + 1]
             body_lines = lines[i + 1 : end_idx + 1]
@@ -598,28 +620,20 @@ def parse_document(text: str, filename: str = "document.txt", *, include_flowcha
                     purpose_comment=extracted["purpose_comment"],
                     hidden_body=extracted["hidden_body"],
                     hidden_line_count=extracted["hidden_line_count"],
-                    in_code_fence=in_code_fence,
+                    in_code_fence=bool(marker),
+                    fence_marker=marker,
                     code_lang=code_lang,
                     block_hash=compute_block_hash(raw_block),
                 )
             )
             seg_counter += 1
             i = end_idx + 1
-            text_start_line = i + 1
-            text_start_in_fence = in_code_fence
-            text_start_lang = code_lang
         else:
-            if not text_buf:
-                text_start_line = i + 1
-                text_start_in_fence = in_code_fence
-                text_start_lang = code_lang
             text_buf.append(line)
             i += 1
 
     flush_text_buf(n)
 
-    lang_spec = get_language_by_filename(filename)
-    splitter = lang_spec.splitter if lang_spec else ""
     if splitter == "shell":
         segments = _split_shell_segments(segments)
     elif splitter == "markdown":
@@ -724,12 +738,11 @@ def _split_markdown_segments(segments: List[ParsedSegment]) -> List[ParsedSegmen
 
         # 2. 按围栏外的 Markdown 标题 (# ~ ####) 切分章节模块
         curr_start: Optional[int] = None
-        in_fence = False
+        marker = ""
         for k in range(i, n):
             s = lines[k].strip()
-            if s.startswith("```") or s.startswith("~~~"):
-                in_fence = not in_fence
-            if not in_fence and re.match(r"^#{1,4}\s+\S+", s):
+            marker = _markdown_fence(s, marker)
+            if not marker and re.match(r"^#{1,4}\s+\S+", s):
                 if curr_start is not None and any(lines[m].strip() for m in range(curr_start, k)):
                     chunks.append((curr_start, k - 1))
                     curr_start = k
@@ -2943,7 +2956,7 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
                             continue
                     idx_l += 1
 
-            in_fence_local = bool(seg.in_code_fence)
+            marker = seg.fence_marker if seg.in_code_fence else ""
             in_frontmatter = False
             fm_name = ""
             fm_desc = ""
@@ -2985,11 +2998,12 @@ def build_flowchart_outline(segments: List[ParsedSegment], filename: str = "docu
                                     fm_desc = v_clean
                         continue
                     # 追踪代码围栏，防止将 ```bash 内部的 # 注释误判为 Markdown 标题
-                    if stripped.startswith("```"):
-                        in_fence_local = not in_fence_local
+                    next_marker = _markdown_fence(stripped, marker)
+                    if marker != next_marker:
+                        marker = next_marker
                         continue
 
-                    if not in_fence_local:
+                    if not marker:
                         hm = re.match(r"^(#{1,3})\s+(.+)$", stripped)
                         html_hm = re.search(r"<h([1-3])\b[^>]*>(.*?)</h\1>", stripped, re.IGNORECASE) if not hm else None
                         if hm or html_hm:
