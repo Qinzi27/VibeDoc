@@ -1,16 +1,61 @@
 # VibeDoc
 
-[English](README.en.md) · [免安装交互演示](https://qinzi27.github.io/VibeDoc/) · [下载正式版](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0) · [使用指南](docs/GUIDE.md) · [反馈问题](https://github.com/Qinzi27/VibeDoc/issues/new/choose)
+[English](README.en.md) · [浏览 11 张运行截图](https://qinzi27.github.io/VibeDoc/) · [交互演示](https://qinzi27.github.io/VibeDoc/#demo) · [下载 v0.9.0](https://github.com/Qinzi27/VibeDoc/releases/tag/v0.9.0) · [使用指南](docs/GUIDE.md) · [反馈问题](https://github.com/Qinzi27/VibeDoc/issues/new/choose)
 
-**AI 改了一个函数，哪些地方会受影响？**
+VibeDoc 是一款开源的 macOS 和 Windows 桌面编辑器。在本机审查 AI 改动，沿项目架构图追踪函数调用，也可以从 Git 提交查到文档里改过的段落和表格里的数字。
 
-VibeDoc 是一款在本机运行的开源代码编辑器。打开项目，沿着架构图追踪模块和文件之间的依赖。审查改动时，可以从一行差异找到受影响的调用方，检查新增的循环依赖，再决定保留哪些改动。
+## 同一份报告，为什么写了 +7 ms 和 +22 ms？
 
-[![架构预检示意图，订单与计价模块因一条新增导入形成循环。点击打开交互演示。](docs/showcase/project-map.png)](https://qinzi27.github.io/VibeDoc/)
+在 **Git → 改动对比 → 文档与表格** 打开 `timing.csv`。看「建立索引」这一行，基准一直是 40 ms。上次提交记录的是 47 ms，工作区复测结果是 62 ms。两次测量相差 **62 − 47 = 15 ms**。
 
-*上图根据内置预检示例绘制。点击图片可在浏览器中切换版本，对照依赖与源码。*
+[![Git 对比 timing.csv。按步骤匹配行后，建立索引的新版耗时从 47 改为 62，变化量从 7 改为 22。](docs/showcase/v090/git-table.jpg)](docs/showcase/v090/git-table.jpg)
+
+*这组 11 张截图来自运行中的 VibeDoc v0.9.0 中文界面。Atlas 是临时 Git 仓库，作者和测试数据均为示例。点击图片可查看原图。*
+
+## 从提交追到一行，再核对暂存区
+
+按 `⌘O` / `Ctrl+O` 打开仓库根目录，点击侧栏 **Git**，或按 `⌘K` / `Ctrl+K` 搜索 `Git`。
+
+| **分支图 · Branches** | **逐行追溯 · Blame** |
+| --- | --- |
+| [![Atlas 的分支图中，合并提交 067c5a30 连接两个父提交。](docs/showcase/v090/git-graph.jpg)](docs/showcase/v090/git-graph.jpg) | [![README.md 第 13 行由乔安在 99cce0b0 中修改。](docs/showcase/v090/git-blame.jpg)](docs/showcase/v090/git-blame.jpg) |
+| 点双圈标记的合并提交，可分别与两个父版本比较。 | HEAD 的第 13 行仍是 47 − 40 = **+7 ms**。点这一行可查作者和提交。 |
+
+| **版本控制 · Source Control** | **AI 修改记录 · AI Changes** |
+| --- | --- |
+| [![工作区勾选 README.md，暂存区只含 timing.csv。](docs/showcase/v090/git-control.jpg)](docs/showcase/v090/git-control.jpg) | [![两个审查提案分别与磁盘和 HEAD 内容比对，并列出修改的函数和行号。](docs/showcase/v090/git-tasks.jpg)](docs/showcase/v090/git-tasks.jpg) |
+| 勾选了 `README.md`，只有 `timing.csv` 已暂存。提交会包含整个暂存区。 | 磁盘上的 `metrics.py` 与候选稿相同，HEAD 与原稿相同。内容匹配无法证明作者身份。 |
+
+配置上游后可推送或快进拉取。写操作需在面板确认，macOS SwiftUI 版还需原生确认。[Git 操作与限制](docs/GUIDE.md#git-工具) · [逐张浏览](https://qinzi27.github.io/VibeDoc/#git-graph)
+
+## 对照 Markdown 的段落与单元格
+
+| **章节与段落** | **文内表格** |
+| --- | --- |
+| [![报告前后对照，右侧新增三次测量取中位数的说明。](docs/showcase/v090/git-docs.jpg)](docs/showcase/v090/git-docs.jpg) | [![按步骤匹配 Markdown 表格，索引耗时从 47 变为 62 ms。](docs/showcase/v090/git-mdtable.jpg)](docs/showcase/v090/git-mdtable.jpg) |
+| 新报告补充了测量方法。每一步运行三次，取耗时中位数。 | 按「步骤」对齐，3 行共改了 6 个单元格。CSV 多了一列说明，因此有 9 处变化。 |
+
+## 从大纲定位任务，把表格画成图
+
+按 `⌘1` / `Ctrl+1` 进入「架构渲染」，打开[内置耗时报告](examples/content_tour/README.md)试一试。
+
+| **内容导航 · Outline** | **任务筛选 · Tasks** |
+| --- | --- |
+| [![彩色导航条和左侧大纲列出章节、表格、任务与代码块。](docs/showcase/v090/doc-outline.jpg)](docs/showcase/v090/doc-outline.jpg) | [![左侧筛选出两个未完成任务，正文显示完整核对清单。](docs/showcase/v090/doc-tasks.jpg)](docs/showcase/v090/doc-tasks.jpg) |
+| 点击大纲标题跳转到正文，点击行号查看 Markdown 原文。 | 筛选「未完成」，在正文或大纲中勾选任务，按 `⌘S` / `Ctrl+S` 保存。 |
+
+| **表格探索 · CSV / TSV** | **正负条形图 · Bar Chart** |
+| --- | --- |
+| [![CSV 按变化毫秒数降序排序，建立索引排在首位。](docs/showcase/v090/doc-explore.jpg)](docs/showcase/v090/doc-explore.jpg) | [![解析文档向左 30 ms，建立索引向右 22 ms，绘制为 0，导出缺失。](docs/showcase/v090/doc-chart.jpg)](docs/showcase/v090/doc-chart.jpg) |
+| 可跨页搜索并按数值排序。这里按「变化 ms」降序排列。 | 选「探索表格 → 条形图 → 变化 ms」。索引多用 **62 − 40 = 22 ms**，解析节省 **120 − 90 = 30 ms**。 |
+
+[打开示例 CSV](examples/content_tour/timing.csv) · [内容与表格指南](docs/GUIDE.md#内容导航与表格) · [查看图表](https://qinzi27.github.io/VibeDoc/#doc-chart) · [CLI 与 MCP](docs/GUIDE.md#cli-与-mcp)
 
 ## 一行导入为什么会形成循环？
+
+[![架构预检示意图，订单与计价模块因一条新增导入形成循环。点击打开交互演示。](docs/showcase/project-map.png)](https://qinzi27.github.io/VibeDoc/#demo)
+
+*上图根据内置预检示例绘制。点击图片可在浏览器中切换版本，对照依赖与源码。*
 
 订单模块 `checkout/order.py` 已经从计价模块导入了 `total`。假设 AI 为了复用订单里的默认数量，在 `billing/prices.py` 开头加上一行。
 
@@ -21,27 +66,6 @@ from checkout.order import DEFAULT_QUANTITY
 这条导入让计价模块反过来依赖订单模块，形成 **订单 → 计价 → 订单** 的循环，也违反了示例中「计价不能导入订单」的规则。
 
 在桌面版按 `⌘4` / `Ctrl+4` 打开「变更审查」，选择 **预检示例 → 候选稿 L1**，就能从预警定位到这行代码。示例只读，无需连接模型或创建提案。[查看示例源码](core/review_architecture.py#L191-L206) · [了解预检](docs/CHANGE_REVIEW.md)
-
-## 从长文档找到一行数据
-
-**v0.9.0 新增**　按 `⌘1` / `Ctrl+1` 进入「架构渲染」，打开[耗时对比示例](examples/content_tour/README.md)。点击顶部的「表格」，就能在大纲里找到耗时对比。点表头摘要跳到表格，点行号查看原文。
-
-选 **探索表格 → 条形图 → 变化 ms**。在这组模拟数据里，建立索引多用了 22 ms。点对应的条形会回到该行。试着在大纲筛选「未完成」，勾选一项，再按 `⌘S` / `Ctrl+S` 保存。
-
-[打开示例 CSV](examples/content_tour/timing.csv) · [内容导航、任务与 CSV / TSV 图表](docs/GUIDE.md#内容导航与表格) · [命令行与 MCP 接入](docs/GUIDE.md#cli-与-mcp)
-
-## 从 Git 提交追到具体改动
-
-**v0.9.0 新增**　用 `⌘O` / `Ctrl+O` 打开本机仓库根目录，点侧栏 **Git**，或按 `⌘K` / `Ctrl+K` 搜索 `Git`。
-
-- **分支图**里双圈标出合并提交。选一个父提交对比，或用**逐行追溯**查看 HEAD 中某行对应的提交和作者。
-- 点 **改动对比 ↗ → 文档与表格**，按章节和段落读 Markdown，按行、列和单元格核对 CSV、TSV 与 Markdown 表格。
-- **AI 修改记录**按任务对照审查提案、磁盘文件和 HEAD。匹配结果只说明文件内容是否相同。
-- 在**版本控制**里暂存或取消暂存所选文件，检查全部暂存内容后提交。配置上游后可推送或快进拉取。
-
-Git 写操作在面板中确认，macOS SwiftUI 版还会弹出原生确认窗口。若沿用旧版 macOS 开发启动器，请在源码根目录执行 `bash packaging/build_macos.sh --mode dev-launcher --shell swiftui`，然后重新打开 `VibeDoc.app`。
-
-[查看 Git 工具的操作步骤与限制](docs/GUIDE.md#git-工具)
 
 ## 在自己的项目中使用
 

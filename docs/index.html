@@ -3,42 +3,151 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>VibeDoc · 从 AI 改动追到模块依赖</title>
-  <meta name="description" content="VibeDoc 是开源桌面编辑器。沿项目架构图追踪依赖，在写回前检查候选代码，或从 Git 改动找到受影响的调用方。">
+  <title>VibeDoc · Git 分支图、文档对比与表格可视化</title>
+  <meta name="description" content="在开源桌面编辑器 VibeDoc 里，追溯一行代码、核对文档改动，或把数据画成条形图。">
   <link rel="canonical" href="https://qinzi27.github.io/VibeDoc/">
   <link rel="alternate" hreflang="zh-CN" href="https://qinzi27.github.io/VibeDoc/">
   <link rel="alternate" hreflang="en" href="https://qinzi27.github.io/VibeDoc/en/">
   <link rel="icon" href="./showcase/icon.png">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://qinzi27.github.io/VibeDoc/">
-  <meta property="og:title" content="VibeDoc · 从 AI 改动追到模块依赖">
-  <meta property="og:description" content="VibeDoc 是开源桌面编辑器。沿项目架构图追踪依赖，在写回前检查候选代码，或从 Git 改动找到受影响的调用方。">
-  <meta property="og:image" content="https://qinzi27.github.io/VibeDoc/showcase/project-map.png">
-  <meta property="og:image:alt" content="订单和计价之间新增一条反向导入">
+  <meta property="og:title" content="VibeDoc · Git 分支图、文档对比与表格可视化">
+  <meta property="og:description" content="在开源桌面编辑器 VibeDoc 里，追溯一行代码、核对文档改动，或把数据画成条形图。">
+  <meta property="og:image" content="https://qinzi27.github.io/VibeDoc/showcase/v090/git-table.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="720">
+  <meta property="og:image:alt" content="CSV 对比标出 3 行中的 9 处改动和新增的「导出」行">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="./showcase/launch.css">
   <script defer src="./showcase/preflight.js"></script>
+  <script defer src="./showcase/gallery.js"></script>
 </head>
 <body>
 <header><nav aria-label="网站导航">
   <a class="brand" href="https://github.com/Qinzi27/VibeDoc"><img src="./showcase/icon.png" alt="" width="38" height="38">VibeDoc</a>
+  <a href="#demo">交互示例</a>
   <a id="locale" href="en/" hreflang="en" lang="en">English</a>
-  <a href="https://github.com/Qinzi27/VibeDoc">GitHub ↗</a>
+  <a class="repo-link" href="https://github.com/Qinzi27/VibeDoc">GitHub ↗</a>
   <a class="download" href="#download">下载正式版 ↓</a>
 </nav></header>
 <main>
   <section class="opening">
-    <div class="kicker">PROJECT MAP <span>+</span> CODE REVIEW</div>
-    <h1>AI 改了几行，<wbr>牵动了哪些模块？</h1>
-    <p>VibeDoc 是开源桌面编辑器。沿项目架构图追踪依赖，在写回前检查候选代码，或从 Git 改动找到受影响的调用方。</p>
+    <div class="kicker">v0.9.0 <span>/</span> 运行截图</div>
+    <h1>从 Git 分支图到<wbr>单元格对比</h1>
+    <p>在开源桌面编辑器 VibeDoc 里，追溯一行代码、核对文档改动，或把数据画成条形图。</p>
   </section>
+  <section class="gallery" aria-label="v0.9.0 运行截图">
+    <div class="shot-links" aria-label="选择截图">
+      <a id="tab-git-table" href="#git-table">CSV 对比</a>
+      <a id="tab-git-mdtable" href="#git-mdtable">文内表格</a>
+      <a id="tab-git-docs" href="#git-docs">段落对比</a>
+      <a id="tab-git-graph" href="#git-graph">分支图</a>
+      <a id="tab-git-blame" href="#git-blame">逐行追溯</a>
+      <a id="tab-git-control" href="#git-control">版本控制</a>
+      <a id="tab-git-tasks" href="#git-tasks">AI 修改记录</a>
+      <a id="tab-doc-outline" href="#doc-outline">内容大纲</a>
+      <a id="tab-doc-tasks" href="#doc-tasks">任务清单</a>
+      <a id="tab-doc-explore" href="#doc-explore">表格探索</a>
+      <a id="tab-doc-chart" href="#doc-chart">条形图</a>
+    </div>
+    <div class="shot-controls" hidden>
+      <button type="button" aria-label="上一张">←</button>
+      <span aria-live="polite" aria-atomic="true"></span>
+      <button type="button" aria-label="下一张">→</button>
+    </div>
+    <figure id="git-table">
+      <figcaption><strong>CSV 对比</strong>对照 HEAD 与工作区，timing.csv 有 3 行共 9 个单元格变化，另新增 1 行「导出」。</figcaption>
+      <a href="./showcase/v090/git-table.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/git-table.jpg" width="1280" height="720" fetchpriority="high" alt="CSV 对比标出 3 行中的 9 处改动和新增的「导出」行">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="git-mdtable">
+      <figcaption><strong>文内表格</strong>用「步骤」匹配 Markdown 表格中的行。3 行共改了 6 个单元格，另新增 1 行。</figcaption>
+      <a href="./showcase/v090/git-mdtable.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/git-mdtable.jpg" width="1280" height="720" loading="lazy" alt="README.md 中按步骤匹配的表格，3 行共 6 个单元格有改动">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="git-docs">
+      <figcaption><strong>段落对比</strong>按章节核对 README.md 的文字改动。新版补充了测量方法，取三次运行的中位数。</figcaption>
+      <a href="./showcase/v090/git-docs.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/git-docs.jpg" width="1280" height="720" loading="lazy" alt="Markdown 对比按章节与段落标出耗时报告的文字改动">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="git-graph">
+      <figcaption><strong>分支图</strong>双圈标出合并提交。分别选择父版本 1395b9c5 和 9e9eb16d，查看合并带来的改动。</figcaption>
+      <a href="./showcase/v090/git-graph.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/git-graph.jpg" width="1280" height="720" loading="lazy" alt="分支图中选中的合并提交及两个父提交 1395b9c5、9e9eb16d">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="git-blame">
+      <figcaption><strong>逐行追溯</strong>第 13 行由乔安修改。HEAD 中索引耗时增加了 47 − 40 = 7 ms，工作区报告中则增加了 62 − 40 = 22 ms。</figcaption>
+      <a href="./showcase/v090/git-blame.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/git-blame.jpg" width="1280" height="720" loading="lazy" alt="逐行追溯选中 HEAD 的第 13 行，作者乔安，索引耗时由 40 ms 变为 47 ms">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="git-control">
+      <figcaption><strong>版本控制</strong>已勾选 README.md，但目前只有 timing.csv 已暂存。提交前要核对整个暂存区。</figcaption>
+      <a href="./showcase/v090/git-control.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/git-control.jpg" width="1280" height="720" loading="lazy" alt="版本控制面板中选中的 README.md 与已暂存的 timing.csv">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="git-tasks">
+      <figcaption><strong>AI 修改记录</strong>两份提案中，metrics.py 的磁盘内容与候选稿一致，HEAD 与原稿一致。内容匹配无法证明作者身份。</figcaption>
+      <a href="./showcase/v090/git-tasks.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/git-tasks.jpg" width="1280" height="720" loading="lazy" alt="AI 修改记录中的两份提案及 metrics.py 与磁盘和 HEAD 的对照">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="doc-outline">
+      <figcaption><strong>内容大纲</strong>从大纲跳到「耗时对比」、核对清单或计算代码。点行号回到 Markdown 原文。</figcaption>
+      <a href="./showcase/v090/doc-outline.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/doc-outline.jpg" width="1280" height="720" loading="lazy" alt="耗时报告的内容大纲与右侧渲染的 Markdown 正文">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="doc-tasks">
+      <figcaption><strong>任务清单</strong>筛选「未完成」后，大纲只列出剩余的 2 项任务。勾选会更新进度，保存后才会写入文件。</figcaption>
+      <a href="./showcase/v090/doc-tasks.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/doc-tasks.jpg" width="1280" height="720" loading="lazy" alt="Markdown 核对清单以及按未完成筛选后保留的两项任务">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="doc-explore">
+      <figcaption><strong>表格探索</strong>在 timing.csv 中搜索步骤或说明。排序覆盖全部匹配行，翻页后依然生效。</figcaption>
+      <a href="./showcase/v090/doc-explore.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/doc-explore.jpg" width="1280" height="720" loading="lazy" alt="CSV 表格探索中的步骤、耗时、说明列和搜索排序工具">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <figure id="doc-chart">
+      <figcaption><strong>条形图</strong>解析文档省了 30 ms，建立索引多用了 22 ms。点条形可以回到原始数据行。</figcaption>
+      <a href="./showcase/v090/doc-chart.jpg" target="_blank" rel="noopener">
+        <img src="./showcase/v090/doc-chart.jpg" width="1280" height="720" loading="lazy" alt="条形图以零为基线，解析文档为负 30 ms，建立索引为正 22 ms">
+        <span>查看原图 ↗</span>
+      </a>
+    </figure>
+    <div class="subline">
+      <span>实拍使用临时仓库、模拟数据和虚拟作者。</span>
+      <div class="shot-guides">
+        <a href="https://github.com/Qinzi27/VibeDoc/blob/master/docs/GUIDE.md#git-工具">Git 工具指南 ↗</a>
+        <a href="https://github.com/Qinzi27/VibeDoc/blob/master/docs/GUIDE.md#内容导航与表格">文档与表格指南 ↗</a>
+      </div>
+    </div>
+  </section>
+  <div class="kicker" id="demo">交互示例 <span>/</span> 架构预检</div>
   <section class="demo" aria-labelledby="demo-name">
     <div class="demo-head">
       <h2 id="demo-name">一次循环依赖是怎么出现的？</h2>
       <div class="tabs" role="group" aria-label="切换示例版本">
-        <button data-state="before" aria-pressed="false">原稿</button>
-        <button data-state="candidate" aria-pressed="true">候选稿</button>
-        <button data-state="alternative" aria-pressed="false">改写思路</button>
+        <button id="before" data-state="before" aria-pressed="false">原稿</button>
+        <button id="candidate" data-state="candidate" aria-pressed="true">候选稿</button>
+        <button id="alternative" data-state="alternative" aria-pressed="false">改写思路</button>
       </div>
     </div>
     <div class="interactive" hidden>
@@ -107,7 +216,7 @@
     </div>
   </section>
   <section class="feedback">
-    <h2>哪一步帮你看懂了这条依赖？</h2>
+    <h2>你最想看清哪一处改动？</h2>
     <p>也欢迎告诉我们你卡在哪一步。GitHub 反馈公开可见，请省略私有代码和个人信息。</p>
     <a href="https://github.com/Qinzi27/VibeDoc/issues/new?template=feedback.yml">留一句试用反馈 ↗</a>
   </section>

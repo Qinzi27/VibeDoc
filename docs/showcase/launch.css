@@ -26,7 +26,7 @@ nav a { color: var(--ink); }
 .brand img { filter: drop-shadow(0 2px 3px #0e336026); }
 .download, .feedback a { padding: 9px 16px; background: var(--blue); color: white; font-weight: 600; border-radius: 9px; }
 .download:hover, .feedback a:hover { text-decoration: none; background: #004da8; }
-.opening { max-width: 940px; margin: 0 auto; padding: 48px 0 34px; text-align: center; }
+.opening { max-width: 940px; margin: 0 auto; padding: 34px 0 26px; text-align: center; }
 .kicker { font: 650 12px/1.5 var(--mono); letter-spacing: .14em; color: var(--blue); }
 .kicker span { color: var(--red); }
 h1, h2, h3 { line-height: 1.28; letter-spacing: -.025em; text-wrap: balance; }
@@ -34,7 +34,79 @@ h1 { font-size: clamp(34px, 4.6vw, 54px); margin: 13px 0 15px; font-weight: 740;
 h2 { font-size: clamp(25px, 2.8vw, 34px); }
 h3 { font-size: 21px; margin: 15px 0 10px; }
 p { color: var(--quiet); }
-.opening p { max-width: 730px; margin: auto; font-size: 18px; text-wrap: pretty; }
+.opening p { max-width: 890px; margin: auto; font-size: 18px; text-wrap: pretty; }
+.gallery { padding-bottom: 50px; }
+.shot-links {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 5px;
+  background: #e8eff9;
+  border-radius: 12px;
+}
+.shot-links a {
+  flex: 1 0 auto;
+  display: grid;
+  place-items: center;
+  min-height: 38px;
+  font-size: 14px;
+  font-weight: 575;
+  text-align: center;
+  color: #304969;
+  border-radius: 8px;
+}
+.shot-links a:hover { background: #ffffffa8; color: var(--blue); text-decoration: none; }
+.shot-links a[aria-selected=true] { background: var(--blue); color: white; box-shadow: 0 2px 4px #143e7529; }
+.shot-controls { position: relative; z-index: 1; float: left; display: flex; align-items: center; gap: 6px; margin: 9px 16px 9px 0; }
+.shot-controls span { font: 600 13px var(--mono); color: var(--quiet); }
+.shot-controls button { background: white; border: 1px solid #cedbec; border-radius: 50%; width: 34px; height: 34px; font-size: 18px; }
+.shot-controls button:hover { border-color: var(--blue); color: var(--blue); }
+.gallery figure { position: relative; margin: 0; scroll-margin-top: 72px; }
+.gallery figcaption {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 9px 98px 9px 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--quiet);
+}
+.gallery figcaption strong { margin-right: 12px; color: var(--ink); flex-shrink: 0; }
+.shot-links[role=tablist] ~ figure figcaption strong { display: none; }
+.gallery figure a { display: block; clear: both; cursor: zoom-in; }
+.gallery figure a span { position: absolute; top: 0; right: 0; line-height: 52px; font-size: 14px; font-weight: 550; }
+.gallery figure a:hover span { text-decoration: underline; text-underline-offset: 4px; }
+.gallery img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px #173a691f, 0 16px 40px -26px #143e7560;
+}
+.shot-guides { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+#demo { scroll-margin-top: 28px; margin-bottom: 14px; }
+.demo-head button { scroll-margin-top: 80px; }
+@media (max-width: 980px) {
+  .shot-links { flex-wrap: wrap; }
+  .shot-links a { flex: 1 1 15%; }
+  .gallery figure { scroll-margin-top: 104px; }
+}
+@media (max-width: 800px) {
+  .gallery { padding-bottom: 28px; }
+  .shot-controls { float: none; width: max-content; margin: 10px 0 0; }
+  .shot-links a { flex-basis: 22%; }
+  .gallery figure { scroll-margin-top: 186px; }
+  .gallery figcaption { min-height: 0; padding: 42px 0 10px; display: block; }
+  .gallery figure a span { line-height: 34px; }
+  .shot-links[role=tablist] ~ figure figcaption { padding-top: 9px; }
+  .shot-links[role=tablist] ~ figure a span { top: -34px; }
+}
+@media (max-width: 530px) {
+  .repo-link { display: none; }
+  .shot-links a { flex-basis: 30%; font-size: 13px; }
+  .gallery img { border-radius: 6px; }
+  .gallery figure { scroll-margin-top: 226px; }
+}
 .demo { background: #fff; border-radius: 20px; overflow: hidden; border: 1px solid #d4dfed; box-shadow: 0 16px 46px -18px #143e7529, 0 3px 7px #0c3d7606; }
 .demo-head { padding: 16px 24px; justify-content: space-between; gap: 12px; }
 .demo-head h2 { font-size: 19px; }

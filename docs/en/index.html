@@ -3,42 +3,151 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>VibeDoc · Trace an AI edit across your project</title>
-  <meta name="description" content="VibeDoc is an open-source desktop editor. Trace module dependencies, check proposed edits for import cycles, and follow Git changes to their callers.">
+  <title>VibeDoc · Git history, document diffs and charts</title>
+  <meta name="description" content="Trace code, compare Markdown and chart your data locally with VibeDoc, an open-source desktop editor.">
   <link rel="canonical" href="https://qinzi27.github.io/VibeDoc/en/">
   <link rel="alternate" hreflang="zh-CN" href="https://qinzi27.github.io/VibeDoc/">
   <link rel="alternate" hreflang="en" href="https://qinzi27.github.io/VibeDoc/en/">
   <link rel="icon" href="../showcase/icon.png">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://qinzi27.github.io/VibeDoc/en/">
-  <meta property="og:title" content="VibeDoc · Trace an AI edit across your project">
-  <meta property="og:description" content="VibeDoc is an open-source desktop editor. Trace module dependencies, check proposed edits for import cycles, and follow Git changes to their callers.">
-  <meta property="og:image" content="https://qinzi27.github.io/VibeDoc/showcase/project-map-en.png">
-  <meta property="og:image:alt" content="The proposed import creates a cycle between checkout and billing">
+  <meta property="og:title" content="VibeDoc · Git history, document diffs and charts">
+  <meta property="og:description" content="Trace code, compare Markdown and chart your data locally with VibeDoc, an open-source desktop editor.">
+  <meta property="og:image" content="https://qinzi27.github.io/VibeDoc/showcase/v090/git-table.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="720">
+  <meta property="og:image:alt" content="CSV diff highlighting nine changed cells across three rows and a new Export row">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="../showcase/launch.css">
   <script defer src="../showcase/preflight.js"></script>
+  <script defer src="../showcase/gallery.js"></script>
 </head>
 <body>
 <header><nav aria-label="Site">
   <a class="brand" href="https://github.com/Qinzi27/VibeDoc"><img src="../showcase/icon.png" alt="" width="38" height="38">VibeDoc</a>
+  <a href="#demo">Live demo</a>
   <a id="locale" href="../" hreflang="zh-CN" lang="zh-CN">中文</a>
-  <a href="https://github.com/Qinzi27/VibeDoc">GitHub ↗</a>
+  <a class="repo-link" href="https://github.com/Qinzi27/VibeDoc">GitHub ↗</a>
   <a class="download" href="#download">Download ↓</a>
 </nav></header>
 <main>
   <section class="opening">
-    <div class="kicker">PROJECT MAP <span>+</span> CODE REVIEW</div>
-    <h1>What else did that AI edit change?</h1>
-    <p>VibeDoc is an open-source desktop editor. Trace module dependencies, check proposed edits for import cycles, and follow Git changes to their callers.</p>
+    <div class="kicker">v0.9.0 <span>/</span> SCREENSHOTS</div>
+    <h1>From Git branches to table cells</h1>
+    <p>Trace code, compare Markdown and chart your data locally with VibeDoc, an open-source desktop editor.</p>
   </section>
+  <section class="gallery" aria-label="Screenshots from v0.9.0">
+    <div class="shot-links" aria-label="Choose a screenshot">
+      <a id="tab-git-table" href="#git-table">CSV diff</a>
+      <a id="tab-git-mdtable" href="#git-mdtable">MD tables</a>
+      <a id="tab-git-docs" href="#git-docs">Text diff</a>
+      <a id="tab-git-graph" href="#git-graph">Branches</a>
+      <a id="tab-git-blame" href="#git-blame">Blame</a>
+      <a id="tab-git-control" href="#git-control">Staging</a>
+      <a id="tab-git-tasks" href="#git-tasks">AI changes</a>
+      <a id="tab-doc-outline" href="#doc-outline">Outline</a>
+      <a id="tab-doc-tasks" href="#doc-tasks">Tasks</a>
+      <a id="tab-doc-explore" href="#doc-explore">Explore CSV</a>
+      <a id="tab-doc-chart" href="#doc-chart">Bar chart</a>
+    </div>
+    <div class="shot-controls" hidden>
+      <button type="button" aria-label="Previous screenshot">←</button>
+      <span aria-live="polite" aria-atomic="true"></span>
+      <button type="button" aria-label="Next screenshot">→</button>
+    </div>
+    <figure id="git-table">
+      <figcaption><strong>CSV diff</strong>Compared with HEAD, timing.csv has 9 changed cells across 3 rows and one new row for Export.</figcaption>
+      <a href="../showcase/v090/git-table.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/git-table.jpg" width="1280" height="720" fetchpriority="high" alt="CSV diff highlighting nine changed cells across three rows and a new Export row">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="git-mdtable">
+      <figcaption><strong>MD tables</strong>Match Markdown rows by Step. Six cells changed across three rows, and one row was added.</figcaption>
+      <a href="../showcase/v090/git-mdtable.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/git-mdtable.jpg" width="1280" height="720" loading="lazy" alt="Markdown table in README.md matched by step, with six cells changed across three rows">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="git-docs">
+      <figcaption><strong>Text diff</strong>Review README.md by section. The revised text explains that timings are medians of three runs.</figcaption>
+      <a href="../showcase/v090/git-docs.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/git-docs.jpg" width="1280" height="720" loading="lazy" alt="Changes to the timing report grouped by Markdown section and paragraph">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="git-graph">
+      <figcaption><strong>Branches</strong>The double ring marks a merge. Compare it with either parent, 1395b9c5 or 9e9eb16d.</figcaption>
+      <a href="../showcase/v090/git-graph.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/git-graph.jpg" width="1280" height="720" loading="lazy" alt="The selected merge in the Git graph with parents 1395b9c5 and 9e9eb16d">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="git-blame">
+      <figcaption><strong>Blame</strong>Line 13 by 乔安 shows a 47 − 40 = 7 ms increase at HEAD. The working copy shows 62 − 40 = 22 ms.</figcaption>
+      <a href="../showcase/v090/git-blame.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/git-blame.jpg" width="1280" height="720" loading="lazy" alt="Line 13 at HEAD attributed to 乔安, with indexing time up from 40 ms to 47 ms">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="git-control">
+      <figcaption><strong>Staging</strong>README.md is selected, but only timing.csv is staged. Check the entire index before committing.</figcaption>
+      <a href="../showcase/v090/git-control.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/git-control.jpg" width="1280" height="720" loading="lazy" alt="Source control showing README.md selected and timing.csv staged">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="git-tasks">
+      <figcaption><strong>AI changes</strong>For metrics.py, the saved file matches the proposal and HEAD matches the original. A match cannot establish authorship.</figcaption>
+      <a href="../showcase/v090/git-tasks.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/git-tasks.jpg" width="1280" height="720" loading="lazy" alt="Two proposals in the AI change history and the comparison of metrics.py with disk and HEAD">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="doc-outline">
+      <figcaption><strong>Outline</strong>Jump to the timings, checklist or calculation in the outline. Select a line number to return to the Markdown source.</figcaption>
+      <a href="../showcase/v090/doc-outline.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/doc-outline.jpg" width="1280" height="720" loading="lazy" alt="Outline of the timing report next to the rendered Markdown text">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="doc-tasks">
+      <figcaption><strong>Tasks</strong>Filtering for open tasks leaves two in the outline. Ticking one updates progress. Save to write the file.</figcaption>
+      <a href="../showcase/v090/doc-tasks.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/doc-tasks.jpg" width="1280" height="720" loading="lazy" alt="Markdown checklist with two remaining tasks in the filtered outline">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="doc-explore">
+      <figcaption><strong>Explore CSV</strong>Search timing.csv by step or note. Sorting applies to all matching rows, even across pages.</figcaption>
+      <a href="../showcase/v090/doc-explore.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/doc-explore.jpg" width="1280" height="720" loading="lazy" alt="CSV explorer showing steps, timings, notes and controls for search and sorting">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <figure id="doc-chart">
+      <figcaption><strong>Bar chart</strong>Parsing took 30 ms less and indexing took 22 ms more. Select a bar to find the source row.</figcaption>
+      <a href="../showcase/v090/doc-chart.jpg" target="_blank" rel="noopener">
+        <img src="../showcase/v090/doc-chart.jpg" width="1280" height="720" loading="lazy" alt="Bar chart showing a 30 ms decrease for parsing and a 22 ms increase for indexing">
+        <span>Full size ↗</span>
+      </a>
+    </figure>
+    <div class="subline">
+      <span>Chinese UI · Temporary repository with sample data and fictional authors</span>
+      <div class="shot-guides">
+        <a href="https://github.com/Qinzi27/VibeDoc/blob/master/docs/GUIDE.md#git-tools">Git tools ↗</a>
+        <a href="https://github.com/Qinzi27/VibeDoc/blob/master/docs/GUIDE.md#contents-and-tables">Documents and tables ↗</a>
+      </div>
+    </div>
+  </section>
+  <div class="kicker" id="demo">LIVE DEMO <span>/</span> IMPORT CHECK</div>
   <section class="demo" aria-labelledby="demo-name">
     <div class="demo-head">
       <h2 id="demo-name">How does an import cycle start?</h2>
       <div class="tabs" role="group" aria-label="Example versions">
-        <button data-state="before" aria-pressed="false">Before</button>
-        <button data-state="candidate" aria-pressed="true">Proposed</button>
-        <button data-state="alternative" aria-pressed="false">Alternative</button>
+        <button id="before" data-state="before" aria-pressed="false">Before</button>
+        <button id="candidate" data-state="candidate" aria-pressed="true">Proposed</button>
+        <button id="alternative" data-state="alternative" aria-pressed="false">Alternative</button>
       </div>
     </div>
     <div class="interactive" hidden>
@@ -107,7 +216,7 @@
     </div>
   </section>
   <section class="feedback">
-    <h2>What made the cycle click for you?</h2>
+    <h2>Which change would you like to see more clearly?</h2>
     <p>If something was confusing, tell us where. GitHub feedback is public, so please omit private code and personal details.</p>
     <a href="https://github.com/Qinzi27/VibeDoc/issues/new?template=feedback.yml">Share feedback on GitHub ↗</a>
   </section>
